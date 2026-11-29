@@ -64,6 +64,13 @@ read rather than to gate a build.
 
 ## REST
 
+The Model IDE's **Preview changes** button (saiku#1428) is the endpoint's in-product
+caller: it POSTs the edited buffer as `after.content` and the saved copy as
+`before.content`, and renders the returned report as new/removed/renamed cubes, the
+element-level changes inside the surviving cubes, and every broken reference — before
+anything is written. Nothing in the request names a file, so the preview has no path
+surface at all; Save remains the merge step.
+
 ```
 POST /rest/saiku/admin/model/diff
 ```
