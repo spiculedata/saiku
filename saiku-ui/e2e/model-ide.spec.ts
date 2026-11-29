@@ -141,12 +141,29 @@ async function expectSuggestions(page: Page, present: string, absent: string): P
 	const input = page.getByRole('textbox', { name: 'Editor content' });
 	await input.focus();
 	await input.press('Control+End');
-	await input.press('Control+Space');
 	const suggestions = page.locator('.suggest-widget .monaco-list-row');
-	await expect(suggestions.filter({ hasText: present })).toBeVisible();
+	// The response event can precede the page's catalogue update. Reopen completion
+	// until the current datasource's names reach Monaco, then check the visible list.
+	await expect
+		.poll(async () => {
+			await input.press('Escape');
+			await input.press('Control+Space');
+			return suggestions.filter({ hasText: present }).isVisible();
+		})
+		.toBe(true);
 	await expect(suggestions.filter({ hasText: absent })).toHaveCount(0);
 	await input.press('Escape');
 }
+
+test('opening a model from its URL selects it once after the list loads', async ({ page }) => {
+	const backend = await registerBackend(page);
+	await page.goto('/admin/model-ide?open=ossie%3AA');
+	await expect(
+		page.locator('.ide__file-list').getByRole('button', { name: 'A', exact: true })
+	).toHaveClass(/ide__file--active/);
+	await expectSuggestions(page, 'live_alpha', 'live_beta');
+	expect(backend.modelRequests).toEqual(['A']);
+});
 
 test('Mondrian opens its saved XML and uploads the edited editor content', async ({ page }) => {
 	const backend = await registerBackend(page);
@@ -259,9 +276,14 @@ test('Compare swaps the editor for a side-by-side diff against the saved copy', 
 	await page.getByRole('button', { name: 'Compare' }).click();
 	const diffEditor = page.locator('.monaco-diff-editor');
 	await expect(diffEditor).toBeVisible();
-	// The left pane holds the saved copy, the right pane the pending edit.
-	await expect(diffEditor).toContainText('Original');
-	await expect(diffEditor).toContainText('Edited');
+	// Both panes must have a visible layout. The left holds the saved copy and the right
+	// holds the pending edit; text on a zero-height editor would not be usable.
+	const originalPane = diffEditor.locator('.original .monaco-editor');
+	const modifiedPane = diffEditor.locator('.modified .monaco-editor');
+	await expect(originalPane).toBeVisible();
+	await expect(modifiedPane).toBeVisible();
+	await expect(originalPane).toContainText('Original');
+	await expect(modifiedPane).toContainText('Edited');
 	// Toggle back to the plain editor, still holding the pending edit.
 	await page.getByRole('button', { name: 'Editing' }).click();
 	await expect(page.locator('.monaco-diff-editor')).toHaveCount(0);

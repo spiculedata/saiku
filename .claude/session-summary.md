@@ -75,6 +75,12 @@ pushed down; normal sessions append and the history stays useful.
 
 ## Log
 
+## 2026-11-29 — feature/1428-model-ide-branch-preview — PR #2630 UI CI rework
+**Was doing:** gave the Monaco diff host a definite height, fixed the Model IDE's startup URL/selection race, and strengthened the Playwright compare and Ossie completion checks. UI check, 2,740 Vitest tests, lint and build pass locally.
+**Now:** check PR #2630's `ui` CI job after the rework push, especially the seven Model IDE browser tests.
+**Watch out:** local Chromium cannot launch because `libglib-2.0.so.0` and other browser libraries are missing; the focused Playwright run stops before any test executes.
+**Refs:** #1428, PR #2630
+
 ## 2026-11-26 — feature/1428-model-ide-branch-preview — Model IDE branch preview
 **Was doing:** wired the Model IDE's remaining #1428 slice: "Preview changes" diffs the edited buffer against the saved copy via the existing `POST /rest/saiku/admin/model/diff` endpoint (no backend change — its `content` sides were built for this), rendered as new/removed/renamed cubes + broken references; "Compare" swaps in a side-by-side Monaco diff (`MonacoDiffEditor.svelte`); retired the old Admin › Schemas upload modal with a deprecation banner pointing at the IDE. New pure modules `branchPreview.ts` + `modelDiff.ts` with Vitest coverage; mocked-backend e2e added for preview/compare (NOT run locally — Chromium cannot launch here, no `libglib-2.0.so.0` and no root).
 **Now:** open PR against development; watch the `ui` CI job for the new browser tests, and the `spec-first` detect (no spec shipped — issue 1428 predates the acceptance cutoff 2181, same as PRs #2061/#2490).

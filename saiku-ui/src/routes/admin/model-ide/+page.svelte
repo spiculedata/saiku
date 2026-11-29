@@ -179,6 +179,9 @@
 	});
 
 	onMount(async () => {
+		// Snapshot the URL before loading. A click made while the list finishes loading
+		// must not turn into a second automatic selection (or override the clicked file).
+		const openParam = page.url.searchParams.get('open');
 		const [{ registerMondrianXmlLanguage }, { registerOssieYamlLanguage }] = await Promise.all([
 			import('$lib/monaco/mondrian-xml-lang'),
 			import('$lib/monaco/ossie-yaml-lang'),
@@ -188,7 +191,7 @@
 		registerOssieYamlLanguage(() => catalogueFor(selected, ossieCatalogueDs, ossieCatalogue));
 		monacoLanguageReady = true;
 
-		const openParam = page.url.searchParams.get('open');
+		if (selected) return;
 		if (openParam?.startsWith('ossie:')) {
 			const ds = ossieDatasources.find((d) => d.name === openParam.slice('ossie:'.length));
 			if (ds) await selectOssie(ds);

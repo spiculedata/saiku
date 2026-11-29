@@ -97,6 +97,6 @@
 
 <div
 	class="w-full overflow-hidden rounded-sm border border-border"
-	style="min-height: {minHeight}"
+	style="height: {minHeight}; min-height: {minHeight}"
 	bind:this={host}
 ></div>
