@@ -14,6 +14,18 @@ function model(name: string, dataset: string) {
 	};
 }
 
+function cubeElement(name: string) {
+	return {
+		kind: 'CUBE',
+		cube: name,
+		container: null,
+		name,
+		signature: '',
+		caption: null,
+		displayPath: name
+	};
+}
+
 async function registerBackend(
 	page: Page,
 	onModel?: (name: string) => Promise<void>,
@@ -82,21 +94,23 @@ async function registerBackend(
 					type: 'ADDED',
 					kind: 'CUBE',
 					cube: 'Edited Cube',
+					container: null,
 					path: 'Edited Cube',
 					fromName: null,
 					toName: 'Edited Cube',
 					from: null,
-					to: null,
+					to: cubeElement('Edited Cube'),
 					breaking: false
 				},
 				{
 					type: 'REMOVED',
 					kind: 'CUBE',
 					cube: 'Original Cube',
+					container: null,
 					path: 'Original Cube',
 					fromName: 'Original Cube',
 					toName: null,
-					from: null,
+					from: cubeElement('Original Cube'),
 					to: null,
 					breaking: true
 				}
@@ -221,11 +235,12 @@ test('Preview reports a rename as breaking and lists broken references', async (
 				type: 'RENAMED',
 				kind: 'CUBE',
 				cube: 'Store Sales 2',
+				container: null,
 				path: 'Store Sales 2',
 				fromName: 'Store Sales',
 				toName: 'Store Sales 2',
-				from: null,
-				to: null,
+				from: cubeElement('Store Sales'),
+				to: cubeElement('Store Sales 2'),
 				breaking: true
 			}
 		],
@@ -284,10 +299,30 @@ test('Compare swaps the editor for a side-by-side diff against the saved copy', 
 	await expect(modifiedPane).toBeVisible();
 	await expect(originalPane).toContainText('Original');
 	await expect(modifiedPane).toContainText('Edited');
-	// Toggle back to the plain editor, still holding the pending edit.
+	// Saving in Compare updates the saved copy on the left without leaving the view.
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByText(/Saved "Foodmart"/)).toBeVisible();
+	await expect(originalPane).toContainText('Edited');
+	await expect(modifiedPane).toContainText('Edited');
+	// The toggle stays available once the edit becomes the saved baseline.
+	await expect(page.getByRole('button', { name: 'Editing' })).toBeEnabled();
 	await page.getByRole('button', { name: 'Editing' }).click();
 	await expect(page.locator('.monaco-diff-editor')).toHaveCount(0);
 	await expect(editor).toContainText('Edited');
+});
+
+test('Compare on an unchanged file can return to editing', async ({ page }) => {
+	await registerBackend(page);
+	await page.goto('/admin/model-ide');
+	await page.getByRole('button', { name: 'Foodmart' }).click();
+	await page.getByRole('button', { name: 'Compare' }).click();
+	const diffEditor = page.locator('.monaco-diff-editor');
+	await expect(diffEditor.locator('.original .monaco-editor')).toContainText('Original');
+	await expect(diffEditor.locator('.modified .monaco-editor')).toContainText('Original');
+	await expect(page.getByRole('button', { name: 'Editing' })).toBeEnabled();
+	await page.getByRole('button', { name: 'Editing' }).click();
+	await expect(diffEditor).toHaveCount(0);
+	await expect(page.locator('.monaco-editor')).toContainText('Original');
 });
 
 test('Ossie completion refreshes when returning to an already-open datasource', async ({

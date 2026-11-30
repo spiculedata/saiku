@@ -9,7 +9,7 @@
 	 * (saiku#1428): the committed model on the left (read-only), the pending edit on the
 	 * right. Mirrors {@link MonacoEditor.svelte}'s conventions: dynamic `monaco-editor`
 	 * import (keeps the package out of the SSR/Vitest `node` graph), theme tracking,
-	 * external `modified` updates synced into the model with change suppression.
+	 * external `original` and `modified` updates synced into their models with change suppression.
 	 */
 	interface Props {
 		original: string;
@@ -68,8 +68,12 @@
 	});
 
 	$effect(() => {
-		// Sync external updates into the modified model (the original is read-only history).
+		// A save replaces the saved baseline while Compare remains open.
 		if (!mounted || !monacoMod) return;
+		const originalModel = diffEditor?.getOriginalEditor().getModel();
+		if (originalModel && originalModel.getValue() !== original) {
+			originalModel.setValue(original);
+		}
 		const model = diffEditor?.getModifiedEditor().getModel();
 		if (model && model.getValue() !== modified) {
 			suppressChange = true;

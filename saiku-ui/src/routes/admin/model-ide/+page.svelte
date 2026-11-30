@@ -526,7 +526,7 @@
 				<Button
 					onclick={() => (showDiff = !showDiff)}
 					variant="outline"
-					disabled={!hasBaseline || (!isDirty && showDiff)}
+					disabled={!hasBaseline}
 					title={hasBaseline
 						? 'Side-by-side diff against the saved copy'
 						: 'Save the file once to compare against it'}

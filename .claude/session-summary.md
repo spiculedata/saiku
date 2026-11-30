@@ -75,6 +75,12 @@ pushed down; normal sessions append and the history stays useful.
 
 ## Log
 
+## 2026-11-30 — feature/1428-model-ide-branch-preview — PR #2630 review rework
+**Was doing:** exposed the model-diff record helpers in JSON with a response serialization test, kept Compare available on a saved file, and synced the saved pane after Save. UI check, 2,740 Vitest tests, lint, build and TypeScript compilation passed locally.
+**Now:** check PR #2630 CI for the Java response test and the two Compare browser paths after the push.
+**Watch out:** this host has no Java or Maven executable; Chromium cannot launch because `libglib-2.0.so.0` is missing, so those tests need CI verification.
+**Refs:** #1428, PR #2630
+
 ## 2026-11-29 — feature/1428-model-ide-branch-preview — PR #2630 UI CI rework
 **Was doing:** gave the Monaco diff host a definite height, fixed the Model IDE's startup URL/selection race, and strengthened the Playwright compare and Ossie completion checks. UI check, 2,740 Vitest tests, lint and build pass locally.
 **Now:** check PR #2630's `ui` CI job after the rework push, especially the seven Model IDE browser tests.

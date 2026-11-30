@@ -4,6 +4,8 @@
  */
 package org.saiku.service.schema.diff;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 /**
  * One structural difference between the before and after models (saiku#1434).
  *
@@ -69,6 +71,7 @@ public record ModelChange(
     }
 
     /** The display path of whichever side exists (the new name for a rename). */
+    @JsonProperty("path")
     public String path() {
         if (to != null) {
             return to.displayPath();
@@ -76,10 +79,12 @@ public record ModelChange(
         return from.displayPath();
     }
 
+    @JsonProperty("fromName")
     public String fromName() {
         return from == null ? null : from.name();
     }
 
+    @JsonProperty("toName")
     public String toName() {
         return to == null ? null : to.name();
     }
