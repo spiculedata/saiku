@@ -4,6 +4,8 @@
  */
 package org.saiku.service.schema.diff;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 /**
  * One reference from a saved query, dashboard or app to a member that the after-model no longer
  * resolves (saiku#1434).
@@ -44,6 +46,7 @@ public record BrokenReference(
     }
 
     /** One line of the report, e.g. {@code homes/admin/x.saikudash — tile-kpi — [Measures].[Unit Sales]}. */
+    @JsonProperty("describe")
     public String describe() {
         return file + " — " + (location == null || location.isBlank() ? "(file)" : location) + " — " + mdxForm() + " ("
                 + reason + ")";

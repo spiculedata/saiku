@@ -10,15 +10,24 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.saiku.service.schema.diff.BrokenReference;
+import org.saiku.service.schema.diff.ModelChange;
+import org.saiku.service.schema.diff.ModelDiffReport;
+import org.saiku.service.schema.diff.ModelElement;
+import org.saiku.service.schema.diff.ModelElementKind;
+import org.saiku.service.schema.diff.ModelFormat;
 import org.saiku.service.user.UserService;
 
 /**
@@ -77,6 +86,56 @@ public class ModelDiffResourceTest {
             assertFalse(body.isClean());
             assertTrue(body.isBreaking());
         }
+    }
+
+    @Test
+    public void responseJsonIncludesTheFieldsRenderedByBranchPreview() throws IOException {
+        ModelElement added = new ModelElement(ModelElementKind.CUBE, "New Cube", null, "New Cube");
+        ModelElement removed = new ModelElement(ModelElementKind.CUBE, "Old Cube", null, "Old Cube");
+        ModelElement renamedFrom = new ModelElement(ModelElementKind.CUBE, "Sales", null, "Sales");
+        ModelElement renamedTo = new ModelElement(ModelElementKind.CUBE, "Revenue", null, "Revenue");
+        ModelElement level = new ModelElement(ModelElementKind.LEVEL, "Sales", "Product", "Family");
+        BrokenReference broken = new BrokenReference(
+                "homes/admin/kpi.saikudash",
+                "tile-kpi",
+                ModelElementKind.CUBE,
+                null,
+                null,
+                "Sales",
+                BrokenReference.UNKNOWN_CUBE);
+        ModelDiffResponse response = new ModelDiffResponse(
+                new ModelDiffReport(
+                        ModelFormat.MONDRIAN_XML,
+                        "Foodmart",
+                        "Foodmart",
+                        List.of(
+                                ModelChange.added(added),
+                                ModelChange.removed(removed),
+                                ModelChange.renamed(renamedFrom, renamedTo),
+                                ModelChange.added(level)),
+                        List.of(broken),
+                        1),
+                false);
+
+        ObjectMapper mapper = new ObjectMapper();
+        JsonNode json = mapper.readTree(mapper.writeValueAsString(response));
+        JsonNode changes = json.path("changes");
+        assertEquals("New Cube", changes.get(0).path("path").asText());
+        assertEquals("New Cube", changes.get(0).path("toName").asText());
+        assertEquals("New Cube", changes.get(0).path("to").path("displayPath").asText());
+        assertEquals("Old Cube", changes.get(1).path("path").asText());
+        assertEquals("Old Cube", changes.get(1).path("fromName").asText());
+        assertEquals("Old Cube", changes.get(1).path("from").path("displayPath").asText());
+        assertEquals("Revenue", changes.get(2).path("path").asText());
+        assertEquals("Sales", changes.get(2).path("fromName").asText());
+        assertEquals("Revenue", changes.get(2).path("toName").asText());
+        assertEquals("Sales / Product / Family", changes.get(3).path("path").asText());
+        assertEquals(
+                "Sales / Product / Family",
+                changes.get(3).path("to").path("displayPath").asText());
+        assertEquals(
+                "homes/admin/kpi.saikudash — tile-kpi — [Sales] (cube no longer exists in the model)",
+                json.path("brokenReferences").get(0).path("describe").asText());
     }
 
     @Test

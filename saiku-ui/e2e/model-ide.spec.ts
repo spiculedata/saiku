@@ -14,12 +14,26 @@ function model(name: string, dataset: string) {
 	};
 }
 
+function cubeElement(name: string) {
+	return {
+		kind: 'CUBE',
+		cube: name,
+		container: null,
+		name,
+		signature: '',
+		caption: null,
+		displayPath: name
+	};
+}
+
 async function registerBackend(
 	page: Page,
-	onModel?: (name: string) => Promise<void>
-): Promise<{ uploads: string[]; modelRequests: string[] }> {
+	onModel?: (name: string) => Promise<void>,
+	onDiff?: () => Record<string, unknown>
+): Promise<{ uploads: string[]; modelRequests: string[]; diffRequests: string[] }> {
 	const uploads: string[] = [];
 	const modelRequests: string[] = [];
+	const diffRequests: string[] = [];
 	// Register the fallback first; Playwright checks newer routes first.
 	await page.route('**/rest/**', (route) =>
 		route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })
@@ -67,6 +81,52 @@ async function registerBackend(
 	await page.route('**/rest/saiku/admin/ossie/schema/*', (route) =>
 		route.fulfill({ status: 200, contentType: 'text/plain', body: YAML })
 	);
+	// Branch preview (saiku#1428): the Model IDE diffs the pending edit against the saved
+	// copy via POST /rest/saiku/admin/model/diff.
+	await page.route('**/rest/saiku/admin/model/diff', async (route) => {
+		diffRequests.push(route.request().postData() ?? '');
+		const report = onDiff?.() ?? {
+			format: 'MONDRIAN_XML',
+			beforeName: 'Foodmart',
+			afterName: 'Foodmart',
+			changes: [
+				{
+					type: 'ADDED',
+					kind: 'CUBE',
+					cube: 'Edited Cube',
+					container: null,
+					path: 'Edited Cube',
+					fromName: null,
+					toName: 'Edited Cube',
+					from: null,
+					to: cubeElement('Edited Cube'),
+					breaking: false
+				},
+				{
+					type: 'REMOVED',
+					kind: 'CUBE',
+					cube: 'Original Cube',
+					container: null,
+					path: 'Original Cube',
+					fromName: 'Original Cube',
+					toName: null,
+					from: cubeElement('Original Cube'),
+					to: null,
+					breaking: true
+				}
+			],
+			brokenReferences: [],
+			filesScanned: 0,
+			affectedFiles: 0,
+			clean: true,
+			breaking: true
+		};
+		await route.fulfill({
+			status: 200,
+			contentType: 'application/json',
+			body: JSON.stringify(report)
+		});
+	});
 	await page.route('**/rest/saiku/*/discover/*/ossie-model', async (route) => {
 		const name = decodeURIComponent(
 			new URL(route.request().url()).pathname.split('/').at(-2) ?? ''
@@ -79,7 +139,7 @@ async function registerBackend(
 			body: JSON.stringify(model(name, name === 'A' ? 'live_alpha' : 'live_beta'))
 		});
 	});
-	return { uploads, modelRequests };
+	return { uploads, modelRequests, diffRequests };
 }
 
 async function selectOssie(page: Page, name: string): Promise<void> {
@@ -95,12 +155,29 @@ async function expectSuggestions(page: Page, present: string, absent: string): P
 	const input = page.getByRole('textbox', { name: 'Editor content' });
 	await input.focus();
 	await input.press('Control+End');
-	await input.press('Control+Space');
 	const suggestions = page.locator('.suggest-widget .monaco-list-row');
-	await expect(suggestions.filter({ hasText: present })).toBeVisible();
+	// The response event can precede the page's catalogue update. Reopen completion
+	// until the current datasource's names reach Monaco, then check the visible list.
+	await expect
+		.poll(async () => {
+			await input.press('Escape');
+			await input.press('Control+Space');
+			return suggestions.filter({ hasText: present }).isVisible();
+		})
+		.toBe(true);
 	await expect(suggestions.filter({ hasText: absent })).toHaveCount(0);
 	await input.press('Escape');
 }
+
+test('opening a model from its URL selects it once after the list loads', async ({ page }) => {
+	const backend = await registerBackend(page);
+	await page.goto('/admin/model-ide?open=ossie%3AA');
+	await expect(
+		page.locator('.ide__file-list').getByRole('button', { name: 'A', exact: true })
+	).toHaveClass(/ide__file--active/);
+	await expectSuggestions(page, 'live_alpha', 'live_beta');
+	expect(backend.modelRequests).toEqual(['A']);
+});
 
 test('Mondrian opens its saved XML and uploads the edited editor content', async ({ page }) => {
 	const backend = await registerBackend(page);
@@ -118,6 +195,134 @@ test('Mondrian opens its saved XML and uploads the edited editor content', async
 	expect(backend.uploads).toHaveLength(1);
 	expect(backend.uploads[0]).toContain(EDITED_XML);
 	expect(backend.uploads[0]).not.toContain(ORIGINAL_XML);
+});
+
+test('Preview changes reports the cubes the pending edit adds and removes', async ({ page }) => {
+	const backend = await registerBackend(page);
+	await page.goto('/admin/model-ide');
+	await page.getByRole('button', { name: 'Foodmart' }).click();
+	const editor = page.locator('.monaco-editor');
+	await expect(editor).toContainText('Original');
+	const input = editor.getByRole('textbox', { name: 'Editor content' });
+	await input.focus();
+	await input.press('Control+A');
+	await page.keyboard.insertText(EDITED_XML);
+	// Pending edit: the preview diffs against the saved copy.
+	await expect(page.getByRole('button', { name: /Preview changes/ })).toBeEnabled();
+	await page.getByRole('button', { name: /Preview changes/ }).click();
+	await expect(page.getByText(/\+ Edited Cube/)).toBeVisible();
+	await expect(page.getByText(/- Original Cube/)).toBeVisible();
+	// The report names both sides after the open file.
+	const body = JSON.parse(backend.diffRequests[0]) as {
+		before: { content: string; name: string };
+		after: { content: string; name: string };
+	};
+	expect(body.before.content).toContain('Original');
+	expect(body.after.content).toContain('Edited');
+	expect(body.before.name).toBe('Foodmart');
+	expect(body.after.name).toBe('Foodmart');
+	// Preview never writes: no upload until Save.
+	expect(backend.uploads).toHaveLength(0);
+});
+
+test('Preview reports a rename as breaking and lists broken references', async ({ page }) => {
+	await registerBackend(page, undefined, () => ({
+		format: 'MONDRIAN_XML',
+		beforeName: 'Foodmart',
+		afterName: 'Foodmart',
+		changes: [
+			{
+				type: 'RENAMED',
+				kind: 'CUBE',
+				cube: 'Store Sales 2',
+				container: null,
+				path: 'Store Sales 2',
+				fromName: 'Store Sales',
+				toName: 'Store Sales 2',
+				from: cubeElement('Store Sales'),
+				to: cubeElement('Store Sales 2'),
+				breaking: true
+			}
+		],
+		brokenReferences: [
+			{
+				file: 'homes/admin/kpi.saikudash',
+				location: 'tile-kpi',
+				kind: 'CUBE',
+				cube: null,
+				dimension: null,
+				name: 'Store Sales',
+				reason: 'cube no longer exists in the model',
+				describe:
+					'homes/admin/kpi.saikudash — tile-kpi — [Store Sales] (cube no longer exists in the model)'
+			}
+		],
+		filesScanned: 3,
+		affectedFiles: 1,
+		clean: false,
+		breaking: true
+	}));
+	await page.goto('/admin/model-ide');
+	await page.getByRole('button', { name: 'Foodmart' }).click();
+	const editor = page.locator('.monaco-editor');
+	await expect(editor).toContainText('Original');
+	const input = editor.getByRole('textbox', { name: 'Editor content' });
+	await input.focus();
+	await input.press('Control+A');
+	await page.keyboard.insertText(EDITED_XML);
+	await page.getByRole('button', { name: /Preview changes/ }).click();
+	await expect(page.getByText(/~ Store Sales → Store Sales 2/)).toBeVisible();
+	await expect(page.getByText(/NOT safe to merge/)).toBeVisible();
+	await expect(page.getByText(/kpi\.saikudash/)).toBeVisible();
+});
+
+test('Compare swaps the editor for a side-by-side diff against the saved copy', async ({
+	page
+}) => {
+	await registerBackend(page);
+	await page.goto('/admin/model-ide');
+	await page.getByRole('button', { name: 'Foodmart' }).click();
+	const editor = page.locator('.monaco-editor');
+	await expect(editor).toContainText('Original');
+	const input = editor.getByRole('textbox', { name: 'Editor content' });
+	await input.focus();
+	await input.press('Control+A');
+	await page.keyboard.insertText(EDITED_XML);
+	await page.getByRole('button', { name: 'Compare' }).click();
+	const diffEditor = page.locator('.monaco-diff-editor');
+	await expect(diffEditor).toBeVisible();
+	// Both panes must have a visible layout. The left holds the saved copy and the right
+	// holds the pending edit; text on a zero-height editor would not be usable.
+	const originalPane = diffEditor.locator('.original .monaco-editor');
+	const modifiedPane = diffEditor.locator('.modified .monaco-editor');
+	await expect(originalPane).toBeVisible();
+	await expect(modifiedPane).toBeVisible();
+	await expect(originalPane).toContainText('Original');
+	await expect(modifiedPane).toContainText('Edited');
+	// Saving in Compare updates the saved copy on the left without leaving the view.
+	await page.getByRole('button', { name: 'Save', exact: true }).click();
+	await expect(page.getByText(/Saved "Foodmart"/)).toBeVisible();
+	await expect(originalPane).toContainText('Edited');
+	await expect(modifiedPane).toContainText('Edited');
+	// The toggle stays available once the edit becomes the saved baseline.
+	await expect(page.getByRole('button', { name: 'Editing' })).toBeEnabled();
+	await page.getByRole('button', { name: 'Editing' }).click();
+	await expect(page.locator('.monaco-diff-editor')).toHaveCount(0);
+	await expect(editor).toContainText('Edited');
+});
+
+test('Compare on an unchanged file can return to editing', async ({ page }) => {
+	await registerBackend(page);
+	await page.goto('/admin/model-ide');
+	await page.getByRole('button', { name: 'Foodmart' }).click();
+	await page.getByRole('button', { name: 'Compare' }).click();
+	const diffEditor = page.locator('.monaco-diff-editor');
+	await expect(diffEditor.locator('.original .monaco-editor')).toContainText('Original');
+	await expect(diffEditor.locator('.modified .monaco-editor')).toContainText('Original');
+	await expect(page.getByRole('button', { name: 'Editing' })).toBeEnabled();
+	await page.getByRole('button', { name: 'Editing' }).click();
+	await expect(diffEditor).toHaveCount(0);
+	await expect(page.locator('.monaco-editor')).toContainText('Original');
 });
 
 test('Ossie completion refreshes when returning to an already-open datasource', async ({

@@ -17,6 +17,11 @@ A promoted entry has the same shape plus `**Status:** promoted`, `**Supersedes:*
 
 ---
 
+## 2026-11-30 — Model diff: verify the JSON that Jackson actually emits
+When UI code uses helper methods on Java records, annotate those methods for JSON output or derive their values from record components. Serialize a real response in a Java test and check every UI field.
+**Why:** Jackson serializes record components, but ordinary helper methods such as `path()` and `describe()` are absent from the response even when UI mocks include them.
+**Source:** PR #2630 review of #1428
+
 ## 2026-11-25 — CI credential gate: track non-redirect credential writes
 When tracking credential files by path, include `tee`, in-place edits, and script writes that name `settings.xml` or `.npmrc`; keep explicit custom paths so later Maven `-s` and `rm` steps are modeled.
 **Why:** redirect-only tracking let a later PR-controlled build read a token written by common commands while the gate reported no finding.
