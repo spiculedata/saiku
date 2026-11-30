@@ -34,10 +34,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
  *
  * <p>Restriction-only: the toggles can only narrow what the Spring Security
  * chain already granted, never widen it. An unrestricted feature, a missing
- * principal (Spring answers 401), or any error reading the toggles must fail
- * the request only through the gates that actually apply — this filter never
- * throws, and a broken registry degrades to "pass through and let Spring and
- * the resources decide".
+ * principal (Spring answers 401) is left to Spring. An unreadable toggles file
+ * denies every feature to non-admins until an admin restores a valid file.
  *
  * <p>The MDX workbench ({@code workbench}) has no REST prefix here: it shares
  * {@code /saiku/api/query} with the main workspace query editor, and gating the
@@ -98,10 +96,14 @@ public class FeatureGateFilter implements ContainerRequestFilter {
         requestContext.abortWith(Response.status(Response.Status.FORBIDDEN)
                 .type(MediaType.APPLICATION_JSON)
                 .entity(Map.of(
-                        "status", "ERROR",
-                        "error", ERROR_CODE,
-                        "feature", key,
-                        "message", "This feature has been disabled for your account by an administrator."))
+                        "status",
+                        "ERROR",
+                        "error",
+                        ERROR_CODE,
+                        "feature",
+                        key,
+                        "message",
+                        "This feature has been disabled for your account by an administrator."))
                 .build());
     }
 

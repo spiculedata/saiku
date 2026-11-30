@@ -23,7 +23,6 @@ import java.util.List;
  * the stored config file only ever references known keys.
  */
 public enum FeatureCatalogue {
-
     DASHBOARDS(
             "dashboards",
             "Dashboards",
@@ -31,13 +30,7 @@ public enum FeatureCatalogue {
             "/dashboards",
             List.of("/saiku/api/dashboards"),
             true),
-    APPS(
-            "apps",
-            "Apps",
-            "App Builder index and saved apps",
-            "/apps",
-            List.of("/saiku/api/apps"),
-            true),
+    APPS("apps", "Apps", "App Builder index and saved apps", "/apps", List.of("/saiku/api/apps"), true),
     NOTEBOOKS(
             "notebooks",
             "Notebooks",
@@ -103,8 +96,6 @@ public enum FeatureCatalogue {
 
     /** Every REST prefix of every server-enforced feature, for the gate's path map. */
     public static List<String> allRestPrefixes() {
-        return Arrays.stream(values())
-                .flatMap(f -> f.restPrefixes.stream())
-                .toList();
+        return Arrays.stream(values()).flatMap(f -> f.restPrefixes.stream()).toList();
     }
 }

@@ -106,6 +106,8 @@ public class FeatureToggleAuditLog {
                     e.toString());
         } catch (RuntimeException e) {
             log.error("Feature toggle audit SERIALISATION FAILED — entry lost: {}", e.toString());
+        } finally {
+            writeLock.unlock();
         }
     }
 

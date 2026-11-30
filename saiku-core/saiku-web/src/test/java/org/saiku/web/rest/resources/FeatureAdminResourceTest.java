@@ -15,6 +15,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Rule;
@@ -99,6 +104,7 @@ public class FeatureAdminResourceTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     public void updateWritesTheGrantAndAuditsBeforeAndAfter() {
         authenticateAs("admin", "ROLE_ADMIN");
         FeatureAdminResource.GrantBody body = new FeatureAdminResource.GrantBody();
@@ -111,7 +117,8 @@ public class FeatureAdminResourceTest {
         assertEquals(List.of("ROLE_NOTEBOOKS", "ROLE_USER"), toggles.grantOf("notebooks"));
 
         // The audit entry names the actor and the (null) previous grant.
-        List<FeatureToggleAuditEntry> audit = resource.audit();
+        List<FeatureToggleAuditEntry> audit =
+                (List<FeatureToggleAuditEntry>) resource.audit().getEntity();
         assertEquals(1, audit.size());
         assertEquals("admin", audit.get(0).actor);
         assertEquals("notebooks", audit.get(0).feature);
@@ -122,7 +129,8 @@ public class FeatureAdminResourceTest {
         FeatureAdminResource.GrantBody second = new FeatureAdminResource.GrantBody();
         second.roles = new String[] {};
         resource.update("notebooks", second);
-        List<FeatureToggleAuditEntry> audit2 = resource.audit();
+        List<FeatureToggleAuditEntry> audit2 =
+                (List<FeatureToggleAuditEntry>) resource.audit().getEntity();
         assertEquals(2, audit2.size());
         assertEquals(List.of("ROLE_NOTEBOOKS", "ROLE_USER"), audit2.get(1).before);
         assertEquals("an empty rewrite is an update to admins-only", List.of(), audit2.get(1).after);
@@ -131,6 +139,7 @@ public class FeatureAdminResourceTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
     public void resetRemovesTheGrantAndAuditsAReset() throws IOException {
         authenticateAs("admin", "ROLE_ADMIN");
         FeatureAdminResource.GrantBody grant = new FeatureAdminResource.GrantBody();
@@ -142,7 +151,8 @@ public class FeatureAdminResourceTest {
 
         FeatureToggles fresh = new FeatureToggles(togglesFile);
         assertNull("the reset restores unrestricted", fresh.grantOf("notebooks"));
-        List<FeatureToggleAuditEntry> audit = resource.audit();
+        List<FeatureToggleAuditEntry> audit =
+                (List<FeatureToggleAuditEntry>) resource.audit().getEntity();
         assertEquals(2, audit.size());
         assertEquals(FeatureToggleAuditEntry.ACTION_RESET, audit.get(1).action);
         assertEquals(List.of("ROLE_NOTEBOOKS"), audit.get(1).before);
@@ -158,5 +168,41 @@ public class FeatureAdminResourceTest {
         // A grant of only blanks normalises to the empty list = admins only.
         FeatureToggles toggles = new FeatureToggles(togglesFile);
         assertEquals(List.of(), toggles.grantOf("notebooks"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void concurrentUpdatesPreserveEveryFeatureAndAuditEntry() throws Exception {
+        String[] keys = {"dashboards", "apps", "notebooks", "workbench", "sql-workbench"};
+        CountDownLatch ready = new CountDownLatch(keys.length);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(keys.length);
+        try {
+            List<Future<Response>> results = new java.util.ArrayList<>();
+            for (String key : keys) {
+                results.add(pool.submit(() -> {
+                    authenticateAs("admin", "ROLE_ADMIN");
+                    FeatureAdminResource.GrantBody body = new FeatureAdminResource.GrantBody();
+                    body.roles = new String[] {"ROLE_" + key.toUpperCase(java.util.Locale.ROOT)};
+                    ready.countDown();
+                    start.await();
+                    return resource.update(key, body);
+                }));
+            }
+            assertTrue("all workers started", ready.await(10, TimeUnit.SECONDS));
+            start.countDown();
+            for (Future<Response> result : results) {
+                assertEquals(200, result.get(10, TimeUnit.SECONDS).getStatus());
+            }
+            FeatureToggles fresh = new FeatureToggles(togglesFile);
+            for (String key : keys) {
+                assertEquals(List.of("ROLE_" + key.toUpperCase(java.util.Locale.ROOT)), fresh.grantOf(key));
+            }
+            List<FeatureToggleAuditEntry> audit =
+                    (List<FeatureToggleAuditEntry>) resource.audit().getEntity();
+            assertEquals(keys.length, audit.size());
+        } finally {
+            pool.shutdownNow();
+        }
     }
 }

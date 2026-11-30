@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileTime;
@@ -20,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
@@ -57,6 +59,7 @@ public final class FeatureToggles {
     private static final Logger log = LoggerFactory.getLogger(FeatureToggles.class);
 
     private static final ObjectMapper WRITE_MAPPER = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
+    private static final FileTime UNREADABLE_MTIME = FileTime.fromMillis(Long.MIN_VALUE);
 
     /** The admin superuser authority — the wired {@code adminRoles} of {@code UserService}
      *  is exactly {@code ROLE_ADMIN}; admins are never feature-denied. */
@@ -65,16 +68,17 @@ public final class FeatureToggles {
     private static final class Snapshot {
         final Map<String, List<String>> grants;
         final FileTime mtime;
+        final boolean unreadable;
 
-        Snapshot(Map<String, List<String>> grants, FileTime mtime) {
+        Snapshot(Map<String, List<String>> grants, FileTime mtime, boolean unreadable) {
             this.grants = grants;
             this.mtime = mtime;
+            this.unreadable = unreadable;
         }
     }
 
     private final Path file;
-    private final AtomicReference<Snapshot> snapshot =
-            new AtomicReference<>(new Snapshot(Map.of(), null));
+    private final AtomicReference<Snapshot> snapshot = new AtomicReference<>(new Snapshot(Map.of(), null, false));
 
     public FeatureToggles(Path file) {
         this.file = Objects.requireNonNull(file, "file");
@@ -98,7 +102,14 @@ public final class FeatureToggles {
      * feature the catalogue doesn't know.
      */
     public List<String> grantOf(String key) {
-        List<String> roles = refresh().grants.get(key);
+        if (FeatureCatalogue.of(key) == null) {
+            return null;
+        }
+        Snapshot current = refresh();
+        if (current.unreadable) {
+            return List.of();
+        }
+        List<String> roles = current.grants.get(key);
         if (roles == null) {
             return null;
         }
@@ -107,7 +118,15 @@ public final class FeatureToggles {
 
     /** Every configured grant, keyed by feature key (unmodifiable; unrestricted keys are absent). */
     public Map<String, List<String>> allGrants() {
-        return Collections.unmodifiableMap(new LinkedHashMap<>(refresh().grants));
+        Snapshot current = refresh();
+        if (current.unreadable) {
+            Map<String, List<String>> denied = new LinkedHashMap<>();
+            for (FeatureCatalogue feature : FeatureCatalogue.values()) {
+                denied.put(feature.key, List.of());
+            }
+            return Collections.unmodifiableMap(denied);
+        }
+        return Collections.unmodifiableMap(new LinkedHashMap<>(current.grants));
     }
 
     /**
@@ -151,8 +170,8 @@ public final class FeatureToggles {
      * @throws IOException when the file cannot be written (the caller answers
      *     500 and nothing is half-applied — the previous file still stands)
      */
-    public Map<String, List<String>> save(Map<String, List<String>> grants) throws IOException {
-        Map<String, List<String>> clean = new LinkedHashMap<>();
+    public synchronized Map<String, List<String>> save(Map<String, List<String>> grants) throws IOException {
+        Map<String, List<String>> clean = new TreeMap<>();
         if (grants != null) {
             for (Map.Entry<String, List<String>> e : grants.entrySet()) {
                 if (e.getValue() == null) {
@@ -162,14 +181,20 @@ public final class FeatureToggles {
                 clean.put(e.getKey(), sorted);
             }
         }
-        Map<String, Object> doc = new LinkedHashMap<>();
-        doc.put("features", clean);
-        if (file.getParent() != null) {
-            Files.createDirectories(file.getParent());
+        Map<String, Object> features = new LinkedHashMap<>();
+        for (Map.Entry<String, List<String>> entry : clean.entrySet()) {
+            features.put(entry.getKey(), Map.of("roles", entry.getValue()));
         }
-        Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
-        Files.writeString(tmp, WRITE_MAPPER.writeValueAsString(doc), StandardCharsets.UTF_8);
-        Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        Map<String, Object> doc = Map.of("features", features);
+        Path parent = file.toAbsolutePath().getParent();
+        Files.createDirectories(parent);
+        Path tmp = Files.createTempFile(parent, file.getFileName().toString() + ".", ".tmp");
+        try {
+            Files.writeString(tmp, WRITE_MAPPER.writeValueAsString(doc), StandardCharsets.UTF_8);
+            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
         // Force the next read to pick the new file up even if its mtime granularity
         // hides the write from the signature check.
         snapshot.set(scan());
@@ -186,7 +211,7 @@ public final class FeatureToggles {
             // No file: unrestricted. Cache that only if we previously had a file
             // (it was deleted) or never loaded one — cheap no-op otherwise.
             if (current.mtime != null) {
-                Snapshot empty = new Snapshot(Map.of(), null);
+                Snapshot empty = new Snapshot(Map.of(), null, false);
                 snapshot.compareAndSet(current, empty);
                 return empty;
             }
@@ -203,53 +228,66 @@ public final class FeatureToggles {
     private FileTime mtimeOf() {
         try {
             return Files.getLastModifiedTime(file);
-        } catch (IOException e) {
+        } catch (NoSuchFileException e) {
             return null;
+        } catch (IOException | SecurityException e) {
+            return UNREADABLE_MTIME;
         }
     }
 
     private Snapshot scan() {
         FileTime mtime = mtimeOf();
         if (mtime == null) {
-            return new Snapshot(Map.of(), null);
+            return new Snapshot(Map.of(), null, false);
+        }
+        if (UNREADABLE_MTIME.equals(mtime)) {
+            log.error("Feature toggles file metadata unreadable; denying non-admins: {}", file);
+            return new Snapshot(Map.of(), mtime, true);
         }
         try {
             String raw = Files.readString(file, StandardCharsets.UTF_8);
             JsonNode doc = WRITE_MAPPER.readTree(raw);
             Map<String, List<String>> grants = new LinkedHashMap<>();
             JsonNode features = doc == null ? null : doc.get("features");
-            if (features != null && features.isObject()) {
-                var fields = features.fields();
-                while (fields.hasNext()) {
-                    var e = fields.next();
-                    JsonNode roles = e.getValue() == null ? null : e.getValue().get("roles");
-                    if (roles != null && roles.isArray()) {
-                        List<String> list = new ArrayList<>();
-                        for (JsonNode role : roles) {
-                            if (role != null && !role.isNull()) {
-                                String value = role.asText();
-                                if (value != null && !value.isBlank()) {
-                                    list.add(value.trim());
-                                }
-                            }
+            if (features == null || !features.isObject()) {
+                throw new IOException("Expected an object at features");
+            }
+            var fields = features.fields();
+            while (fields.hasNext()) {
+                var e = fields.next();
+                if (e.getValue() == null || e.getValue().isNull()) {
+                    continue;
+                }
+                if (!e.getValue().isObject()) {
+                    throw new IOException("Expected grant object for " + e.getKey());
+                }
+                JsonNode roles = e.getValue().get("roles");
+                if (roles == null) {
+                    throw new IOException("Missing roles for " + e.getKey());
+                }
+                if (roles.isNull()) {
+                    continue;
+                }
+                if (!roles.isArray()) {
+                    throw new IOException("Expected roles array for " + e.getKey());
+                }
+                List<String> list = new ArrayList<>();
+                for (JsonNode role : roles) {
+                    if (role != null && role.isTextual()) {
+                        String value = role.asText();
+                        if (value != null && !value.isBlank()) {
+                            list.add(value.trim());
                         }
-                        grants.put(e.getKey(), List.copyOf(list));
+                    } else {
+                        throw new IOException("Expected role string for " + e.getKey());
                     }
                 }
+                grants.put(e.getKey(), List.copyOf(list));
             }
-            return new Snapshot(Collections.unmodifiableMap(grants), mtime);
+            return new Snapshot(Collections.unmodifiableMap(grants), mtime, false);
         } catch (IOException | RuntimeException e) {
-            // An unparseable file must never break the gate (it sits on the hot
-            // path), and the grant map it carried is unrecoverable — we cannot
-            // tell which keys were restricted. So the file reads as EMPTY: every
-            // feature behaves unrestricted, exactly like a missing config. That
-            // falls back to what the Spring Security chain already enforces (the
-            // pre-#2618 posture) rather than silently denying surfaces, and the
-            // failure is logged loudly so ops fix the file; the admin panel
-            // surfaces it too because the grants it just wrote appear to not
-            // stick. Never throw.
-            log.error("Feature toggles file unreadable, ignoring until it parses: {} ({})", file, e.toString());
-            return new Snapshot(Map.of(), mtime);
+            log.error("Feature toggles file unreadable; denying non-admins: {} ({})", file, e.toString());
+            return new Snapshot(Map.of(), mtime, true);
         }
     }
 }

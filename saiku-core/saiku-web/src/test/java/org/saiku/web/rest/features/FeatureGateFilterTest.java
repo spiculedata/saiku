@@ -5,14 +5,11 @@
 package org.saiku.web.rest.features;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertTrue;
 
 import jakarta.ws.rs.container.ContainerRequestContext;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
-import java.net.URI;
 import java.util.List;
 import org.junit.After;
 import org.junit.Test;
@@ -47,8 +44,7 @@ public class FeatureGateFilterTest {
     /** Run the filter for a path; return the aborted response or null when the request passed. */
     private Response run(String path) {
         StubRequestContext req = new StubRequestContext(path);
-        new FeatureGateFilter(new org.saiku.service.features.FeatureToggles(
-                        "/nonexistent/feature-toggles.json"))
+        new FeatureGateFilter(new org.saiku.service.features.FeatureToggles("/nonexistent/feature-toggles.json"))
                 .filter(req);
         return req.aborted;
     }
@@ -68,7 +64,8 @@ public class FeatureGateFilterTest {
 
     @Test
     public void prefixMustNotMatchMidSegment() {
-        assertNull("a longer path sharing a prefix string is not gated",
+        assertNull(
+                "a longer path sharing a prefix string is not gated",
                 FeatureGateFilter.featureOf("/saiku/api/notebooks-extra/x"));
     }
 
@@ -92,8 +89,7 @@ public class FeatureGateFilterTest {
 
     @Test
     public void deniedNonAdminIsRefused403FeatureDisabled() {
-        FeatureGateFilter filter =
-                new FeatureGateFilter(new org.saiku.service.features.FeatureToggles(denyingFile()));
+        FeatureGateFilter filter = new FeatureGateFilter(new org.saiku.service.features.FeatureToggles(denyingFile()));
         authenticateWith("ROLE_USER");
         StubRequestContext req = new StubRequestContext("/saiku/api/notebooks/run");
         filter.filter(req);
@@ -142,8 +138,7 @@ public class FeatureGateFilterTest {
     private String denyingFile() {
         try {
             java.nio.file.Path file = java.nio.file.Files.createTempFile("feature-toggles", ".json");
-            java.nio.file.Files.writeString(
-                    file, "{\"features\":{\"notebooks\":{\"roles\":[]}}}");
+            java.nio.file.Files.writeString(file, "{\"features\":{\"notebooks\":{\"roles\":[]}}}");
             file.toFile().deleteOnExit();
             return file.toString();
         } catch (java.io.IOException e) {
@@ -257,11 +252,6 @@ public class FeatureGateFilterTest {
                 }
 
                 @Override
-                public java.net.URI resolve(String uri) {
-                    throw new UnsupportedOperationException();
-                }
-
-                @Override
                 public java.net.URI relativize(java.net.URI uri) {
                     throw new UnsupportedOperationException();
                 }
@@ -334,12 +324,47 @@ public class FeatureGateFilterTest {
         }
 
         @Override
-        public java.util.Map<String, Boolean> getProperties() {
+        public Object getProperty(String name) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public java.util.Collection<String> getPropertyNames() {
             throw new UnsupportedOperationException();
         }
 
         @Override
         public void setProperty(String name, Object object) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void removeProperty(String name) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void setRequestUri(java.net.URI uri) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void setRequestUri(java.net.URI baseUri, java.net.URI requestUri) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public jakarta.ws.rs.core.Request getRequest() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public java.util.Map<String, jakarta.ws.rs.core.Cookie> getCookies() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public boolean hasEntity() {
             throw new UnsupportedOperationException();
         }
 
@@ -350,31 +375,6 @@ public class FeatureGateFilterTest {
 
         @Override
         public java.io.InputStream getEntityStream() {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public void suspend() {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public void suspend(long timeout, java.util.concurrent.TimeUnit timeUnit) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public void cancel() {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public void cancel(long timeout) {
-            throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public void cancel(java.util.Date timeout) {
             throw new UnsupportedOperationException();
         }
     }

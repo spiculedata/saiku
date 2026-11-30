@@ -40,7 +40,6 @@ public class FeatureTogglesTest {
     }
 
     private static final Set<String> USER = Set.of("ROLE_USER");
-    private static final Set<String> ANALYST = Set.of("ROLE_USER", "ROLE_ANALYST");
     private static final Set<String> ADMIN = Set.of("ROLE_USER", "ROLE_ADMIN");
 
     @Test
@@ -81,7 +80,9 @@ public class FeatureTogglesTest {
         toggles.save(Map.of("notebooks", List.of("ROLE_NOTEBOOKS")));
         assertTrue(toggles.isEnabled("notebooks", ADMIN));
         assertTrue("a granted role passes", toggles.isEnabled("notebooks", Set.of("ROLE_NOTEBOOKS")));
-        assertTrue("a granted role among others passes", toggles.isEnabled("notebooks", ANALYST));
+        assertTrue(
+                "a granted role among others passes",
+                toggles.isEnabled("notebooks", Set.of("ROLE_USER", "ROLE_NOTEBOOKS")));
         assertFalse("an ungranted role is denied", toggles.isEnabled("notebooks", USER));
     }
 
@@ -105,7 +106,9 @@ public class FeatureTogglesTest {
         assertTrue(Files.exists(file));
         String raw = Files.readString(file);
         assertTrue(raw.contains("\"notebooks\""));
+        assertTrue(raw.contains("\"roles\""));
         assertFalse("an unrestricted feature leaves no dead config", raw.contains("\"apps\""));
+        assertEquals(List.of("ROLE_A", "ROLE_Z"), new FeatureToggles(file).grantOf("notebooks"));
     }
 
     @Test
@@ -133,14 +136,30 @@ public class FeatureTogglesTest {
     }
 
     @Test
-    public void unparseable_file_degrades_to_unrestricted_and_never_throws() throws Exception {
+    public void unparseable_file_denies_non_admins_and_never_throws() throws Exception {
         FeatureToggles toggles = new FeatureToggles(file);
         toggles.save(Map.of("notebooks", List.of("ROLE_NOTEBOOKS")));
+        var previousMtime = Files.getLastModifiedTime(file);
         Files.writeString(file, "{ this is not json");
+        Files.setLastModifiedTime(file, java.nio.file.attribute.FileTime.fromMillis(previousMtime.toMillis() + 2000));
         // grantOf/isEnabled read the file fresh; a broken file must not throw.
-        assertNull("a broken file reads as unrestricted", toggles.grantOf("notebooks"));
-        assertTrue(toggles.isEnabled("notebooks", USER));
+        assertEquals("a broken file denies every configured feature", List.of(), toggles.grantOf("notebooks"));
+        assertFalse(toggles.isEnabled("notebooks", USER));
+        assertFalse(toggles.isEnabled("apps", USER));
+        assertTrue(toggles.isEnabled("notebooks", ADMIN));
         assertNotNull(toggles.allGrants());
+    }
+
+    @Test
+    public void invalid_schema_on_first_read_denies_non_admins_until_repaired() throws Exception {
+        Files.writeString(file, "{\"features\":{\"notebooks\":[\"ROLE_USER\"]}}");
+        FeatureToggles toggles = new FeatureToggles(file);
+        assertFalse(toggles.isEnabled("notebooks", USER));
+        assertFalse(toggles.isEnabled("apps", USER));
+        assertTrue(toggles.isEnabled("apps", ADMIN));
+        toggles.save(Map.of("notebooks", List.of("ROLE_USER")));
+        assertTrue(toggles.isEnabled("notebooks", USER));
+        assertTrue(toggles.isEnabled("apps", USER));
     }
 
     @Test
@@ -155,7 +174,9 @@ public class FeatureTogglesTest {
         // The MDX workbench shares the query API with the workspace — its
         // enforcement is UI-level only, and the catalogue must say so honestly.
         assertFalse(FeatureCatalogue.of("workbench").serverEnforced);
-        assertTrue("a UI-only feature names no REST prefixes", FeatureCatalogue.of("workbench").restPrefixes.isEmpty());
+        assertTrue(
+                "a UI-only feature names no REST prefixes",
+                FeatureCatalogue.of("workbench").restPrefixes.isEmpty());
         for (FeatureCatalogue f : FeatureCatalogue.values()) {
             if (f.serverEnforced) {
                 assertFalse("a server-enforced feature names its REST prefixes", f.restPrefixes.isEmpty());

@@ -108,15 +108,26 @@ public class FeatureAdminResource {
                     .build();
         }
         List<String> grant = body == null ? null : normalise(body.roles);
-        List<String> before = toggles.grantOf(key);
+        List<String> before;
         try {
-            Map<String, List<String>> current = new LinkedHashMap<>(toggles.allGrants());
-            if (grant == null) {
-                current.remove(key);
-            } else {
-                current.put(key, grant);
+            synchronized (toggles) {
+                before = toggles.grantOf(key);
+                Map<String, List<String>> current = new LinkedHashMap<>(toggles.allGrants());
+                if (grant == null) {
+                    current.remove(key);
+                } else {
+                    current.put(key, grant);
+                }
+                toggles.save(current);
+                FeatureToggleAuditEntry entry = new FeatureToggleAuditEntry();
+                entry.actor = actor();
+                entry.feature = key;
+                entry.action =
+                        grant == null ? FeatureToggleAuditEntry.ACTION_RESET : FeatureToggleAuditEntry.ACTION_UPDATE;
+                entry.before = before;
+                entry.after = grant;
+                auditLog.record(entry);
             }
-            toggles.save(current);
         } catch (IOException e) {
             log.error("Feature toggle write failed for {} (actor {}): {}", key, actor(), e.toString());
             return Response.serverError()
@@ -127,13 +138,6 @@ public class FeatureAdminResource {
                             "message", "The feature toggles file could not be written; nothing changed."))
                     .build();
         }
-        FeatureToggleAuditEntry entry = new FeatureToggleAuditEntry();
-        entry.actor = actor();
-        entry.feature = key;
-        entry.action = grant == null ? FeatureToggleAuditEntry.ACTION_RESET : FeatureToggleAuditEntry.ACTION_UPDATE;
-        entry.before = before;
-        entry.after = grant;
-        auditLog.record(entry);
         Map<String, Object> ok = new LinkedHashMap<>();
         ok.put("status", "OK");
         ok.put("feature", key);
@@ -146,7 +150,9 @@ public class FeatureAdminResource {
     @Produces(MediaType.APPLICATION_JSON)
     @Path("/audit")
     public Response audit() {
-        return Response.ok(auditLog.readRecent()).type(MediaType.APPLICATION_JSON).build();
+        return Response.ok(auditLog.readRecent())
+                .type(MediaType.APPLICATION_JSON)
+                .build();
     }
 
     /* ------------------------------- helpers ------------------------------ */
@@ -157,8 +163,7 @@ public class FeatureAdminResource {
         org.springframework.security.core.Authentication auth =
                 org.springframework.security.core.context.SecurityContextHolder.getContext() == null
                         ? null
-                        : org.springframework.security.core.context.SecurityContextHolder
-                                .getContext()
+                        : org.springframework.security.core.context.SecurityContextHolder.getContext()
                                 .getAuthentication();
         if (auth != null
                 && auth.isAuthenticated()

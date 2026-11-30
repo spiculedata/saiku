@@ -31,13 +31,12 @@ public class FeatureToggleAuditLogTest {
                 tmp.getRoot().toPath().resolve("logs").resolve("feature-toggle-audit.jsonl"), true);
     }
 
-    private static FeatureToggleAuditEntry entry(String actor, String feature, List<String> before, List<String> after) {
+    private static FeatureToggleAuditEntry entry(
+            String actor, String feature, List<String> before, List<String> after) {
         FeatureToggleAuditEntry e = new FeatureToggleAuditEntry();
         e.actor = actor;
         e.feature = feature;
-        e.action = after == null
-                ? FeatureToggleAuditEntry.ACTION_RESET
-                : FeatureToggleAuditEntry.ACTION_UPDATE;
+        e.action = after == null ? FeatureToggleAuditEntry.ACTION_RESET : FeatureToggleAuditEntry.ACTION_UPDATE;
         e.before = before;
         e.after = after;
         return e;
@@ -74,7 +73,9 @@ public class FeatureToggleAuditLogTest {
         dir.toFile().mkdirs();
         FeatureToggleAuditLog auditLog = new FeatureToggleAuditLog(dir, true);
         auditLog.record(entry("admin", "notebooks", null, List.of("ROLE_NOTEBOOKS")));
-        assertTrue("an unwritable trail reads as empty, never throws", auditLog.readRecent().isEmpty());
+        assertTrue(
+                "an unwritable trail reads as empty, never throws",
+                auditLog.readRecent().isEmpty());
     }
 
     @Test

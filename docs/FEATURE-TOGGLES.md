@@ -43,6 +43,10 @@ the Spring Security chain already granted; they never grant a role the caller
 does not hold. The SQL workbench's static `ROLE_SQL_EXEC` gate continues to
 apply on top of its toggle.
 
+If the config file exists but cannot be parsed or read, all catalogue features
+are denied to non-admins until the file is repaired. Admins retain access to
+the Features panel and can save a valid replacement. The error is logged.
+
 ## Enforcement
 
 `org.saiku.web.rest.features.FeatureGateFilter` — a Jersey request filter
