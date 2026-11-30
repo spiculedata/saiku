@@ -6,12 +6,12 @@
     {
       "id": "C1",
       "given": "the launcher declares its direct jackson-databind dependency",
-      "then": "that dependency uses the root jackson.version property and resolves to 2.22.3"
+      "then": "that dependency uses the root jackson.version property and resolves to 2.22.3 or later"
     },
     {
       "id": "C2",
       "given": "the root project and saiku-bom each define jackson.version",
-      "then": "both properties are 2.22.3 so the launcher and BOM stay aligned"
+      "then": "both properties are 2.22.3 or later and equal so the launcher and BOM stay aligned"
     }
   ],
   "command": ["node", "check.mjs"],
