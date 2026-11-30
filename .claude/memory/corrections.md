@@ -17,6 +17,11 @@ A promoted entry has the same shape plus `**Status:** promoted`, `**Supersedes:*
 
 ---
 
+## 2026-11-30 — Feature toggles: persist and load the same grant schema
+When saving feature grants, round-trip the JSON through a new registry instance. Treat an existing unreadable or malformed config as denied for non-admins, and serialize each admin read-modify-write with its audit entry.
+**Why:** A mismatched writer and loader silently reopened restricted features; a corrupt file did the same, and concurrent updates could overwrite each other or stall on an unreleased audit lock.
+**Source:** PR #2619 review of #2618
+
 ## 2026-11-25 — CI credential gate: track non-redirect credential writes
 When tracking credential files by path, include `tee`, in-place edits, and script writes that name `settings.xml` or `.npmrc`; keep explicit custom paths so later Maven `-s` and `rm` steps are modeled.
 **Why:** redirect-only tracking let a later PR-controlled build read a token written by common commands while the gate reported no finding.
