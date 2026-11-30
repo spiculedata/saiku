@@ -207,6 +207,22 @@ public class SqlWorkbenchServiceTest {
     }
 
     @Test
+    public void unparseableWrites_keepReadOnlyViolationAndRejectedAudit() {
+        for (String sql : List.of(
+                "CREATE TABLE copied_customer (id INT)",
+                "INSERT INTO customer (id) VALUES (3) ON CONFLICT (id) DO NOTHING")) {
+            SqlWorkbenchException ex = assertThrows(
+                    SqlWorkbenchException.class,
+                    () -> service.execute("alice", sqlExecRoles, DATA_SOURCE_ID, sql, null));
+            assertEquals(SqlWorkbenchException.Code.READ_ONLY_VIOLATION, ex.getCode());
+            assertTrue(ex.getMessage().contains("Only read-only queries"));
+        }
+        List<SqlWorkbenchAuditEntry> audited = auditLog.recent(10, 0, null);
+        assertEquals(2, audited.size());
+        assertTrue(audited.stream().allMatch(entry -> SqlWorkbenchAuditEntry.OUTCOME_REJECTED.equals(entry.outcome)));
+    }
+
+    @Test
     public void unknownDatasource_isRejected() {
         SqlWorkbenchException ex = assertThrows(
                 SqlWorkbenchException.class,

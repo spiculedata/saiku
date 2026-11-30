@@ -50,8 +50,9 @@ import org.apache.calcite.sql.parser.SqlParser;
  * </ol>
  *
  * <p>saiku#2598: a statement neither grammar can parse is STILL rejected — the guard stays
- * fail-closed — but it is reported as a <b>syntactic</b> problem (see {@link
- * SqlSyntaxException}): the message carries the standard grammar's line/column and a short
+ * fail-closed. A genuine write remains a read-only policy violation even when Calcite cannot
+ * parse its dialect syntax; other parse failures are reported as a <b>syntactic</b> problem (see
+ * {@link SqlSyntaxException}): the message carries the standard grammar's line/column and a short
  * reason, so a typo does not read like a permission problem.
  *
  * <p>saiku#2522: a parse of the raw text is NOT enough, because the validated statement and the
@@ -100,6 +101,38 @@ public final class ReadOnlySqlGuard {
      * because that is exactly the hole saiku#2318 describes.
      */
     private static final Set<String> LEXICAL_ALLOWLIST = Set.of("SHOW", "DESCRIBE", "DESC");
+
+    /** Write-capable and DDL statements that must retain the policy verdict when Calcite's
+     *  grammar cannot parse a dialect form. This classifies a refusal; it never allows execution. */
+    private static final Set<String> WRITE_OR_DDL_KEYWORDS = Set.of(
+            "INSERT",
+            "UPDATE",
+            "DELETE",
+            "MERGE",
+            "REPLACE",
+            "UPSERT",
+            "CREATE",
+            "DROP",
+            "TRUNCATE",
+            "ALTER",
+            "GRANT",
+            "REVOKE",
+            "COPY",
+            "SET",
+            "LOCK",
+            "CALL",
+            "EXEC",
+            "EXECUTE",
+            "DO",
+            "VACUUM",
+            "ANALYZE",
+            "REFRESH",
+            "COMMENT",
+            "RENAME",
+            "ATTACH",
+            "DETACH",
+            "PRAGMA",
+            "EXPLAIN");
 
     /** Parse-tree node kinds accepted as the top-level statement. All pure queries. */
     private static final Set<SqlKind> ALLOWED_TOP_LEVEL_KINDS = EnumSet.of(
@@ -250,14 +283,16 @@ public final class ReadOnlySqlGuard {
 
         // Neither grammar reads it. The only allowance left is a strict lexical one: a single,
         // comment-free statement starting with a read-only introspection keyword. Anything else
-        // fails closed — but as a SYNTAX error the caller can act on (saiku#2598), with the
-        // standard grammar's position and reason, not as a read-only violation.
+        // fails closed. Writes retain the policy verdict; other parse failures use the standard
+        // grammar's position and reason in a syntax error (saiku#2598).
         if (LEXICAL_ALLOWLIST.contains(firstWord(statement).toUpperCase(Locale.ROOT))) {
             return statement;
         }
-        // EXPLAIN is refused by policy, and PostgreSQL data-modifying CTEs must also keep the
-        // #2318 read-only verdict even though Calcite cannot parse their DML bodies.
-        if ("EXPLAIN".equalsIgnoreCase(firstWord(statement)) || containsDataModifyingCte(statement)) {
+        // Calcite's core grammar cannot read many DDL and dialect DML forms. They are still
+        // policy refusals, as are SELECT INTO and PostgreSQL data-modifying CTEs (#2318).
+        if (WRITE_OR_DDL_KEYWORDS.contains(firstWord(statement).toUpperCase(Locale.ROOT))
+                || containsSelectInto(statement)
+                || containsDataModifyingCte(statement)) {
             throw new IllegalArgumentException(
                     "Only read-only queries are allowed here; the statement could not be parsed as one");
         }
@@ -281,11 +316,32 @@ public final class ReadOnlySqlGuard {
             "\\bAS\\s*(?:(?:NOT\\s+)?MATERIALIZED\\s*)?\\(\\s*(?:INSERT|UPDATE|DELETE|MERGE)\\b",
             Pattern.CASE_INSENSITIVE);
 
+    /** SELECT INTO writes a table or file in the supported dialects; Calcite may not parse it. */
+    private static final Pattern SELECT_OR_INTO = Pattern.compile("\\bSELECT\\b|\\bINTO\\b", Pattern.CASE_INSENSITIVE);
+
+    private static boolean containsSelectInto(String statement) {
+        Matcher keywords = SELECT_OR_INTO.matcher(maskQuotedText(statement));
+        boolean sawSelect = false;
+        while (keywords.find()) {
+            if ("SELECT".equalsIgnoreCase(keywords.group())) {
+                sawSelect = true;
+            } else if (sawSelect) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** The DML keyword must start a CTE body, not appear inside a string or quoted identifier. */
     private static boolean containsDataModifyingCte(String statement) {
         if (!"WITH".equalsIgnoreCase(firstWord(statement))) {
             return false;
         }
+        return DATA_MODIFYING_CTE.matcher(maskQuotedText(statement)).find();
+    }
+
+    /** Preserve keyword positions while excluding string literals and quoted identifiers. */
+    private static String maskQuotedText(String statement) {
         StringBuilder unquoted = new StringBuilder(statement.length());
         char quote = 0;
         for (int i = 0; i < statement.length(); i++) {
@@ -307,14 +363,14 @@ public final class ReadOnlySqlGuard {
                 unquoted.append(c);
             }
         }
-        return DATA_MODIFYING_CTE.matcher(unquoted).find();
+        return unquoted.toString();
     }
 
     /** Builds the caller-safe message for a statement neither grammar could parse: the standard
      *  grammar's position, a short reason, and the standing read-only sentence. No stack trace,
      *  no Java class name, and truncated so a pathological parser message cannot flood the
-     *  response (saiku#2598). */
-    private static String syntaxMessage(SqlParseException error) {
+     *  response (saiku#2598). Package-visible to test Calcite's non-JavaCC message shape. */
+    static String syntaxMessage(SqlParseException error) {
         String raw = error.getMessage() == null ? "" : error.getMessage();
         String near = encounteredToken(raw);
         String where = "SQL syntax error at line " + posLine(error) + ", column " + posColumn(error);
@@ -339,7 +395,9 @@ public final class ReadOnlySqlGuard {
         }
         // No "Encountered …" sentence (e.g. Calcite's own semantic failures): the first line of
         // the parser's message is the reason. Sanitized — never a class name or stack frame.
-        return firstSentence(sanitize(raw));
+        return firstSentence(sanitize(raw))
+                .replaceFirst("\\s+at line \\d+, column \\d+\\.?$", "")
+                .replaceFirst("\\.+$", "");
     }
 
     private static int posLine(SqlParseException error) {

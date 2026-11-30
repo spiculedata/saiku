@@ -11,6 +11,8 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import org.apache.calcite.sql.parser.SqlParseException;
+import org.apache.calcite.sql.parser.SqlParserPos;
 import org.junit.Test;
 
 /** saiku#1107 — unit coverage for the SQL workbench's read-only statement guard. */
@@ -81,7 +83,7 @@ public class ReadOnlySqlGuardTest {
 
     @Test
     public void rejects_drop() {
-        assertThrows(IllegalArgumentException.class, () -> ReadOnlySqlGuard.checkReadOnly("DROP TABLE customer"));
+        assertPolicyRefusal("DROP TABLE customer");
     }
 
     @Test
@@ -214,7 +216,7 @@ public class ReadOnlySqlGuardTest {
 
     @Test
     public void createTable_isRejected() {
-        assertThrows(IllegalArgumentException.class, () -> ReadOnlySqlGuard.checkReadOnly("CREATE TABLE x (a INT)"));
+        assertPolicyRefusal("CREATE TABLE x (a INT)");
     }
 
     @Test
@@ -495,12 +497,11 @@ public class ReadOnlySqlGuardTest {
 
     @Test
     public void syntaxMessage_isTruncated_andCarriesNoClassNamesOrStackFrames() {
-        // "SELECT … INTO OUTFILE" is unparseable; whatever the parser reports, the caller-facing
-        // message must stay a bounded, class-name-free sentence.
+        // A long identifier in a syntax error must not flood a caller-facing response.
         ReadOnlySqlGuard.SqlSyntaxException ex = assertThrows(
                 ReadOnlySqlGuard.SqlSyntaxException.class,
-                () -> ReadOnlySqlGuard.checkReadOnly("SELECT id INTO OUTFILE '/tmp/x' FROM customer"));
-        assertTrue(ex.getMessage().length() <= 400);
+                () -> ReadOnlySqlGuard.checkReadOnly("SELECT * FROM '" + "a".repeat(500) + "'"));
+        assertEquals(400, ex.getMessage().length());
         assertFalse(ex.getMessage().matches("(?s).*\\w+\\.\\w+\\.\\w+.*")); // no a.b.c dotted class path
         assertFalse(ex.getMessage().contains("Exception"));
         assertFalse(ex.getMessage().contains("at line \n")); // no stack frame shape
@@ -513,6 +514,48 @@ public class ReadOnlySqlGuardTest {
                 IllegalArgumentException.class, () -> ReadOnlySqlGuard.checkReadOnly("DELETE FROM customer"));
         assertFalse(ex instanceof ReadOnlySqlGuard.SqlSyntaxException);
         assertTrue(ex.getMessage().contains("Only read-only queries"));
+    }
+
+    @Test
+    public void unparseableDdlAndDialectWrites_keepThePolicyVerdict() {
+        for (String sql : new String[] {
+            "TRUNCATE TABLE customer",
+            "ALTER TABLE customer ADD COLUMN note TEXT",
+            "GRANT SELECT ON customer TO analyst",
+            "INSERT INTO customer (id) VALUES (3) ON CONFLICT (id) DO NOTHING",
+            "UPDATE customer SET id = 3 FROM other WHERE customer.id = other.id",
+            "DELETE FROM customer USING other WHERE customer.id = other.id",
+            "SELECT id INTO copied_customer FROM customer",
+            "SELECT id INTO OUTFILE '/tmp/x' FROM customer",
+            "COPY customer TO '/tmp/x'",
+            "SET ROLE analyst",
+            "LOCK TABLE customer IN EXCLUSIVE MODE"
+        }) {
+            assertPolicyRefusal(sql);
+        }
+    }
+
+    @Test
+    public void quotedIntoInMalformedSelect_isStillASyntaxError() {
+        assertThrows(
+                ReadOnlySqlGuard.SqlSyntaxException.class, () -> ReadOnlySqlGuard.checkReadOnly("SELECT 'INTO' FROM"));
+    }
+
+    @Test
+    public void calciteSemanticReason_doesNotRepeatPositionOrPeriod() {
+        SqlParseException error = new SqlParseException(
+                "Unexpected keyword 'CREATE' at line 1, column 1.", new SqlParserPos(1, 1), null, null, null);
+        assertEquals(
+                "SQL syntax error at line 1, column 1: Unexpected keyword 'CREATE'. "
+                        + "Only read-only statements can be run in the SQL workbench.",
+                ReadOnlySqlGuard.syntaxMessage(error));
+    }
+
+    private static void assertPolicyRefusal(String sql) {
+        IllegalArgumentException ex =
+                assertThrows(sql, IllegalArgumentException.class, () -> ReadOnlySqlGuard.checkReadOnly(sql));
+        assertFalse(sql, ex instanceof ReadOnlySqlGuard.SqlSyntaxException);
+        assertTrue(sql, ex.getMessage().contains("Only read-only queries"));
     }
 
     @Test

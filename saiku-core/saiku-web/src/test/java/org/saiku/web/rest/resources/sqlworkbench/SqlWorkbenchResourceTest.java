@@ -129,6 +129,19 @@ public class SqlWorkbenchResourceTest {
     }
 
     @Test
+    public void query_unparseableDdlAndDialectDml_return400WithReadOnlyViolationCode() {
+        for (String sql : List.of(
+                "CREATE TABLE copied_customer (id INT)",
+                "INSERT INTO customer (id) VALUES (2) ON CONFLICT (id) DO NOTHING")) {
+            Response response = resource.query(new QueryRequest(DATA_SOURCE_ID, sql, null));
+            assertEquals(400, response.getStatus());
+            ErrorBody body = (ErrorBody) response.getEntity();
+            assertEquals("READ_ONLY_VIOLATION", body.code());
+            assertTrue(body.message().contains("Only read-only queries"));
+        }
+    }
+
+    @Test
     public void query_dataModifyingCte_stillReturns400WithReadOnlyViolationCode() {
         Response response = resource.query(
                 new QueryRequest(DATA_SOURCE_ID, "WITH d AS (DELETE FROM customer RETURNING 1) SELECT * FROM d", null));
