@@ -130,7 +130,9 @@ public class ModelDiffResourceTest {
         assertEquals("Sales", changes.get(2).path("fromName").asText());
         assertEquals("Revenue", changes.get(2).path("toName").asText());
         assertEquals("Sales / Product / Family", changes.get(3).path("path").asText());
-        assertEquals("Sales / Product / Family", changes.get(3).path("to").path("displayPath").asText());
+        assertEquals(
+                "Sales / Product / Family",
+                changes.get(3).path("to").path("displayPath").asText());
         assertEquals(
                 "homes/admin/kpi.saikudash — tile-kpi — [Sales] (cube no longer exists in the model)",
                 json.path("brokenReferences").get(0).path("describe").asText());
