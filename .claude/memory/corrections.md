@@ -17,6 +17,11 @@ A promoted entry has the same shape plus `**Status:** promoted`, `**Supersedes:*
 
 ---
 
+## 2026-11-30 — SQL workbench: classify unparseable writes as policy refusals
+When Calcite cannot parse a statement, keep `READ_ONLY_VIOLATION` for a write or DDL leading keyword, an unquoted `SELECT … INTO`, and a data-modifying CTE. Assert the code and wording for dialect forms as well as ordinary writes.
+**Why:** Calcite's core grammar rejects valid write syntax in several dialects, so treating every parse failure as a syntax error breaks #2598 C2.
+**Source:** PR #2608 review of #2598
+
 ## 2026-11-25 — CI credential gate: track non-redirect credential writes
 When tracking credential files by path, include `tee`, in-place edits, and script writes that name `settings.xml` or `.npmrc`; keep explicit custom paths so later Maven `-s` and `rm` steps are modeled.
 **Why:** redirect-only tracking let a later PR-controlled build read a token written by common commands while the gate reported no finding.

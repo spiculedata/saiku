@@ -207,6 +207,22 @@ public class SqlWorkbenchServiceTest {
     }
 
     @Test
+    public void unparseableWrites_keepReadOnlyViolationAndRejectedAudit() {
+        for (String sql : List.of(
+                "CREATE TABLE copied_customer (id INT)",
+                "INSERT INTO customer (id) VALUES (3) ON CONFLICT (id) DO NOTHING")) {
+            SqlWorkbenchException ex = assertThrows(
+                    SqlWorkbenchException.class,
+                    () -> service.execute("alice", sqlExecRoles, DATA_SOURCE_ID, sql, null));
+            assertEquals(SqlWorkbenchException.Code.READ_ONLY_VIOLATION, ex.getCode());
+            assertTrue(ex.getMessage().contains("Only read-only queries"));
+        }
+        List<SqlWorkbenchAuditEntry> audited = auditLog.recent(10, 0, null);
+        assertEquals(2, audited.size());
+        assertTrue(audited.stream().allMatch(entry -> SqlWorkbenchAuditEntry.OUTCOME_REJECTED.equals(entry.outcome)));
+    }
+
+    @Test
     public void unknownDatasource_isRejected() {
         SqlWorkbenchException ex = assertThrows(
                 SqlWorkbenchException.class,
@@ -743,6 +759,37 @@ public class SqlWorkbenchServiceTest {
                         null));
         assertEquals(SqlWorkbenchException.Code.READ_ONLY_VIOLATION, ex.getCode());
         assertEquals(0, tableCount("T3"));
+    }
+
+    /**
+     * saiku#2598 — a statement the guard cannot parse is a SYNTAX error (SQL_SYNTAX_ERROR), not a
+     * permission problem: the message carries the parse position and the refusal is still audited.
+     */
+    @Test
+    public void unparseableStatement_isRejectedAsSqlSyntaxError_notReadOnlyViolation() {
+        SqlWorkbenchException ex = assertThrows(
+                SqlWorkbenchException.class,
+                () -> service.execute("alice", sqlExecRoles, DATA_SOURCE_ID, "select * from 'account'", null));
+        assertEquals(SqlWorkbenchException.Code.SQL_SYNTAX_ERROR, ex.getCode());
+        assertTrue(ex.getMessage().contains("SQL syntax error"));
+        assertTrue(ex.getMessage().contains("Only read-only statements can be run"));
+        assertEquals(
+                SqlWorkbenchAuditEntry.OUTCOME_REJECTED,
+                auditLog.recent(1, 0, null).get(0).outcome);
+    }
+
+    /** saiku#2598 — an unterminated quote names the unterminated quote. */
+    @Test
+    public void unbalancedQuote_isRejectedAsSqlSyntaxError_withItsOwnMessage() {
+        SqlWorkbenchException ex = assertThrows(
+                SqlWorkbenchException.class,
+                () -> service.execute(
+                        "alice", sqlExecRoles, DATA_SOURCE_ID, "select * from account where name = 'o", null));
+        assertEquals(SqlWorkbenchException.Code.SQL_SYNTAX_ERROR, ex.getCode());
+        assertTrue(ex.getMessage().contains("Unterminated string or identifier quote"));
+        assertEquals(
+                SqlWorkbenchAuditEntry.OUTCOME_REJECTED,
+                auditLog.recent(1, 0, null).get(0).outcome);
     }
 
     // saiku#2599 — the datasource info / table-list metadata surface.
