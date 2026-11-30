@@ -75,6 +75,12 @@ pushed down; normal sessions append and the history stays useful.
 
 ## Log
 
+## 2026-11-30 — feature/e2e-ossie-refresh-flake-2632 — PR #2633 opened, flaky model-ide e2e root-caused and fixed
+**Was doing:** shipped. Root cause of the #2632 flake was not the test's timing: `onMount` read the `?open` deep-link only after `loadAll()` resolved, so a selection made while the load was in flight (the e2e's click) was replayed after the load — a second `/discover/…/ossie-model` request, hence `modelRequests ['A','A','B','A']`. Fixed by capturing the param before the first await; spec-first in `acceptance/2632/` (red on base, green on head); e2e passes `--repeat-each=20`.
+**Now:** nothing pending — wait for CI/review on PR #2633.
+**Watch out:** the failing run's error (`toEqual` on `modelRequests`) pointed away from the issue's own hypothesis ("asserts before the catalogue refresh lands"); reproduce locally before trusting it. Also: `npm install-scripts approve esbuild core-js` is needed before any build on this host (npm 11 allowScripts blocks their postinstalls), and the Playwright browser needs `LD_LIBRARY_PATH` + `FONTCONFIG_FILE` pointing at user-extracted Debian libs (no sudo here).
+**Refs:** saiku#2632, PR #2633, `saiku-ui/src/routes/admin/model-ide/+page.svelte`, `acceptance/2632/`.
+
 ## 2026-11-25 — feature/2459-ci-secret-lifecycle-gate — PR #2494 base conflict rework
 **Was doing:** merged current development into the PR branch, retaining both sides of the corrections and session entries; the credential gate remains unchanged.
 **Now:** check PR #2494 CI after the push, especially the Python scripts and acceptance gate.
