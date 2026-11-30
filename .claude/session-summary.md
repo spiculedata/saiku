@@ -75,6 +75,12 @@ pushed down; normal sessions append and the history stays useful.
 
 ## Log
 
+## 2026-11-30 — feature/feature-toggles-2618 — PR #2619 review rework
+**Was doing:** pushed the grant-schema, corrupt-config, concurrent-update and Java-test fixes on the existing PR branch.
+**Now:** check PR #2619 CI on commit `291ab02f1`, especially the JDK 22 build and launcher JAR.
+**Watch out:** local Maven stops before compilation because GitHub Packages returns 401 for Mondrian and olap4j; direct compilation and all 30 focused JUnit tests passed with cached JARs.
+**Refs:** #2618, PR #2619
+
 ## 2026-11-25 — feature/2459-ci-secret-lifecycle-gate — PR #2494 base conflict rework
 **Was doing:** merged current development into the PR branch, retaining both sides of the corrections and session entries; the credential gate remains unchanged.
 **Now:** check PR #2494 CI after the push, especially the Python scripts and acceptance gate.
