@@ -7,7 +7,7 @@ default in the fork and therefore the default in Saiku.
 ## Source + install
 
 - Upstream: https://github.com/spiculedata/mondrian-saiku
-- Published artifact: `pentaho:mondrian:4.8.1.0` on GitHub Packages
+- Published artifact: `pentaho:mondrian:4.8.1.34` on GitHub Packages
   (`https://maven.pkg.github.com/spiculedata/mondrian-saiku`). The Saiku root
   pom registers this repo; you need a `<server id="github-mondrian-saiku">`
   entry in `~/.m2/settings.xml` with a GitHub username + PAT
