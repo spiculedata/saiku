@@ -79,7 +79,7 @@
 	},
 	"dependencies": {
 		"@concepttocloud/saiku-design-system": "*",
-		"@lucide/svelte": "^1.75.0",
+		"@lucide/svelte": "^1.83.0",
 		"@xyflow/svelte": "^2.0.2",
 		"apache-arrow": "^21.2.0",
 		"bits-ui": "^2.21.0",
@@ -87,12 +87,12 @@
 		"css-tree": "^3.2.1",
 		"dompurify": "^3.4.18",
 		"echarts": "^6.0.0",
-		"elkjs": "^0.12.1",
+		"elkjs": "^0.12.2",
 		"html-to-image": "^1.11.13",
 		"jspdf": "^4.2.1",
-		"monaco-editor": "^0.57.0",
+		"monaco-editor": "^0.58.0",
 		"tailwind-merge": "^3.7.1",
-		"tailwind-variants": "^4.0.2",
+		"tailwind-variants": "^4.1.0",
 		"yaml": "^2.9.1"
 	},
 	"overrides": {
