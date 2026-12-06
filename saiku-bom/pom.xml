@@ -103,7 +103,7 @@
             <dependency>
                 <groupId>org.postgresql</groupId>
                 <artifactId>postgresql</artifactId>
-                <version>42.7.14</version>
+                <version>42.7.15</version>
             </dependency>
             <!-- quack-jdbc: JDBC driver for DuckDB's native Quack client-server
                  protocol (jdbc:quack://). Lets Ossie warehouses target a remote
