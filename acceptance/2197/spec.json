@@ -1,7 +1,7 @@
 {
   "issue": 2197,
   "title": "The saiku-sql integration suite runs in Maven verify and CI fails when it silently runs zero tests",
-  "kind": "command",
+  "kind": "ui",
   "criteria": [
     {
       "id": "C1",
