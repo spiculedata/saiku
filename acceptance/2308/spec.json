@@ -1,0 +1,14 @@
+{
+  "issue": 2308,
+  "title": "The Maven CI job retains the unit and integration JaCoCo evidence (jacoco.exec and site XML/CSV) as a downloadable java-coverage artifact",
+  "kind": "command",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "the Maven job in .github/workflows/ci.yml, on a green or red run",
+      "then": "a SHA-pinned actions/upload-artifact step named java-coverage runs after the coverage-floor verification with if: always(), uploads **/target/jacoco.exec, **/target/site/jacoco/jacoco.xml and **/target/site/jacoco/jacoco.csv, keeps them 30 days, and only warns when a run produced no files"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}
