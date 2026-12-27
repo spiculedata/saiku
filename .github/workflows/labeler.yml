@@ -11,6 +11,10 @@ name: Labeler
 on:
   pull_request_target:
     types: [opened, synchronize, reopened]
+  # Manual health check (saiku#2640): the pull_request_target path has failed with
+  # startup_failure (no jobs, no logs) since 2026-12-02; workflow_dispatch lets a
+  # maintainer confirm this file still parses and creates jobs without opening a PR.
+  workflow_dispatch:
 
 permissions:
   contents: read
