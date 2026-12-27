@@ -20,9 +20,10 @@
 # tests, and conflating them makes the trend lie.
 #
 # Usage: ./scripts/quality-report.sh [--strict] [--title "Java"]
-#   --strict  exit 1 if any declared signal is below its floor (for local
-#              use and ad-hoc verification; the workflow does not use it —
-#              ci.yml is the gate)
+#   --strict  exit 1 if any declared signal is below its floor, or if a
+#              declared signal was not measured at all — a floor with no
+#              report is not a pass (for local use and ad-hoc verification;
+#              the workflow does not use it — ci.yml is the gate)
 # Writes the fragment to stdout.
 set -euo pipefail
 
@@ -38,7 +39,7 @@ while [ $# -gt 0 ]; do
     --strict) STRICT=1 ;;
     --title) TITLE="${2:?--title needs a value}"; shift ;;
     -h | --help)
-      sed -n '2,25p' "$0"
+      sed -n '2,26p' "$0"
       exit 0
       ;;
     *)
@@ -81,6 +82,7 @@ line_coverage() {
 
 regressions=0
 unmeasured=0
+declared_unmeasured=0
 notes=()
 
 printf '### %s\n\n' "$TITLE"
@@ -110,6 +112,9 @@ while IFS= read -r module; do
     row_note="no surefire report — did the module's tests run?"
     unmeasured=$((unmeasured + 1))
     notes+=("\`$module\` — $row_note")
+    if [ -n "$test_floor" ]; then
+      declared_unmeasured=$((declared_unmeasured + 1))
+    fi
   else
     if [ -n "$test_floor" ]; then
       headroom=$((total - test_floor))
@@ -123,6 +128,18 @@ while IFS= read -r module; do
         row_status="below coverage floor"
         regressions=$((regressions + 1))
       fi
+    fi
+  fi
+
+  # A declared coverage floor with no JaCoCo CSV is an unmeasured signal, not
+  # a pass: a dash in the coverage column beside a ✅ would make the report
+  # look green while the signal was never produced (saiku#2203).
+  if [ -n "$cov_floor" ] && [ -z "$cov" ]; then
+    notes+=("\`$module\` — declared a ${cov_floor}% coverage floor but target/site/jacoco/jacoco.csv is missing — did the module run under JaCoCo?")
+    declared_unmeasured=$((declared_unmeasured + 1))
+    if [ "$row_status" = "ok" ]; then
+      row_status="not measured"
+      unmeasured=$((unmeasured + 1))
     fi
   fi
 
@@ -154,12 +171,21 @@ if [ ${#notes[@]} -gt 0 ]; then
 fi
 if [ "$regressions" -gt 0 ]; then
   printf '**Verdict: %s signal(s) below floor.** A PR that caused this would be blocked by `ci.yml`; this report shows the drift, `ci.yml` decides.\n' "$regressions"
+  if [ "$unmeasured" -gt 0 ]; then
+    printf '\nIn addition, %s module(s) were not measured — the numbers above are incomplete, not good news.\n' "$unmeasured"
+  fi
 elif [ "$unmeasured" -gt 0 ]; then
   printf '**Verdict: no floor is breached, but %s module(s) were not measured** — the numbers above are incomplete, not good news.\n' "$unmeasured"
 else
   printf '**Verdict: every measured signal is at or above its floor.**\n'
 fi
 
-if [ "$STRICT" -eq 1 ] && [ "$regressions" -gt 0 ]; then
-  exit 1
+if [ "$STRICT" -eq 1 ]; then
+  if [ "$regressions" -gt 0 ]; then
+    exit 1
+  fi
+  if [ "$declared_unmeasured" -gt 0 ]; then
+    printf -- '--strict: %s declared signal(s) were not measured — a floor with no report is not a pass.\n' "$declared_unmeasured" >&2
+    exit 1
+  fi
 fi
