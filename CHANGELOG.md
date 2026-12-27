@@ -5,6 +5,10 @@ All notable changes to Saiku are documented here. This project follows
 
 ## Unreleased
 
+### Upgrade notes (read before upgrading)
+
+- **The SQL workbench needs an explicit per-datasource grant for non-admins (saiku#2583).** Mondrian cube and member restrictions don't apply to raw SQL, so a `security.mapping` entry alone no longer admits a non-admin to the workbench on a `lookup` datasource. After upgrading, non-admin users lose workbench access to every existing `lookup` datasource. It drops out of their picker, and queries against it return `UNKNOWN_DATASOURCE`. To restore access, an administrator adds `security.sqlGrant=true` to the datasource's properties (Datasources admin view, advanced properties). Pair the grant with a read-only, restricted warehouse principal. Admins keep access to every datasource. See `docs/SQL-WORKBENCH-API.md`, "Lookup datasources and Mondrian role restrictions".
+
 ## 4.10.0 — 2026-11-25
 
 A security-hardening release with the fixes from the November security review, plus the Model IDE for Ossie YAML, a working upgrade banner, and the Cube Designer on OpenAI-compatible and Ollama providers. Every fix ships with an acceptance spec. The deployed demo was checked against the read-only ones before release.
