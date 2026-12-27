@@ -16,8 +16,17 @@ regular UI). The UI lives at `/ui/sql-workbench`.
 | Endpoint | What it does |
 | --- | --- |
 | `GET /rest/saiku/sql-workbench/datasources` | List datasources the current user's roles can see — `[{name, type}]`. Never includes credentials. |
+| `GET /rest/saiku/sql-workbench/datasources/{name}/info` | What one datasource connects to, read live from `DatabaseMetaData` — `{name, databaseProductName, databaseProductVersion, driverName, driverVersion, catalog, schema, url}`. `url` is redacted: never a password or userinfo. |
+| `GET /rest/saiku/sql-workbench/datasources/{name}/tables` | Table names in the datasource's default catalog and schema (base tables only), read live from `DatabaseMetaData.getTables` — `["NAME", ...]`, sorted case-insensitively and capped at 2000. |
 | `POST /rest/saiku/sql-workbench/query` | Run one statement: `{datasource, sql, maxRows?}` → `{columns, rows, rowCount, truncated, durationMs}`. |
 | `GET /rest/saiku/admin/sql-workbench-audit` | **Admin-only.** Paginated read of the audit log: `?limit=&offset=&user=` → `{entries, total, limit, offset}`. |
+
+The `info` and `tables` routes take a datasource name or id and use the same gate as
+`query`: `ROLE_SQL_EXEC` or `ROLE_ADMIN`, with the datasource re-checked against the
+caller's roles. An unknown or not-entitled datasource returns `400` with
+`UNKNOWN_DATASOURCE` (`No such datasource: <name>`), so a datasource the caller cannot
+see is indistinguishable from one that does not exist. A connection or metadata
+failure returns `400` with `QUERY_FAILED` and the driver's redacted message.
 
 `maxRows` defaults to 500 and is clamped to 5000. Hitting the cap sets
 `truncated: true` — a heuristic ("we got exactly `maxRows` rows back"), not a
