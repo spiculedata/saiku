@@ -19,10 +19,14 @@ while IFS=$'\t' read -r module floor; do
   fi
   # Columns: GROUP,PACKAGE,CLASS,INSTRUCTION_MISSED,INSTRUCTION_COVERED,
   #          BRANCH_MISSED,BRANCH_COVERED,LINE_MISSED,LINE_COVERED,...
-  pct=$(awk -F, 'NR > 1 { missed += $8; covered += $9 }
-                 END { total = missed + covered; printf "%.2f", total ? 100 * covered / total : 0 }' "$csv")
+  read -r missed covered < <(awk -F, 'NR > 1 { missed += $8; covered += $9 }
+                                     END { print missed + 0, covered + 0 }' "$csv")
+  # Two-decimal formatting is for display only (saiku#2201): the comparison
+  # below uses the raw counts, so 49.999% cannot pass a 50% floor by rounding.
+  pct=$(awk -v m="$missed" -v c="$covered" 'BEGIN { total = m + c; printf "%.2f", total ? 100 * c / total : 0 }')
   echo "  ${module}: ${pct}% line coverage (floor ${floor}%)"
-  if awk -v p="$pct" -v f="$floor" 'BEGIN { exit !(p < f) }'; then
+  if awk -v m="$missed" -v c="$covered" -v f="$floor" \
+      'BEGIN { total = m + c; pct = total ? 100 * c / total : 0; exit !(pct < f) }'; then
     echo "::error::${module} line coverage ${pct}% is below floor ${floor}% — add tests or justify lowering the floor"
     fail=1
   fi
