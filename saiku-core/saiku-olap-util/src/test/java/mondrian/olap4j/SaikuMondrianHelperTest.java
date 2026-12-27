@@ -88,7 +88,7 @@ class SaikuMondrianHelperTest {
                 + ";Catalog=" + catalog.toURI().toString();
         olap = DriverManager.getConnection(url).unwrap(OlapConnection.class);
 
-        Cube cube = olap.getOlapCatalogs().get(0).getOlapSchemas().get(0).getOlapCubes().get("Sales");
+        Cube cube = olap.getOlapCatalogs().get(0).getSchemas().get(0).getCubes().get("Sales");
         assertNotNull(cube, "the fixture cube must load");
         dimensions = new HashMap<String, Dimension>();
         for (Dimension dimension : cube.getDimensions()) {
