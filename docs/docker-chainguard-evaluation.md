@@ -57,23 +57,34 @@ so the `-XX:-UseBASE64Intrinsics` interim flag was dropped from the image.
 - **Fixing volume ownership** can no longer use the image's own `chown`. Use a
   throwaway image, e.g. `docker run --rm -v <vol>:/h --user 0
   cgr.dev/chainguard/wolfi-base chown -R 10001:10001 /h`.
-- **Building the image needs a Chainguard pull token** (below).
+- **Building the image needs Chainguard registry access** (CI uses OIDC, below).
 
-### Pull token for maintainers
+### Registry access (OIDC, no stored token)
 
-CI logs in to `cgr.dev` with the repo secrets `CHAINGUARD_IDENTITY_ID`
-(username) and `CHAINGUARD_TOKEN` (password, passed on stdin by
-`docker/login-action`) in `docker.yml` and `release.yml`. The token is a
-Chainguard **pull token that expires after 30 days**: rotate it at least every
-30 days (create a new pull token for the `concepttocloud.com` org in the
-Chainguard console or with `chainctl auth pull-token`, then update both
-secrets). An expired token fails the image build with an authentication error
-on the base-image pull, and `docker.yml` fails loudly rather than skipping when
-the secrets are missing on a run that would publish. Fork and Dependabot PRs
-do not receive the secrets: the image build is skipped for them (the job ends
-neutral) and a maintainer re-runs it from a same-repo branch. Local builds:
-`chainctl auth configure-docker` (use a throwaway `DOCKER_CONFIG` if you do not
-want it in your main one).
+CI authenticates to `cgr.dev` with **GitHub OIDC**, not a stored pull token.
+`docker.yml` and `release.yml` run `chainguard-dev/setup-chainctl` (pinned to a
+commit SHA) with `identity:` set to the Chainguard identity `saiku-ci-oidc`
+(`fbbcf169de06a8a11dfbde82fccf70cbba0524cd/cacad517cd803b2b`). The action swaps
+the job's GitHub id-token for short-lived Chainguard credentials and runs
+`chainctl auth configure-docker`, so the base-image pull just works. Nothing
+expires, and there is nothing to rotate.
+
+The identity lives in the `concepttocloud.com` org with the `registry.pull`
+role only. Its issuer is `https://token.actions.githubusercontent.com` and its
+subject pattern is
+`^repo:spiculedata/saiku:(ref:refs/(heads|tags)/.+|pull_request|environment:release)$`,
+which allows branch and tag runs, same-repo PRs, and the `release`
+environment. Both jobs need `permissions: id-token: write`, which they already
+have for Sigstore provenance. Inspect it with
+`chainctl iam identities describe <id> -o json`. If you need to change the
+pattern, create a replacement identity, swap the ID in both workflows, and
+delete the old one.
+
+GitHub does not give fork or Dependabot PRs an id-token, so `docker.yml` skips
+the image build for them (the job ends neutral) and a maintainer re-runs it
+from a same-repo branch. A run that would publish but has no id-token fails
+loudly. Local builds: `chainctl auth login && chainctl auth configure-docker`
+(use a throwaway `DOCKER_CONFIG` if you do not want it in your main one).
 
 To roll the base forward, resolve the new index digest with
 `docker buildx imagetools inspect cgr.dev/concepttocloud.com/jre:openjdk-21`
