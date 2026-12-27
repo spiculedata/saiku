@@ -51,6 +51,7 @@ public interface ISaikuConnection {
      *  Mondrian cube and member restrictions never apply to that SQL, so the grant is a deliberate
      *  administrator decision, not something a {@code security.mapping} entry implies. */
     String SECURITY_SQL_GRANT_KEY = "security.sqlGrant"; // $NON-NLS-1$
+
     String DATASOURCE_PROCESSORS = "datasource.processors"; // $NON-NLS-1$
     String CONNECTION_PROCESSORS = "connection.processors"; // $NON-NLS-1$
     String PASSWORD_ENCRYPT_KEY = "encrypt.password"; // $NON-NLS-1$

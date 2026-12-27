@@ -583,8 +583,8 @@ public class SqlWorkbenchServiceTest {
 
         UserService adminUser = new UserService();
         adminUser.setAdminRoles(List.of("ROLE_ADMIN"));
-        SqlWorkbenchService admin = new SqlWorkbenchService(
-                id -> DriverManager.getConnection(JDBC_URL, "sa", ""), lookupService, auditLog);
+        SqlWorkbenchService admin =
+                new SqlWorkbenchService(id -> DriverManager.getConnection(JDBC_URL, "sa", ""), lookupService, auditLog);
         admin.setUserService(adminUser);
         assertEquals(
                 1,
