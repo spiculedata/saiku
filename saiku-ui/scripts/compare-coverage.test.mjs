@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { compare, parseLcov } from './compare-coverage.mjs';
+import { assertComparable, compare, parseLcov } from './compare-coverage.mjs';
 import { restoreSourceMapPaths, sourcePath, statementLines } from './coverage-paths.mjs';
 
 test('compares line hits from both suites, retaining one-suite lines', () => {
@@ -26,6 +26,42 @@ test('restores copied SvelteKit source-map paths to application source', () => {
 		sources: ['../../../../../../src/lib/example.ts']
 	});
 	assert.equal(sourcePath(root, map.sources[0]), 'src/lib/example.ts');
+});
+
+test('refuses reports when the worktree changed, even though both revisions match', () => {
+	const provenance = { revision: 'abc123' };
+	assert.throws(
+		() => assertComparable({ unit: provenance, browser: provenance, status: ' M src/module.ts\n' }),
+		/src\/module\.ts/,
+		'the refusal names the changed source file'
+	);
+});
+
+test('refuses reports when a new untracked source file appears', () => {
+	const provenance = { revision: 'abc123' };
+	assert.throws(
+		() => assertComparable({ unit: provenance, browser: provenance, status: '?? src/extra.ts\n' }),
+		/src\/extra\.ts/
+	);
+});
+
+test('accepts reports at one revision on a clean worktree', () => {
+	const provenance = { revision: 'abc123' };
+	assert.doesNotThrow(() =>
+		assertComparable({ unit: provenance, browser: provenance, status: '' })
+	);
+});
+
+test('still refuses reports from different revisions', () => {
+	assert.throws(
+		() =>
+			assertComparable({
+				unit: { revision: 'aaa111' },
+				browser: { revision: 'bbb222' },
+				status: ''
+			}),
+		/different revisions/
+	);
 });
 
 test('uses the highest statement hit count for a mapped source line', () => {
