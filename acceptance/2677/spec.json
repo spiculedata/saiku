@@ -1,0 +1,24 @@
+{
+  "issue": 2677,
+  "title": "svelte ≥ 5.61 runs in saiku-ui and design-system from a single hoisted copy, and the <saiku-chart> embed element fetches once server and path are set",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "the saiku-ui and saiku-ui/design-system manifests and the saiku-ui lockfile",
+      "then": "both manifests run svelte ≥ 5.61 together and the lockfile has exactly one hoisted svelte copy, with no svelte nested under design-system"
+    },
+    {
+      "id": "C2",
+      "given": "the vitest config and src/embed/saiku-chart.test.ts",
+      "then": "the embed suites run in a custom-elements vitest project that resolves with the browser condition (so the svelte ≥ 5.60 init-operations initializer runs and the element renders and fetches), the other suites keep node-like conditions, and the suite covers attributes and properties in either order plus the saiku:load/saiku:error events"
+    },
+    {
+      "id": "C3",
+      "given": "svelte-check over saiku-ui and design-system",
+      "then": "svelte-check --threshold error reports 0 errors — the shared Snippet type is not broken by a second svelte copy (proved by ci / build running svelte-check on this branch)"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}
