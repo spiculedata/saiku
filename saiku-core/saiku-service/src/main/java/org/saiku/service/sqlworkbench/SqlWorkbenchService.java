@@ -20,6 +20,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
+import org.saiku.datasources.connection.ISaikuConnection;
 import org.saiku.datasources.datasource.SaikuDatasource;
 import org.saiku.service.datasource.DatasourceNameDecoration;
 import org.saiku.service.datasource.DatasourceService;
@@ -382,14 +383,21 @@ public class SqlWorkbenchService {
      *   <li>{@code lookup} is allowed ONLY when the caller's own authorities map to at least one
      *       Mondrian role in {@code security.mapping} — re-checked here (not just inherited from
      *       the visibility filter) so the decision does not depend on which
-     *       {@code IDatasourceManager} backs the service.</li>
+     *       {@code IDatasourceManager} backs the service — AND the administrator has set the
+     *       explicit raw-SQL grant {@code security.sqlGrant=true} on the datasource
+     *       (saiku#2583). A mapped Mondrian role alone is no longer sufficient: its cube and
+     *       member restrictions cannot be applied to raw SQL against the underlying tables, so
+     *       workbench access must be a deliberate per-datasource administrator decision.</li>
      * </ul>
      *
      * <p>A configured admin keeps access to every mode, mirroring the connection path's admin
      * exemption ({@code enforceRoleResolvedOrAdmin}). Fail-closed: when the admin roles are
      * unavailable the caller is treated as non-admin, never defaulted to full.
-     * A lookup grant permits raw SQL access to the underlying tables; Mondrian cube and member
-     * restrictions are not applied to these JDBC queries.
+     * On a lookup datasource carrying {@code security.sqlGrant=true} the workbench runs raw SQL
+     * with the datasource's stored credentials; Mondrian cube and member restrictions of the
+     * mapped roles are NOT applied to those queries — the grant attests that this is acceptable
+     * for the mapped Spring roles, ideally paired with a restricted, read-only warehouse
+     * principal (see {@code docs/SQL-WORKBENCH-API.md}).
      */
     private static boolean isWorkbenchAccessible(SaikuDatasource datasource, String[] userRoles, boolean admin) {
         MondrianRolePolicy.Mode mode = MondrianRolePolicy.modeOf(datasource);
@@ -400,6 +408,16 @@ public class SqlWorkbenchService {
             return true;
         }
         if (mode != MondrianRolePolicy.Mode.LOOKUP) {
+            return false;
+        }
+        // saiku#2583: a mapped Mondrian role's cube and member restrictions do not apply to raw
+        // SQL, so a security.mapping entry alone must not admit anyone to the workbench. The
+        // administrator opts the datasource in explicitly; the mapping check still applies on
+        // top of the grant (the caller's own authority must resolve to a Mondrian role).
+        String sqlGrant = datasource.getProperties() == null
+                ? null
+                : datasource.getProperties().getProperty(ISaikuConnection.SECURITY_SQL_GRANT_KEY);
+        if (!Boolean.parseBoolean(sqlGrant)) {
             return false;
         }
         return !MondrianRolePolicy.resolveMondrianRoles(
