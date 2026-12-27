@@ -46,6 +46,12 @@ public interface ISaikuConnection {
     String SECURITY_TYPE_SPRINGLOOKUPMONDRIAN_VALUE = "lookup"; // $NON-NLS-1$
     String SECURITY_TYPE_PASSTHROUGH_VALUE = "passthrough"; // $NON-NLS-1$
     String SECURITY_LOOKUP_KEY = "security.mapping"; // $NON-NLS-1$
+    /** saiku#2583 — explicit raw-SQL grant for the SQL workbench on a {@code lookup} datasource:
+     *  {@code true} lets mapped non-admin callers run workbench SQL against the underlying tables.
+     *  Mondrian cube and member restrictions never apply to that SQL, so the grant is a deliberate
+     *  administrator decision, not something a {@code security.mapping} entry implies. */
+    String SECURITY_SQL_GRANT_KEY = "security.sqlGrant"; // $NON-NLS-1$
+
     String DATASOURCE_PROCESSORS = "datasource.processors"; // $NON-NLS-1$
     String CONNECTION_PROCESSORS = "connection.processors"; // $NON-NLS-1$
     String PASSWORD_ENCRYPT_KEY = "encrypt.password"; // $NON-NLS-1$
@@ -61,6 +67,7 @@ public interface ISaikuConnection {
         SECURITY_TYPE_PASSTHROUGH_VALUE,
         SECURITY_TYPE_SPRING2MONDRIAN_VALUE,
         SECURITY_TYPE_SPRINGLOOKUPMONDRIAN_VALUE,
+        SECURITY_SQL_GRANT_KEY,
         DATASOURCE_PROCESSORS,
         CONNECTION_PROCESSORS,
         PASSWORD_ENCRYPT_KEY

@@ -96,10 +96,57 @@ This is one layer of a few:
    security-enabled datasources whose `lookup` mapping grants them no
    Mondrian role, or whose `security.type` is unrecognised (the same
    fail-closed rule connection creation applies).
+5. A `lookup` datasource is additionally gated by the explicit raw-SQL grant
+   `security.sqlGrant=true` (saiku#2583) — see
+   [Lookup datasources and Mondrian role restrictions](#lookup-datasources-and-mondrian-role-restrictions)
+   below.
 
 A statement refused by read-only policy returns `400` with
 `{code: "READ_ONLY_VIOLATION", message}`; a syntax error returns
 `SQL_SYNTAX_ERROR`. Neither reaches a connection.
+
+## Lookup datasources and Mondrian role restrictions
+
+A datasource with `security.type=lookup` maps Spring roles to Mondrian roles via
+`security.mapping` (`docs/ROLE-SECURITY.md`). Over MDX those Mondrian roles restrict
+everything a caller sees: cubes, dimensions, members, measures. **None of that applies to
+workbench SQL.** The workbench opens a raw JDBC connection with the datasource's *stored*
+credentials and runs the caller's statement directly against the underlying tables — a
+Mondrian role limited to two cubes and one region cannot express, and does not impose, any
+restriction on `SELECT * FROM sales_fact`.
+
+So a `security.mapping` entry is **not** a workbench grant. Since saiku#2583, a non-admin
+caller can run workbench SQL against a `lookup` datasource only when an administrator has
+set the explicit grant on that datasource:
+
+```
+security.sqlGrant = true
+```
+
+Even then the mapping still applies on top of the grant: the caller's own Spring authority
+must resolve to at least one Mondrian role in `security.mapping`, and a caller with no
+mapped authority is refused. The grant widens nothing else — `one2one`, `passthrough` and
+unrecognised security types stay refused (saiku#2532).
+
+**What setting the grant means.** Setting `security.sqlGrant=true` is an administrator's
+attestation that the mapped Spring roles may read whatever the datasource's stored
+credentials can read, unscoped by any Mondrian role. Pair it with the strongest layer this
+page already recommends: a dedicated read-only, restricted warehouse principal for the
+datasource's stored credentials, so the grant's reach is bounded by the warehouse itself —
+the only restriction level that applies to raw SQL.
+
+**Migrating existing deployments.** Before saiku#2583, every `ROLE_SQL_EXEC` holder whose
+authority mapped to a Mondrian role could open a `lookup` datasource in the workbench.
+After upgrading:
+
+- datasources that **do** carry `security.sqlGrant=true` behave as before for mapped
+  callers;
+- datasources that **do not** carry the grant are no longer offered to non-admin callers —
+  the picker omits them and `POST /sql-workbench/query` answers the same
+  `UNKNOWN_DATASOURCE` as a datasource that does not exist. To restore workbench access for
+  their mapped users, an administrator adds `security.sqlGrant=true` to the datasource's
+  properties (Datasources admin view, advanced properties);
+- admins keep workbench access to every datasource, as before.
 
 **Dedicated read-only credentials — and the trust that remains in
 `ROLE_SQL_EXEC`.** The strongest layer remains the warehouse's own, and it is

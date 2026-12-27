@@ -1,0 +1,24 @@
+{
+	"issue": 2631,
+	"title": "UI coverage provenance rejects a changed saiku-ui source tree, so reports never describe source text other than what is on disk",
+	"kind": "ui",
+	"criteria": [
+		{
+			"id": "C1",
+			"given": "a coverage suite (unit or browser) and the saiku-ui worktree changes during the run — a tracked source edit or a new untracked source file",
+			"then": "collection refuses to write that suite's provenance.json: the clean-worktree check fails and names the changed path, so a provenance record is never attached to source text that is no longer on disk"
+		},
+		{
+			"id": "C2",
+			"given": "unit and browser provenance.json files whose stored revision fields match, but the current saiku-ui worktree is changed (a tracked source edit, or a new untracked source file)",
+			"then": "the comparison refuses the reports with a non-zero exit, names the changed path, and does not write comparison.json — matching revision strings alone no longer admit a comparison"
+		},
+		{
+			"id": "C3",
+			"given": "a clean checkout at one revision, both suites collected from it, and no source change since",
+			"then": "collection records provenance without complaint and the comparison runs, writing comparison.json for the source lines the two LCOV reports describe"
+		}
+	],
+	"command": ["node", "check.mjs"],
+	"timeoutSeconds": 120
+}

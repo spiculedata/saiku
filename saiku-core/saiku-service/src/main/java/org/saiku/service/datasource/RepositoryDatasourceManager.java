@@ -531,7 +531,9 @@ public class RepositoryDatasourceManager implements IDatasourceManager, Applicat
      * JDBC with the stored credentials and never walks the connection path, so it re-derives the
      * connection decision itself in {@code SqlWorkbenchService.isWorkbenchAccessible} — there
      * {@code one2one}, {@code passthrough} and {@code unknown} are refused, rather than deferred
-     * to a denial that would never fire.
+     * to a denial that would never fire, and a {@code lookup} datasource additionally needs the
+     * explicit raw-SQL grant {@code security.sqlGrant=true} (saiku#2583: a mapped Mondrian role's
+     * cube and member restrictions do not apply to raw SQL).
      */
     @Override
     public Map<String, SaikuDatasource> getDatasources(String[] roles) {

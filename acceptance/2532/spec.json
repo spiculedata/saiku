@@ -16,7 +16,7 @@
     {
       "id": "C3",
       "given": "a lookup datasource (security.type=lookup) whose security.mapping grants the caller's own authorities at least one Mondrian role",
-      "then": "the workbench serves it; a lookup datasource with no mapping for the caller is refused — the mapping decision is re-checked by the workbench itself, not only inherited from the shared visibility filter"
+      "then": "the workbench serves it; a lookup datasource with no mapping for the caller is refused — the mapping decision is re-checked by the workbench itself, not only inherited from the shared visibility filter. (Tightened by saiku#2583: a mapped caller is served only when the administrator also set the explicit raw-SQL grant security.sqlGrant=true — a mapped Mondrian role cannot scope raw SQL.)"
     },
     {
       "id": "C4",
