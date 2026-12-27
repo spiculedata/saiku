@@ -211,7 +211,8 @@ public final class OssieShelfSqlTranslator {
      * datasets already named on the shelf are left alone — their predicates are injected by the
      * normal loop. saiku#1393.
      */
-    private static void addRestrictedJoinPaths(Set<String> datasets, OssieModelDto semantic, OssieRoleContext roleContext) {
+    private static void addRestrictedJoinPaths(
+            Set<String> datasets, OssieModelDto semantic, OssieRoleContext roleContext) {
         List<OssieModelDto.Relationship> relationships = semantic.getRelationships();
         if (relationships == null || relationships.isEmpty()) return;
         Map<String, Set<String>> adjacency = new HashMap<>();
