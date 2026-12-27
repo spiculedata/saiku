@@ -47,7 +47,9 @@ test('refuses reports when a new untracked source file appears', () => {
 
 test('accepts reports at one revision on a clean worktree', () => {
 	const provenance = { revision: 'abc123' };
-	assert.doesNotThrow(() => assertComparable({ unit: provenance, browser: provenance, status: '' }));
+	assert.doesNotThrow(() =>
+		assertComparable({ unit: provenance, browser: provenance, status: '' })
+	);
 });
 
 test('still refuses reports from different revisions', () => {

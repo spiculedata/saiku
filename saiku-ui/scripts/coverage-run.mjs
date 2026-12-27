@@ -35,10 +35,11 @@ export function requireCleanWorktree(phase) {
 async function provenance(suite, command) {
 	const directory = join('coverage', suite);
 	await mkdir(directory, { recursive: true });
+	const sha = revision();
 	await writeFile(
 		join(directory, 'provenance.json'),
 		JSON.stringify(
-			{ suite, revision: revision(), command, generatedAt: new Date().toISOString() },
+			{ suite, revision: sha, command, generatedAt: new Date().toISOString() },
 			null,
 			2
 		) + '\n'

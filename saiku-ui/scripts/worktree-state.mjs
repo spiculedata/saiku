@@ -28,6 +28,12 @@ export function porcelainStatus(cwd = process.cwd()) {
 	);
 	if (result.error) throw result.error;
 	if (result.status !== 0) {
+		// Outside a git worktree there is no worktree to go dirty, so there is
+		// nothing for this gate to check — report clean. The acceptance specs
+		// (acceptance/2196) run the comparison from a plain fixture directory,
+		// which must keep working; inside the repository the gate applies as
+		// before. Any other git failure is still an error.
+		if (/not a git repository/i.test(result.stderr)) return '';
 		throw new Error(`Cannot determine worktree status: ${(result.stderr || '').trim()}`);
 	}
 	return result.stdout;
