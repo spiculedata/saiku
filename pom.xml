@@ -47,7 +47,7 @@
         <!-- CycloneDX SBOM plugin (saiku#1990). Pinned so a plugin auto-update
              can't silently change the SBOM shape / schema version under us.
              Bumped by the maven dependabot group like every other plugin. -->
-        <cyclonedx-maven-plugin.version>2.9.1</cyclonedx-maven-plugin.version>
+        <cyclonedx-maven-plugin.version>2.9.3</cyclonedx-maven-plugin.version>
         <!-- saiku#2011: JaCoCo's prepare-agent sets this to its -javaagent flag;
              module surefire configs prepend it as @{argLine}. The empty default
              keeps @{argLine} resolvable when JaCoCo is skipped (-Djacoco.skip). -->
