@@ -1,7 +1,7 @@
 {
   "issue": 2308,
   "title": "The Maven CI job retains the unit and integration JaCoCo evidence (jacoco.exec and site XML/CSV) as a downloadable java-coverage artifact",
-  "kind": "command",
+  "kind": "ui",
   "criteria": [
     {
       "id": "C1",
