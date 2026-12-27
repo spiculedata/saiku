@@ -1,0 +1,19 @@
+{
+  "issue": 2640,
+  "title": "The three pull_request_target workflows that fail with startup_failure can also be started manually, so a maintainer can verify they parse and create jobs without opening a PR",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": ".github/workflows/labeler.yml, preview-env.yml and tier-classifier.yml, which have ended in startup_failure (no jobs, no logs) on pull_request_target events since 2026-12-02",
+      "then": "each also declares the workflow_dispatch trigger, so a maintainer can run it by hand and see either created jobs or a real error log instead of an empty startup_failure"
+    },
+    {
+      "id": "C2",
+      "given": "the existing pull_request_target triggers in those three files",
+      "then": "they are unchanged — the fix only adds a trigger, it does not alter when the workflows run on PR events"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 30
+}
