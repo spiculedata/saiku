@@ -48,8 +48,9 @@ test('the ci rollup needs every other job and reads each one result', () => {
 test('the flake-policy job runs every script test and validates the quarantine list', () => {
   const block = jobBlock('flake-policy');
   assert.match(block, /name: ci \/ flake-policy tests/);
-  assert.match(block, /node --test "\.github\/scripts\/\*\.test\.mjs"/);
+  assert.match(block, /node --test "\.github\/scripts\/\*\.test\.mjs" "scripts\/\*\.test\.mjs"/, 'root report-tool tests run in the gate (saiku#2208)');
   assert.match(block, /flake-ledger\.mjs quarantine --check/);
+  assert.match(block, /bash scripts\/agent-guard\.test\.sh/, 'the agent guard suite runs in the gate (saiku#2664)');
   assert.doesNotMatch(block, /\bif:/, 'the tooling tests are never skipped by a path filter');
 });
 

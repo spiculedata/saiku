@@ -1,0 +1,24 @@
+{
+  "issue": 2397,
+  "title": "The licence-header gate reads only the leading comment block, so licence-shaped words in code cannot stand in for the notice",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a headerless Java file whose class, field, method or string contains licence, license, copyright or SPDX",
+      "then": "scripts/check-licence-headers.sh fails the gate for that file"
+    },
+    {
+      "id": "C2",
+      "given": "files carrying the legitimate leading notices (Spicule, OSBI, Stoellberger, Pentaho EPL, // lines) and a headerless file without licence-shaped words",
+      "then": "the notices pass unchanged and the headerless file still fails"
+    },
+    {
+      "id": "C3",
+      "given": "the disposable-Git-repository contract test for the gate in scripts/",
+      "then": "the test file ships with the gate and runs with the existing CI script-test suite (node --test scripts/*.test.mjs); its red-on-base proof is made by the spec-first job"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 120
+}

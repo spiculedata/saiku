@@ -25,7 +25,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: pr-metrics-${{ github.event.pull_request.number || github.ref }}
+  # On a pull_request.closed event github.ref is the BASE branch (saiku#2639),
+  # so keying by it would put concurrent merged PRs into one group and cancel
+  # an earlier run before it posts its acceptance comment. Key by the pull
+  # request number instead; the run ID keeps schedule/dispatch runs isolated.
+  group: pr-metrics-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:

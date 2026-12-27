@@ -17,6 +17,11 @@ A promoted entry has the same shape plus `**Status:** promoted`, `**Supersedes:*
 
 ---
 
+## 2026-11-30 — Model diff: verify the JSON that Jackson actually emits
+When UI code uses helper methods on Java records, annotate those methods for JSON output or derive their values from record components. Serialize a real response in a Java test and check every UI field.
+**Why:** Jackson serializes record components, but ordinary helper methods such as `path()` and `describe()` are absent from the response even when UI mocks include them.
+**Source:** PR #2630 review of #1428
+
 ## 2026-11-30 — Feature toggles: persist and load the same grant schema
 When saving feature grants, round-trip the JSON through a new registry instance. Treat an existing unreadable or malformed config as denied for non-admins, and serialize each admin read-modify-write with its audit entry.
 **Why:** A mismatched writer and loader silently reopened restricted features; a corrupt file did the same, and concurrent updates could overwrite each other or stall on an unreleased audit lock.

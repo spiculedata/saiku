@@ -2,12 +2,16 @@
 // Hermetic: no network. Run by `ci / flake-policy tests` (node --test ".github/scripts/*.test.mjs").
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { classify, diffVersions, filesAreSafe, isPatchUpdate, parseTitle } from './dependabot-automerge.mjs';
+
+const cliPath = join(dirname(fileURLToPath(import.meta.url)), 'dependabot-automerge.mjs');
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const pom = [{ filename: 'saiku-core/pom.xml', patch: '-<version>1.0.0</version>\n+<version>1.0.1</version>' }];
@@ -193,4 +197,49 @@ test('the workflow keeps its safety shape', () => {
   const scripts = [...code.matchAll(/^\s+run: (.+)$/gm)].map((m) => m[1]).join('\n');
   assert.doesNotMatch(scripts, /\$\{\{/, 'expressions only in env:, never in run: scripts');
   assert.doesNotMatch(code, /--(squash|rebase|merge|admin)\b/);
+});
+
+// The CLI entry point (main, behind the import.meta.url guard) is the workflow boundary: it
+// reads PR_TITLE, PR_LABELS and PR_FILES_FILE and writes eligible=true|false to GITHUB_OUTPUT.
+// A wiring error there can disagree with the tested classifiers, so the CLI itself is run as a
+// hermetic subprocess with temporary input and output files (#2301).
+
+/** Run the CLI exactly as dependabot-automerge.yml does: env in, eligible= out. */
+function runCli({ title, labels, files, filesContent }) {
+  const dir = mkdtempSync(join(tmpdir(), 'dependabot-automerge-cli-'));
+  const filesFile = join(dir, 'files.json');
+  writeFileSync(filesFile, filesContent ?? JSON.stringify(files));
+  const outputFile = join(dir, 'output.txt');
+  writeFileSync(outputFile, '');
+  const result = spawnSync(process.execPath, [cliPath], {
+    encoding: 'utf8',
+    env: { ...process.env, PR_TITLE: title, PR_LABELS: labels, PR_FILES_FILE: filesFile, GITHUB_OUTPUT: outputFile },
+  });
+  return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '', output: readFileSync(outputFile, 'utf8') };
+}
+
+test('the CLI writes eligible=true to GITHUB_OUTPUT for an eligible single-package patch bump', () => {
+  const run = runCli({ title: 'Bump foo from 1.0.0 to 1.0.1', labels: 'dependencies,maven', files: pom });
+  assert.equal(run.status, 0, `exit ${run.status}: ${run.stderr}`);
+  assert.match(run.stdout, /eligible=true/);
+  assert.equal(run.output, 'eligible=true\n');
+});
+
+test('the CLI writes eligible=false to GITHUB_OUTPUT for an ineligible bump', () => {
+  // a major is refused by the classifiers, but is not an error: the workflow skips, exit 0
+  const major = runCli({ title: 'Bump foo from 1.0.0 to 2.0.0', labels: 'dependencies,maven', files: pom });
+  assert.equal(major.status, 0, `exit ${major.status}: ${major.stderr}`);
+  assert.match(major.stdout, /eligible=false/);
+  assert.equal(major.output, 'eligible=false\n');
+  // a group PR is refused at the title, before any file is read
+  const group = runCli({ title: 'Bump the dev-tooling group with 2 updates', labels: 'dependencies,npm', files: [...pkg, ...lock] });
+  assert.equal(group.status, 0, `exit ${group.status}: ${group.stderr}`);
+  assert.match(group.stdout, /eligible=false/);
+  assert.equal(group.output, 'eligible=false\n');
+});
+
+test('the CLI fails on malformed input without writing an eligible result', () => {
+  const run = runCli({ title: 'Bump foo from 1.0.0 to 1.0.1', labels: 'dependencies,maven', filesContent: '{not json' });
+  assert.notEqual(run.status, 0, 'malformed PR_FILES_FILE input must fail');
+  assert.doesNotMatch(run.output, /eligible=/, 'a failed run must not write an eligible result');
 });

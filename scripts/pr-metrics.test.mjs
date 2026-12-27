@@ -10,12 +10,30 @@ import { computeMetrics, hoursBetween, isDecided, isRejected, main, median, toMa
 
 const SCRIPT = new URL('./pr-metrics.mjs', import.meta.url).pathname
 
-test('closed PR metrics runs have separate concurrency groups', () => {
-  const workflow = readFileSync(new URL('../.github/workflows/pr-metrics.yml', import.meta.url), 'utf8')
+const WORKFLOW = new URL('../.github/workflows/pr-metrics.yml', import.meta.url).pathname
+
+// saiku#2639: on a pull_request.closed event github.ref is the BASE branch, so a
+// group keyed by it merges concurrent merged PRs into one group and cancels an
+// earlier run before it posts its acceptance comment.
+test('workflow concurrency group is keyed per pull request with a run-ID fallback', () => {
+  const lines = readFileSync(WORKFLOW, 'utf8').split('\n')
+  const start = lines.findIndex((line) => line === 'concurrency:')
+  assert.ok(start >= 0, 'pr-metrics.yml has a top-level concurrency block')
+  let end = lines.length
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (/^[^\s#]/.test(lines[i])) {
+      end = i
+      break
+    }
+  }
+  const block = lines.slice(start, end).filter((line) => !line.trim().startsWith('#')).join('\n')
   assert.match(
-    workflow,
-    /^  group: pr-metrics-\$\{\{\s*github\.event\.pull_request\.number\s*\|\|\s*github\.ref\s*\}\}$/m,
+    block,
+    /group:\s*pr-metrics-\$\{\{ github\.event\.pull_request\.number \|\| github\.run_id \}\}/,
+    'two close events into the same base branch must get separate groups; run_id keeps schedule/dispatch isolated',
   )
+  assert.doesNotMatch(block, /group:[^\n]*github\.ref/, 'the group must not revert to github.ref')
+  assert.match(block, /cancel-in-progress:\s*true/, 'a newer event for the SAME pull request still supersedes the older run')
 })
 
 test('rejected = closed without merge; decided = either terminal state', () => {

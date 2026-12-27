@@ -4,11 +4,34 @@
 # writes target/site/jacoco/jacoco.csv for every module with tests.
 #
 # Floors are ratchets, not targets: raise one explicitly when coverage goes up.
+#
+# saiku#2460: an empty, missing, null or malformed threshold map used to leave
+# the loop with nothing to check and exit 0 — silently disabling every Java
+# line-coverage floor. The map is now parsed and validated up front, and any
+# jq failure propagates: the gate fails rather than checks zero modules.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 THRESHOLDS=.coverage-thresholds.json
 fail=0
+
+if [[ ! -r "$THRESHOLDS" ]]; then
+  echo "::error::$THRESHOLDS is missing or unreadable — the coverage gate has nothing to enforce"
+  exit 1
+fi
+
+rows=$(jq -r '
+  if (.modules | type) != "object" or (.modules | length) == 0 then
+    error(".modules must be a nonempty object")
+  else .modules | to_entries[]
+  | if (.value | type) != "number" or .value <= 0 or .value > 100 then
+      error("floor for \(.key) must be a number in (0, 100]")
+    else "\(.key)\t\(.value)"
+    end
+  end' "$THRESHOLDS") || {
+  echo "::error::$THRESHOLDS is malformed or declares no usable module floors — refusing to pass the coverage gate (see jq error above)"
+  exit 1
+}
 
 while IFS=$'\t' read -r module floor; do
   csv="${module}/target/site/jacoco/jacoco.csv"
@@ -30,6 +53,6 @@ while IFS=$'\t' read -r module floor; do
     echo "::error::${module} line coverage ${pct}% is below floor ${floor}% — add tests or justify lowering the floor"
     fail=1
   fi
-done < <(jq -r '.modules | to_entries[] | "\(.key)\t\(.value)"' "$THRESHOLDS")
+done <<<"$rows"
 
 exit "$fail"
