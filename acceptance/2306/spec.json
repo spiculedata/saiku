@@ -1,0 +1,24 @@
+{
+  "issue": 2306,
+  "title": "The weekly quality report's UI job runs coverage:all with Playwright Chromium, publishes one artifact with both LCOV files, their provenance and comparison.json, and renders a failed or skipped run as unavailable",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "the weekly quality-report.yml UI job",
+      "then": "it installs Playwright Chromium and runs npm run coverage:all; both steps are continue-on-error and the coverage step only runs when the Chromium install succeeded"
+    },
+    {
+      "id": "C2",
+      "given": "a successful coverage run",
+      "then": "one artifact named quality-ui-line-coverage carries saiku-ui/coverage/unit/lcov.info and provenance.json, saiku-ui/coverage/browser/lcov.info and provenance.json, and coverage/comparison.json, with no-files-found error"
+    },
+    {
+      "id": "C3",
+      "given": "a coverage run that failed or was skipped",
+      "then": "the UI report row says unavailable and points at the coverage step log; it never renders zero coverage"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}
