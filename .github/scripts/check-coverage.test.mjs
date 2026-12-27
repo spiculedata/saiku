@@ -5,7 +5,6 @@
 // `cd "$(dirname "$0")/.."` makes the fixture tree the root it reads, so no
 // checkout state is touched. Run: `node --test .github/scripts/` (the
 // `ci / flake-policy tests` job globs this directory).
-
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -23,10 +22,19 @@ const gate = join(here, '..', '..', 'scripts', 'check-coverage.sh');
  * `floors` maps module name to its floor percentage, `csvs` to its CSV (or null).
  */
 function gateTree(floors, csvs) {
+  return gateTreeRaw(JSON.stringify({ modules: floors }), csvs);
+}
+
+/**
+ * A throwaway gate tree with the raw text of the thresholds file, for the
+ * saiku#2460 error paths: an empty, unreadable or malformed file must fail the
+ * gate, not check zero modules. `null` builds the tree without the file.
+ */
+function gateTreeRaw(thresholds, csvs) {
   const root = mkdtempSync(join(tmpdir(), 'check-coverage-test-'));
   mkdirSync(join(root, 'scripts'), { recursive: true });
   copyFileSync(gate, join(root, 'scripts', 'check-coverage.sh'));
-  writeFileSync(join(root, '.coverage-thresholds.json'), JSON.stringify({ modules: floors }));
+  if (thresholds !== null) writeFileSync(join(root, '.coverage-thresholds.json'), thresholds);
   for (const [module, csv] of Object.entries(csvs)) {
     if (csv === null) continue; // missing-report fixture: no report on purpose
     const dir = join(root, module, 'target', 'site', 'jacoco');
@@ -91,4 +99,44 @@ test('a module whose JaCoCo report is missing fails', () => {
   );
   assert.notEqual(status, 0, `the gate must fail: ${output}`);
   assert.match(output, /No JaCoCo report/, `the failure names the missing report: ${output}`);
+});
+
+// saiku#2460: an empty, missing, null or malformed threshold map used to leave
+// the loop with nothing to check and exit 0 — silently disabling every Java
+// line-coverage floor. The gate must fail instead of checking zero modules.
+
+test('an empty modules map fails the gate', () => {
+  const { status, output } = run(gateTreeRaw('{ "modules": {} }', {}));
+  assert.notEqual(status, 0, `an empty map must fail the gate: ${output}`);
+  assert.match(output, /nonempty/, `the failure names the empty map: ${output}`);
+});
+
+test('a null modules map fails the gate', () => {
+  const { status, output } = run(gateTreeRaw('{ "modules": null }', {}));
+  assert.notEqual(status, 0, `a null map must fail the gate: ${output}`);
+  assert.match(output, /malformed|nonempty/, `the failure names the unreadable data: ${output}`);
+});
+
+test('a thresholds file without a modules key fails the gate', () => {
+  const { status, output } = run(gateTreeRaw('{ "_": "comment only" }', {}));
+  assert.notEqual(status, 0, `a missing modules key must fail the gate: ${output}`);
+});
+
+test('malformed JSON fails the gate', () => {
+  const { status, output } = run(gateTreeRaw('{ not json', {}));
+  assert.notEqual(status, 0, `malformed JSON must fail the gate: ${output}`);
+  assert.match(output, /malformed/, `the failure names the malformed file: ${output}`);
+});
+
+test('a missing thresholds file fails the gate', () => {
+  const { status, output } = run(gateTreeRaw(null, {}));
+  assert.notEqual(status, 0, `a missing thresholds file must fail the gate: ${output}`);
+  assert.match(output, /missing or unreadable/, `the failure names the missing file: ${output}`);
+});
+
+test('a floor that is not a number in (0, 100] fails the gate', () => {
+  for (const floors of [{ 'saiku-core/saiku-service': '50' }, { 'saiku-core/saiku-service': 0 }, { 'saiku-core/saiku-service': 101 }]) {
+    const { status, output } = run(gateTreeRaw(JSON.stringify({ modules: floors }), {}));
+    assert.notEqual(status, 0, `a non-numeric or out-of-range floor must fail the gate: ${output}`);
+  }
 });
