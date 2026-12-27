@@ -410,17 +410,15 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      # saiku#2462: the runtime base image is in a private Chainguard org; log in
-      # with the pull token (repo secrets, rotation in
-      # docs/docker-chainguard-evaluation.md). Release runs are never fork PRs, so
-      # there is no skip path: a missing secret fails the release build.
-      - name: Log in to Chainguard registry
-        # docker/login-action passes the password to `docker login` on stdin.
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      # saiku#2462: the runtime base image is in a private Chainguard org; pull it
+      # with GitHub OIDC as the `saiku-ci-oidc` identity (registry.pull only; its
+      # subject pattern admits `environment:release`), so there is no stored token
+      # to rotate (docs/docker-chainguard-evaluation.md). Release runs are never
+      # fork PRs, so there is no skip path: a failed login fails the release build.
+      - name: Log in to Chainguard registry (OIDC)
+        uses: chainguard-dev/setup-chainctl@bfe7503a12660737d9d66d02d2610a399d804316 # v0.6.0
         with:
-          registry: cgr.dev
-          username: ${{ secrets.CHAINGUARD_IDENTITY_ID }}
-          password: ${{ secrets.CHAINGUARD_TOKEN }}
+          identity: fbbcf169de06a8a11dfbde82fccf70cbba0524cd/cacad517cd803b2b
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
