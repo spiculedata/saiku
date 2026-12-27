@@ -1,0 +1,19 @@
+{
+  "issue": 2208,
+  "title": "Required CI runs the root report-tool Node tests (scripts/*.test.mjs) in the flake-policy job",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "the required `ci / flake-policy tests` job in .github/workflows/ci.yml",
+      "then": "its node --test step selects both .github/scripts/*.test.mjs and scripts/*.test.mjs, so a failing root report-tool test fails the aggregate ci check"
+    },
+    {
+      "id": "C2",
+      "given": "the flake-policy job",
+      "then": "it has no if: condition, so the tooling tests are never skipped"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}
