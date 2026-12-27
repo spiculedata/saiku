@@ -1,0 +1,19 @@
+{
+  "issue": 2460,
+  "title": "Coverage floor gate fails on empty or unreadable threshold configurations instead of checking zero modules",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a .coverage-thresholds.json whose modules map is empty, missing, null, or malformed JSON (or the file is missing)",
+      "then": "scripts/check-coverage.sh exits nonzero and the coverage gate fails instead of silently checking zero modules"
+    },
+    {
+      "id": "C2",
+      "given": "a valid nonempty modules map with a numeric floor",
+      "then": "the checker passes only when the module's JaCoCo report meets the floor; a missing report or lower coverage fails"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}
