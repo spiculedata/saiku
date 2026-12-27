@@ -1,0 +1,19 @@
+{
+  "issue": 2632,
+  "title": "The model-ide e2e 'Ossie completion refreshes when returning to an already-open datasource' passes deterministically: the deep-link auto-open cannot replay a selection made while the mount load was still in flight",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "the flaky e2e selects datasource A, then B, then A again in the model IDE",
+      "then": "each selection is asserted only after the mocked /discover/<user>/ossie-model response has been awaited, and the spec never waits on a timeout"
+    },
+    {
+      "id": "C2",
+      "given": "a user (or the test) selects a datasource before the page's mount-time load resolves",
+      "then": "onMount captures the deep-link ?open= parameter before its first await, so the selection the click already made cannot be replayed after the load, /discover is requested exactly once per select, and the completion list is deterministic (passes --repeat-each=20)"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}
