@@ -1,7 +1,7 @@
 // Tests for the PR acceptance metric (saiku#2097). Run: `node --test scripts/`
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -9,6 +9,14 @@ import test from 'node:test'
 import { computeMetrics, hoursBetween, isDecided, isRejected, main, median, toMarkdown } from './pr-metrics.mjs'
 
 const SCRIPT = new URL('./pr-metrics.mjs', import.meta.url).pathname
+
+test('closed PR metrics runs have separate concurrency groups', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/pr-metrics.yml', import.meta.url), 'utf8')
+  assert.match(
+    workflow,
+    /^  group: pr-metrics-\$\{\{\s*github\.event\.pull_request\.number\s*\|\|\s*github\.ref\s*\}\}$/m,
+  )
+})
 
 test('rejected = closed without merge; decided = either terminal state', () => {
   assert.equal(isRejected({ closedAt: '2026-01-02T00:00:00Z', mergedAt: null }), true)
