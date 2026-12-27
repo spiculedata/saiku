@@ -497,14 +497,20 @@ public class ReadOnlySqlGuardTest {
 
     @Test
     public void syntaxMessage_isTruncated_andCarriesNoClassNamesOrStackFrames() {
-        // A long identifier in a syntax error must not flood a caller-facing response.
+        // A long identifier in a syntax error must not flood a caller-facing response — the token
+        // and the reason are elided BEFORE the message is assembled, so the position, the reason
+        // and the read-only sentence always survive the 400-character cap (saiku#2598).
         ReadOnlySqlGuard.SqlSyntaxException ex = assertThrows(
                 ReadOnlySqlGuard.SqlSyntaxException.class,
                 () -> ReadOnlySqlGuard.checkReadOnly("SELECT * FROM '" + "a".repeat(500) + "'"));
-        assertEquals(400, ex.getMessage().length());
-        assertFalse(ex.getMessage().matches("(?s).*\\w+\\.\\w+\\.\\w+.*")); // no a.b.c dotted class path
-        assertFalse(ex.getMessage().contains("Exception"));
-        assertFalse(ex.getMessage().contains("at line \n")); // no stack frame shape
+        String message = ex.getMessage();
+        assertTrue(message.length() <= 400);
+        assertTrue(message.contains("SQL syntax error at line 1, column ")); // position survives
+        assertTrue(message.contains("table names are identifiers")); // reason survives
+        assertTrue(message.contains("Only read-only statements can be run in the SQL workbench."));
+        assertFalse(message.matches("(?s).*\\w+\\.\\w+\\.\\w+.*")); // no a.b.c dotted class path
+        assertFalse(message.contains("Exception"));
+        assertFalse(message.contains("at line \n")); // no stack frame shape
     }
 
     @Test
@@ -529,7 +535,12 @@ public class ReadOnlySqlGuardTest {
             "SELECT id INTO OUTFILE '/tmp/x' FROM customer",
             "COPY customer TO '/tmp/x'",
             "SET ROLE analyst",
-            "LOCK TABLE customer IN EXCLUSIVE MODE"
+            "LOCK TABLE customer IN EXCLUSIVE MODE",
+            "LOAD DATA INFILE '/tmp/x' INTO TABLE customer",
+            "BEGIN",
+            "USE customer_db",
+            "INSTALL httpfs",
+            "(DELETE FROM customer)"
         }) {
             assertPolicyRefusal(sql);
         }

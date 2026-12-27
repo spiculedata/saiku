@@ -132,7 +132,11 @@ public final class ReadOnlySqlGuard {
             "ATTACH",
             "DETACH",
             "PRAGMA",
-            "EXPLAIN");
+            "EXPLAIN",
+            "LOAD",
+            "BEGIN",
+            "USE",
+            "INSTALL");
 
     /** Parse-tree node kinds accepted as the top-level statement. All pure queries. */
     private static final Set<SqlKind> ALLOWED_TOP_LEVEL_KINDS = EnumSet.of(
@@ -241,7 +245,8 @@ public final class ReadOnlySqlGuard {
      * @throws IllegalArgumentException when {@code sql} is blank, carries more than one statement,
      *     is not a pure read-only query, contains a JDBC escape, an executable conditional comment
      *     or a CR-terminated line comment, or cannot be parsed at all. The message is safe to
-     *     return to the caller — it never echoes the offending SQL.
+     *     return to the caller — syntax errors may quote the single offending token, capped in
+     *     length, and the message never carries class names, stack frames or the full SQL text.
      */
     public static String validatedStatement(String sql) {
         if (sql == null || sql.isBlank()) {
@@ -375,10 +380,25 @@ public final class ReadOnlySqlGuard {
         String near = encounteredToken(raw);
         String where = "SQL syntax error at line " + posLine(error) + ", column " + posColumn(error);
         if (near != null) {
-            where += " near \"" + near + "\"";
+            where += " near \"" + elide(near, MAX_ECHOED_TOKEN_LENGTH) + "\"";
         }
-        return truncate(where + ": " + reason(error, raw, near)
-                + ". Only read-only statements can be run in the SQL workbench.");
+        String reasonText = elide(reason(error, raw, near), MAX_ECHOED_REASON_LENGTH);
+        // The expected-token list can end in an ellipsis already — no second period after it.
+        String joiner = reasonText.endsWith("…") ? " — " : ". ";
+        return truncate(where + ": " + reasonText + joiner
+                + "Only read-only statements can be run in the SQL workbench.");
+    }
+
+    /** Caps for the parts of the syntax message that can be arbitrarily long (the echoed token
+     *  and the reason). Eliding them BEFORE the message is assembled guarantees the position,
+     *  the reason and the read-only sentence always fit inside {@link #MAX_SYNTAX_MESSAGE_LENGTH}
+     *  — truncation of the assembled message would drop exactly the parts that matter (saiku#2598). */
+    private static final int MAX_ECHOED_TOKEN_LENGTH = 60;
+    private static final int MAX_ECHOED_REASON_LENGTH = 200;
+
+    /** Shortens {@code text} to at most {@code max} characters, marking the cut with "...". */
+    private static String elide(String text, int max) {
+        return text.length() <= max ? text : text.substring(0, max - 3) + "...";
     }
 
     /** A short, safe reason for the parse failure. The one shape this is specific about is the
@@ -679,7 +699,7 @@ public final class ReadOnlySqlGuard {
     private static String firstWord(String sql) {
         int i = 0;
         int n = sql.length();
-        while (i < n && Character.isWhitespace(sql.charAt(i))) {
+        while (i < n && (Character.isWhitespace(sql.charAt(i)) || sql.charAt(i) == '(')) {
             i++;
         }
         int start = i;
