@@ -97,7 +97,14 @@ jobs:
           echo "${OSV_SCANNER_SHA256}  osv-scanner" | sha256sum -c -
           sudo install -m 0755 osv-scanner /usr/local/bin/osv-scanner
       - name: Scan dependency manifests for known advisories
-        run: osv-scanner scan source --recursive .
+        # --x-disable-plugins transitivedependency/pomxml: the poms register the in-tree
+        # vendored repo as file://${maven.multiModuleProjectDirectory}/lib/repo (load-bearing for
+        # the reactor build — see AGENTS.md "GitHub Packages auth"), and osv-scanner's pom
+        # transitive enricher cannot parse that unexpanded URL, erroring the whole scan (exit 127)
+        # even at zero findings (saiku#2416). Disabling just that enricher keeps the scan honest:
+        # direct Maven dependencies are still extracted and matched, and the requirements.txt
+        # transitive enricher (which found the python-multipart findings) still runs.
+        run: osv-scanner scan source --recursive . --x-disable-plugins "transitivedependency/pomxml"
 
   gitleaks:
     name: gitleaks (committed secrets)

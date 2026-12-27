@@ -1,2 +1,7 @@
 anthropic>=0.92.0
 mcp>=1.9.0
+# Direct lower bound: without it the dependency tree resolves python-multipart
+# 0.0.9, which carries PYSEC-2026-1851/1852/3036-3041 and keeps the
+# security-scan osv-scanner job red (saiku#2416). 0.0.31 is the highest fixed
+# version across those eight advisories.
+python-multipart>=0.0.31
