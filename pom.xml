@@ -40,14 +40,14 @@
         <jersey.version>3.1.9</jersey.version>
         <maven.build.timestamp.format>yyyyMMdd-HHmm</maven.build.timestamp.format>
         <saiku-query.version>0.4-SNAPSHOT</saiku-query.version>
-        <jackson.version>2.22.3</jackson.version>
+        <jackson.version>2.23.0</jackson.version>
         <!-- bi.saiku.ossie:ossie-core — external Ossie/OSI parser library
              (spiculedata/ossie). Track its releases and bump here. -->
         <ossie.version>0.1.0</ossie.version>
         <!-- CycloneDX SBOM plugin (saiku#1990). Pinned so a plugin auto-update
              can't silently change the SBOM shape / schema version under us.
              Bumped by the maven dependabot group like every other plugin. -->
-        <cyclonedx-maven-plugin.version>2.9.1</cyclonedx-maven-plugin.version>
+        <cyclonedx-maven-plugin.version>2.9.3</cyclonedx-maven-plugin.version>
         <!-- saiku#2011: JaCoCo's prepare-agent sets this to its -javaagent flag;
              module surefire configs prepend it as @{argLine}. The empty default
              keeps @{argLine} resolvable when JaCoCo is skipped (-Djacoco.skip). -->
@@ -158,7 +158,7 @@
             <plugin>
                 <groupId>com.diffplug.spotless</groupId>
                 <artifactId>spotless-maven-plugin</artifactId>
-                <version>3.11.0</version>
+                <version>3.12.0</version>
                 <configuration>
                     <java>
                         <includes>
