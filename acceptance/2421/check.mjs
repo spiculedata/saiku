@@ -3,8 +3,8 @@
 //
 // #2421 is a workflow-contract issue: design-system.yml's privileged publish
 // job (the only one with id-token: write and NPM_TOKEN in env) must keep
-// expression interpolation out of its run scripts, pin setup-node at the
-// v7.1.0 SHA from #2399, and refuse to publish anything but exactly one
+// expression interpolation out of its run scripts, pin setup-node to a
+// full SHA at v7.1.0 or later (the #2399 floor), and refuse to publish anything but exactly one
 // tarball whose own package.json names @concepttocloud/saiku-design-system at
 // the version the build job reported. The build job's `mkdir -p` before
 // `npm pack` (the ENOENT fix from #2369) is asserted so a future refactor
@@ -84,15 +84,21 @@ claim('C2', () => {
   assert.doesNotMatch(publish, /npm publish pkg\/\*\.tgz/, 'Publish never takes the raw glob (nothing unverified reaches the registry)');
 });
 
-// C3 - setup-node in the privileged job is pinned at the v7.1.0 SHA.
+// C3 - setup-node in the privileged job is pinned to a full commit SHA (v7.1.0
+// or later, the #2399 floor) and to the same SHA as the build job, so a
+// Dependabot bump moves both together instead of breaking this spec.
 claim('C3', () => {
-  const publish = jobBlock('publish').join('\n');
-  assert.match(
-    publish,
-    /uses: actions\/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7\.1\.0/,
-    'setup-node pinned at the v7.1.0 SHA (from #2399)'
-  );
-  assert.doesNotMatch(publish, /820762786026740c76f36085b0efc47a31fe5020/, 'the v7.0.0 pin is gone');
+  const pinOf = (job) => {
+    const m = jobBlock(job).join('\n').match(/uses: actions\/setup-node@([0-9a-f]{40}) # v(\d+)\.(\d+)\.(\d+)/);
+    assert.ok(m, `the ${job} job pins actions/setup-node to a full commit SHA with a # vX.Y.Z comment`);
+    return { sha: m[1], version: m.slice(2, 5).map(Number) };
+  };
+  const publish = pinOf('publish');
+  const build = pinOf('build');
+  const [major, minor] = publish.version;
+  assert.ok(major > 7 || (major === 7 && minor >= 1), 'setup-node is v7.1.0 or later (the #2399 floor)');
+  assert.equal(publish.sha, build.sha, 'publish and build pin the same setup-node SHA');
+  assert.doesNotMatch(jobBlock('publish').join('\n'), /820762786026740c76f36085b0efc47a31fe5020/, 'the v7.0.0 pin is gone');
 });
 
 // C4 - the pack destination is created before npm pack (the #2369 ENOENT fix).
@@ -109,4 +115,4 @@ if (failures.length > 0) {
   process.stderr.write(`${failures.join('\n')}\n`);
   process.exit(1);
 }
-process.stdout.write('acceptance/2421: the design-system publish job is interpolation-free, v7.1.0-pinned, and publishes only a verified design-system tarball\n');
+process.stdout.write('acceptance/2421: the design-system publish job is interpolation-free, SHA-pinned (>= v7.1.0), and publishes only a verified design-system tarball\n');
