@@ -54,6 +54,7 @@ function fixture() {
 		return result.stdout;
 	};
 	git('init', '-q');
+	writeFileSync(join(root, '.gitignore'), 'coverage/\n');
 	mkdirSync(join(root, 'src'), { recursive: true });
 	writeFileSync(join(root, 'src', 'module.ts'), 'export const one = 1;\n');
 	git('add', '.');
@@ -78,7 +79,7 @@ function runCompare(root) {
 
 const originalCwd = process.cwd();
 
-await check('C3: a clean checkout at one revision still produces and compares both reports', () => {
+await check('C3: a clean checkout at one revision still produces and compares both reports', async () => {
 	const fx = fixture();
 	const clean = runCompare(fx.root);
 	assert.equal(
@@ -93,7 +94,7 @@ await check('C3: a clean checkout at one revision still produces and compares bo
 		'comparison.json covers the source line both reports describe'
 	);
 
-	const guard = loadCoverageRun();
+	const guard = await loadCoverageRun();
 	process.chdir(fx.root);
 	try {
 		assert.doesNotThrow(
@@ -141,8 +142,8 @@ await check('C2: comparison refuses reports when a new untracked source file app
 	rmSync(fx.root, { recursive: true, force: true });
 });
 
-await check('C1: collection refuses provenance when the source changes during a run', () => {
-	const guard = loadCoverageRun();
+await check('C1: collection refuses provenance when the source changes during a run', async () => {
+	const guard = await loadCoverageRun();
 	const fx = fixture();
 	process.chdir(fx.root);
 	try {
