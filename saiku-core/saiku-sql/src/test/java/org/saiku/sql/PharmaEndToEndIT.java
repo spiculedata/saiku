@@ -8,8 +8,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
-import org.junit.Assume;
-
 import bi.saiku.ossie.OssieYamlWriter;
 import bi.saiku.ossie.model.OssieDocument;
 import java.io.IOException;
@@ -23,6 +21,7 @@ import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.Properties;
 import org.junit.After;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Test;
 import org.saiku.service.schema.ossie.MondrianToOssieConverter;

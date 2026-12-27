@@ -486,7 +486,8 @@ public class OssieFuzzIT {
                         && c.model().getLimit() == null
                         && want > 0
                         && got >= want
-                        && (!c.model().getRows().isEmpty() || !c.model().getColumns().isEmpty())) {
+                        && (!c.model().getRows().isEmpty()
+                                || !c.model().getColumns().isEmpty())) {
                     failures.add(String.format(
                             "  %s%n    restricted rows %d not a strict subset of unrestricted %d",
                             c.name(), got, want));
