@@ -12,15 +12,24 @@
     (`ossie-yaml-lint`), and completion fed by the live discover model
     (`ossie-yaml-completions`). The server validates the document again on save.
 
-  Follow-up (still open on the issue): a git-branch preview/merge flow (temporary
-  saiku-home overlay + discover-refresh against it) and deprecating the older Admin ›
-  Schemas upload form.
+  Branch preview (still part of the issue): "Preview changes" diffs the edited buffer
+  against the saved copy via the model-diff endpoint (`POST /rest/saiku/admin/model/diff`,
+  saiku#1434) and reports new/removed/renamed cubes, element-level changes inside the
+  surviving cubes, and every saved query/dashboard/app the edit would break — before
+  anything is written. "Compare" swaps the editor for a side-by-side Monaco diff of the
+  same two copies. Save remains the merge step.
+
+  The model-diff endpoint's own reference walk (against the server's repository root)
+  is the preview's safety net; a temporary saiku-home overlay was the issue's proposed
+  shape, but the diff service answers the same "what does this edit change" question
+  without materialising a second home or touching the live connections.
 -->
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import MonacoEditor from '$lib/components/MonacoEditor.svelte';
+	import MonacoDiffEditor from '$lib/components/MonacoDiffEditor.svelte';
 	import EmptyState from '$lib/components/EmptyState.svelte';
 	import ConfirmModal from '$lib/modals/ConfirmModal.svelte';
 	import { Button } from '$lib/components/ui';
@@ -35,14 +44,16 @@
 	import { fetchOssieModel, type OssieModel } from '$lib/api/ossie';
 	import { getCurrentSession, type SaikuSession } from '$lib/api/session';
 	import { fetchCubeSummaries, fetchCubeDetail } from '$lib/api/aiCubes';
+	import { diffModelContents } from '$lib/api/modelDiff';
 	import { MondrianCatalogue, extractCubeNames } from '$lib/monaco/mondrian-catalogue';
 	import { lintMondrianXml, type LintIssue } from '$lib/monaco/mondrian-xml-lint';
 	import { lintOssieYaml } from '$lib/monaco/ossie-yaml-lint';
 	import type { OssieCatalogue } from '$lib/monaco/ossie-yaml-completions';
 	import { diffCubeNames, type CubeDiff } from './cubeDiff';
+	import { summariseModelDiff, mergeVerdict, type BranchPreview } from './branchPreview';
 	import { bufferKeyFor, mondrianKey, ossieKey } from './bufferKey';
 	import { catalogueFor, isStillSelected } from './ossieCatalogue';
-	import { FileCode, Plus } from '@lucide/svelte';
+	import { FileCode, Plus, GitCompareArrows, FileDiff } from '@lucide/svelte';
 
 	const NEW_SCHEMA_TEMPLATE = `<Schema name="NewSchema">\n  <Cube name="NewCube">\n    <Table name="table_name"/>\n    <Dimension name="Dimension1" foreignKey="fk_column">\n      <Hierarchy hasAll="true" primaryKey="pk_column">\n        <Level name="Level1" column="column_name" uniqueMembers="true"/>\n      </Hierarchy>\n    </Dimension>\n    <Measure name="Measure1" column="amount_column" aggregator="sum"/>\n  </Cube>\n</Schema>\n`;
 
@@ -94,6 +105,26 @@
 	let saveMsg = $state<{ tone: 'success' | 'error'; text: string } | null>(null);
 	let conflictPending = $state(false);
 	let cubeDiffResult = $state<CubeDiff | null>(null);
+	// Branch preview ("Preview changes" button): the pending edit diffed against the saved
+	// copy, plus the side-by-side diff toggle.
+	let preview = $state<BranchPreview | null>(null);
+	let previewError = $state<string | null>(null);
+	let previewing = $state(false);
+	let showDiff = $state(false);
+	/** Request counter for the preview: any edit, file switch, save or new schema bumps it,
+	 *  so a preview response that lands afterwards cannot paint a verdict for a buffer that
+	 *  is no longer on screen (PR #2630 review). */
+	let previewToken = 0;
+	/** The exact buffer content the on-screen `preview`/`previewError` verdict was computed
+	 *  for. A verdict that no longer describes the open buffer is stale and must go. */
+	let previewedContent: string | null = null;
+
+	function clearPreview(): void {
+		previewToken++;
+		preview = null;
+		previewError = null;
+		previewedContent = null;
+	}
 	let monacoLanguageReady = $state(false);
 	let newName = $state('');
 	let creating = $state(false);
@@ -137,6 +168,9 @@
 	const isDirty = $derived(
 		selected !== null && currentContent !== (baselines[bufferKey] ?? currentContent)
 	);
+	/** A baseline exists only for files with a saved copy — a brand-new schema has none, so
+	 *  Preview and Compare (both diff against the saved copy) are disabled until first save. */
+	const hasBaseline = $derived(selected !== null && baselines[bufferKey] !== undefined);
 	const markers = $derived(
 		lintIssues.map((i) => ({
 			startLineNumber: i.startLine,
@@ -173,6 +207,8 @@
 		registerOssieYamlLanguage(() => catalogueFor(selected, ossieCatalogueDs, ossieCatalogue));
 		monacoLanguageReady = true;
 
+		// Skip automatic selection if a click during loading already picked a file.
+		if (selected) return;
 		if (openParam?.startsWith('ossie:')) {
 			const ds = ossieDatasources.find((d) => d.name === openParam.slice('ossie:'.length));
 			if (ds) await selectOssie(ds);
@@ -293,6 +329,8 @@
 		saveMsg = null;
 		cubeDiffResult = null;
 		conflictPending = false;
+		clearPreview(); // also invalidates any in-flight preview response for the old file
+		showDiff = false;
 		void goto(url, { replaceState: true, reset: false });
 	}
 
@@ -311,11 +349,21 @@
 		newName = '';
 		creating = false;
 		saveMsg = null;
+		// Same reset a file selection does: no verdict and no diff pane carried into the
+		// brand-new file (PR #2630 review).
+		clearPreview();
+		showDiff = false;
 	}
 
 	function onEditorChange(value: string): void {
 		if (!selected || !bufferKey) return;
 		buffers[bufferKey] = value;
+		// A preview verdict describes one exact buffer: as soon as the text differs from the
+		// buffer it was computed for, the verdict is stale — drop it from the screen (PR #2630
+		// review). clearPreview also invalidates the in-flight response, if any.
+		if ((preview !== null || previewError !== null) && value !== previewedContent) {
+			clearPreview();
+		}
 	}
 
 	/** Read the server's current copy of the open file, for the last-writer-wins conflict
@@ -326,6 +374,42 @@
 		return selected.kind === 'mondrian'
 			? await adminSchemas.getContent(selected.schema.name).catch(() => undefined)
 			: ((await getOssieSchemaYaml(selected.datasource.name).catch(() => undefined)) ?? undefined);
+	}
+
+	/** Branch preview: diff the edited buffer against the saved copy on the server (the
+	 *  model-diff endpoint parses both sides and walks the repository for references the
+	 *  after-model breaks). Never writes anything — Save is still the merge step. */
+	async function previewChanges(): Promise<void> {
+		if (!selected || previewing) return;
+		const baseline = baselines[bufferKey];
+		if (baseline === undefined) return; // never saved — nothing to diff against
+		const name = selectedName ?? 'model';
+		const sentKey = bufferKey;
+		const sentContent = currentContent;
+		const token = ++previewToken;
+		previewing = true;
+		previewError = null;
+		try {
+			const result = await diffModelContents(baseline, sentContent, name);
+			if (token !== previewToken || bufferKey !== sentKey || buffers[sentKey] !== sentContent) {
+				// The response landed after an edit, a file switch or a new schema: it describes
+				// a buffer that is no longer on screen — discard it (PR #2630 review).
+				return;
+			}
+			preview = summariseModelDiff(result);
+			previewedContent = sentContent;
+		} catch (e) {
+			if (token !== previewToken || bufferKey !== sentKey || buffers[sentKey] !== sentContent) {
+				return;
+			}
+			preview = null;
+			previewError = e instanceof Error ? e.message : 'Preview failed.';
+			previewedContent = sentContent;
+		} finally {
+			// Only one preview request can be in flight (guarded above), so this response's
+			// completion always ends the previewing state even if its result was discarded.
+			previewing = false;
+		}
 	}
 
 	async function save(): Promise<void> {
@@ -357,6 +441,9 @@
 		conflictPending = false;
 		saving = true;
 		saveMsg = null;
+		// The preview compared against the saved copy; once Save lands it is history. The token
+		// bump also discards a preview response still in flight against the old baseline.
+		clearPreview();
 		try {
 			if (selected.kind === 'mondrian') {
 				await saveMondrian();
@@ -477,7 +564,29 @@
 						).length} warning(s)
 					{/if}
 				</span>
-				<Button onclick={save} disabled={saving || !isDirty || hasErrors}>
+				<Button
+					onclick={() => (showDiff = !showDiff)}
+					variant="outline"
+					disabled={!hasBaseline}
+					title={hasBaseline
+						? 'Side-by-side diff against the saved copy'
+						: 'Save the file once to compare against it'}
+				>
+					<FileDiff class="h-4 w-4" aria-hidden="true" />
+					{showDiff ? 'Editing' : 'Compare'}
+				</Button>
+				<Button
+					onclick={previewChanges}
+					variant="outline"
+					disabled={!isDirty || !hasBaseline || saving || previewing || hasErrors}
+					title={hasBaseline
+						? 'What this edit changes, and what it would break'
+						: 'Save the file once to preview against it'}
+				>
+					<GitCompareArrows class="h-4 w-4" aria-hidden="true" />
+					{previewing ? 'Previewing…' : 'Preview changes'}
+				</Button>
+				<Button onclick={save} disabled={saving || previewing || !isDirty || hasErrors}>
 					{saving ? 'Saving…' : 'Save'}
 				</Button>
 			{/if}
@@ -571,14 +680,24 @@
 			{:else if loadingFile}
 				<Skeleton rows={8} />
 			{:else if monacoLanguageReady}
-				<MonacoEditor
-					value={currentContent}
-					language={selected.kind === 'ossie' ? 'yaml' : 'mondrian-xml'}
-					path={`inmemory://model-ide/${selected.kind}/${encodeURIComponent(selectedName ?? '')}.${selected.kind === 'ossie' ? 'yaml' : 'xml'}`}
-					{markers}
-					minHeight="calc(100vh - 220px)"
-					onChange={onEditorChange}
-				/>
+				{#if showDiff && hasBaseline}
+					<MonacoDiffEditor
+						original={baselines[bufferKey] ?? ''}
+						modified={currentContent}
+						language={selected.kind === 'ossie' ? 'yaml' : 'mondrian-xml'}
+						minHeight="calc(100vh - 220px)"
+						onChange={onEditorChange}
+					/>
+				{:else}
+					<MonacoEditor
+						value={currentContent}
+						language={selected.kind === 'ossie' ? 'yaml' : 'mondrian-xml'}
+						path={`inmemory://model-ide/${selected.kind}/${encodeURIComponent(selectedName ?? '')}.${selected.kind === 'ossie' ? 'yaml' : 'xml'}`}
+						{markers}
+						minHeight="calc(100vh - 220px)"
+						onChange={onEditorChange}
+					/>
+				{/if}
 				{#if selected.kind === 'ossie'}
 					<p class="ide__linked">
 						Ossie model of datasource {selected.datasource.name} — validated on save by the server; the
@@ -588,6 +707,47 @@
 					<p class="ide__linked">
 						Attached to: {linkedDatasources.map((d) => d.name).join(', ')}
 					</p>
+				{/if}
+				{#if previewError}
+					<div class="ide__preview ide__preview--error" role="alert">
+						<p class="ide__preview-verdict">Preview failed</p>
+						<p class="ide__preview-detail">{previewError}</p>
+					</div>
+				{:else if preview}
+					<div class="ide__preview" aria-label="Branch preview">
+						<p
+							class="ide__preview-verdict"
+							class:ide__preview-verdict--ok={preview.clean && !preview.breaking}
+						>
+							{mergeVerdict(preview)}
+						</p>
+						<ul class="ide__preview-list">
+							{#each preview.addedCubes as name (name)}
+								<li class="ide__diff-added">+ {name}</li>
+							{/each}
+							{#each preview.removedCubes as name (name)}
+								<li class="ide__diff-removed">- {name}</li>
+							{/each}
+							{#each preview.renamedCubes as r (r.to)}
+								<li>~ {r.from} → {r.to}</li>
+							{/each}
+							{#each preview.changedCubes as c (c.cube)}
+								<li>
+									{c.cube} — {c.elements.length} change(s):
+									<span class="ide__preview-detail">
+										{c.elements.map((el) => el.path).join(', ')}
+									</span>
+								</li>
+							{/each}
+						</ul>
+						{#if preview.brokenReferences.length > 0}
+							<ul class="ide__preview-list ide__preview-list--broken">
+								{#each preview.brokenReferences as line (line)}
+									<li>{line}</li>
+								{/each}
+							</ul>
+						{/if}
+					</div>
 				{/if}
 				{#if cubeDiffResult && (cubeDiffResult.added.length || cubeDiffResult.removed.length)}
 					<div class="ide__diff">
@@ -752,6 +912,43 @@
 		margin-top: 0.35rem;
 		font-size: var(--fs-xs);
 		font-family: var(--font-mono);
+	}
+	.ide__preview {
+		margin-top: 0.75rem;
+		border: 1px solid var(--border);
+		border-radius: 0.25rem;
+		padding: 0.5rem 0.75rem;
+		background: hsl(var(--bg-muted));
+	}
+	.ide__preview--error {
+		border-color: var(--destructive);
+	}
+	.ide__preview-verdict {
+		margin: 0 0 0.25rem;
+		font-size: var(--fs-xs);
+		font-weight: 600;
+	}
+	.ide__preview-verdict--ok {
+		color: var(--success, #16a34a);
+	}
+	.ide__preview-list {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		font-size: var(--fs-xs);
+		font-family: var(--font-mono);
+		display: flex;
+		flex-direction: column;
+		gap: 0.15rem;
+	}
+	.ide__preview-list--broken {
+		margin-top: 0.35rem;
+		border-top: 1px dashed var(--border);
+		padding-top: 0.35rem;
+		color: var(--destructive);
+	}
+	.ide__preview-detail {
+		color: var(--muted-foreground);
 	}
 	.ide__diff-added {
 		color: var(--success, #16a34a);

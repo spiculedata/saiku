@@ -1,0 +1,24 @@
+{
+  "issue": 2639,
+  "title": "PR Metrics concurrency is keyed per pull request, so concurrent merged PRs cannot cancel each other's acceptance comment",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "the pr-metrics workflow's concurrency group",
+      "then": "it is keyed by the closing pull request's number with a run-ID fallback (pr-metrics-${{ github.event.pull_request.number || github.run_id }}) — a close event for one merged PR can never cancel another's run, and schedule/dispatch runs stay isolated"
+    },
+    {
+      "id": "C2",
+      "given": "the same concurrency group",
+      "then": "cancel-in-progress stays true — a newer event for the SAME pull request still supersedes the older run"
+    },
+    {
+      "id": "C3",
+      "given": "scripts/pr-metrics.test.mjs",
+      "then": "it carries a regression test that fails if the workflow's concurrency group is reverted to github.ref"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}

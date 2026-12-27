@@ -1,20 +1,20 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
-	import { Button, Input, Textarea } from '$lib/components/ui';
+	import { Button } from '$lib/components/ui';
 	import { adminSchemas, type AdminSchema } from '$lib/api/admin';
 	import { toasts } from '$lib/stores/toasts.svelte';
 	import { i18n } from '$lib/stores/i18n.svelte';
 	import ConfirmModal from '$lib/modals/ConfirmModal.svelte';
-	import Modal from '$lib/components/Modal.svelte';
-	import { FormField, Skeleton } from '$lib/design-system';
+	import { FeedbackBanner, Skeleton } from '$lib/design-system';
 
+	// saiku#1428: the Model IDE replaces this tab's upload editor. The list, Edit links and
+	// Delete stay (deleting a schema file is not editing it); the name+XML upload modal is
+	// retired — new schemas are created with the IDE's "New schema", edits happen in the
+	// IDE. `adminSchemas.upload` itself remains: the Cube Designer still saves through it.
 	let list = $state<AdminSchema[]>([]);
 	let loading = $state(true);
 	let error = $state<string | null>(null);
-	let uploading = $state(false);
-	let uploadName = $state('');
-	let uploadXml = $state('');
 	let deleting = $state<AdminSchema | null>(null);
 
 	async function refresh() {
@@ -30,28 +30,6 @@
 	}
 
 	onMount(refresh);
-
-	async function pickFile(e: Event) {
-		const input = e.currentTarget as HTMLInputElement;
-		const file = input.files?.[0];
-		if (!file) return;
-		uploadName = uploadName || file.name;
-		uploadXml = await file.text();
-	}
-
-	async function doUpload() {
-		if (!uploadName.trim() || !uploadXml.trim()) return;
-		try {
-			await adminSchemas.upload(uploadName.trim(), uploadXml);
-			toasts.success('Uploaded', uploadName);
-			uploading = false;
-			uploadName = '';
-			uploadXml = '';
-			await refresh();
-		} catch (e) {
-			toasts.danger('Upload failed', e instanceof Error ? e.message : String(e));
-		}
-	}
 
 	async function doDelete() {
 		if (!deleting) return;
@@ -70,10 +48,15 @@
 	<header class="mb-3 flex items-center justify-between">
 		<h2>{i18n.t('admin.tabs.schemas')}</h2>
 		<div class="flex gap-2">
-			<Button variant="outline" onclick={() => goto('/admin/model-ide')}>Open Model IDE</Button>
-			<Button onclick={() => (uploading = true)}>{i18n.t('admin.uploadSchema')}</Button>
+			<Button onclick={() => goto('/admin/model-ide')}>Open Model IDE</Button>
 		</div>
 	</header>
+	<div class="mb-3">
+		<FeedbackBanner tone="info" size="sm">
+			The schema upload editor is deprecated — create and edit schemas in the Model IDE, which adds
+			autocomplete, validation and a branch preview against the saved copy.
+		</FeedbackBanner>
+	</div>
 	{#if error}<p class="callout callout--danger">{error}</p>{/if}
 	{#if loading}
 		<Skeleton rows={4} variant="table" />
@@ -103,22 +86,6 @@
 		</table>
 	{/if}
 </div>
-
-<Modal title="Upload schema" open={uploading} size="lg" onClose={() => (uploading = false)}>
-	<FormField label="Name">
-		<Input bind:value={uploadName} />
-	</FormField>
-	<FormField label="XML file">
-		<input type="file" accept=".xml" onchange={pickFile} />
-	</FormField>
-	<FormField label="XML content">
-		<Textarea class="xml" bind:value={uploadXml} rows={10} spellcheck="false"></Textarea>
-	</FormField>
-	{#snippet footer()}
-		<Button variant="outline" onclick={() => (uploading = false)}>Cancel</Button>
-		<Button onclick={doUpload}>Upload</Button>
-	{/snippet}
-</Modal>
 
 <ConfirmModal
 	title="Delete schema"

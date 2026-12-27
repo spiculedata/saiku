@@ -65,7 +65,40 @@ export default defineConfig({
 		}
 	},
 	test: {
-		environment: 'node',
-		include: ['src/**/*.test.ts']
+		// saiku#2677: svelte ≥ 5.60 gates `svelte/internal/init-operations` (the
+		// DOM-operations initializer custom elements need to render and fetch)
+		// behind the `browser` export condition, with a server no-op as the
+		// default. Vitest resolves with node-like conditions, so under the
+		// default config the initializer never ran: the first template operation
+		// threw `invalid_bundler_config`, the async `connectedCallback` swallowed
+		// it, and <saiku-chart>/<saiku-embed>/<saiku-dashboard> mounted but stayed
+		// inert (no render, no fetch). The custom-elements project below adds the
+		// `browser` condition — the documented svelte/vitest fix — but ONLY for
+		// the custom-element suites: applied globally it would also flip
+		// `esm-env`'s BROWSER flag to true in node-environment tests, silently
+		// changing which branches `$app/environment`-guarded code takes
+		// (appChartTheme.test.ts crashed on `window.matchMedia` for exactly that
+		// reason). `defaultServer` keeps vitest's normal node-like conditions so
+		// nothing else re-resolves unexpectedly.
+		projects: [
+			{
+				test: {
+					name: 'node',
+					environment: 'node',
+					include: ['src/**/*.test.ts'],
+					exclude: ['src/embed/saiku-*.test.ts']
+				}
+			},
+			{
+				resolve: {
+					conditions: ['browser', 'defaultServer']
+				},
+				test: {
+					name: 'custom-elements',
+					environment: 'happy-dom',
+					include: ['src/embed/saiku-*.test.ts']
+				}
+			}
+		]
 	}
 });

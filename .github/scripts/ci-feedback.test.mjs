@@ -489,6 +489,82 @@ test('jobLog refuses a non-https redirect and treats an error status as no log',
   assert.equal(await gone.jobLog('o/r', 5), null);
 });
 
+/** A minimal 2xx JSON response the fake fetch can return. */
+const jsonResponse = (data, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => data });
+
+/** A fetch fake that answers `pages` as successive `page=` query values. */
+const pagedFetch = (pages, requests = []) => async (url) => {
+  requests.push(url);
+  const page = Number(new URL(url).searchParams.get('page'));
+  return jsonResponse(pages[page - 1] ?? []);
+};
+
+test('paginate walks pages until a short batch and merges the items (100 and 101 items)', async () => {
+  const requests = [];
+  const hundred = Array.from({ length: 100 }, (_, i) => ({ id: i }));
+  const api = createApi({ token: 't', fetchImpl: pagedFetch([{ workflow_runs: hundred }, { workflow_runs: hundred }, { workflow_runs: [{ id: 100 }] }], requests) });
+  const items = await api.paginate('/repos/o/r/actions/runs?head_sha=' + SHA, 'workflow_runs');
+  assert.equal(items.length, 201);
+  assert.deepEqual(items.slice(-1), [{ id: 100 }]);
+  assert.equal(requests.length, 3, 'stops after the first short batch');
+  assert.match(requests[0], new RegExp(`/repos/o/r/actions/runs\\?head_sha=${SHA}&per_page=100&page=1$`));
+  assert.match(requests[2], /&per_page=100&page=3$/);
+});
+
+test('paginate stops at exactly 100 items when the next page is empty', async () => {
+  const requests = [];
+  const hundred = Array.from({ length: 100 }, (_, i) => i);
+  const api = createApi({ fetchImpl: pagedFetch([hundred, []], requests) });
+  assert.deepEqual(await api.paginate('/repos/o/r/runs', null), hundred);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0], 'https://api.github.com/repos/o/r/runs?per_page=100&page=1', 'a path without a query gets ? first');
+});
+
+test('paginate unwraps the key and defaults a null body to no items', async () => {
+  const api = createApi({ fetchImpl: pagedFetch([{ workflow_runs: [{ id: 1 }] }, null]) });
+  assert.deepEqual(await api.paginate('/repos/o/r/actions/runs', 'workflow_runs'), [{ id: 1 }]);
+});
+
+test('json and send surface a useful error on non-2xx and return null on 204', async () => {
+  const api = createApi({ token: 't', fetchImpl: async () => ({ ok: false, status: 404, json: async () => ({}) }) });
+  await assert.rejects(api.json('/repos/o/r/actions/runs/1'), /GitHub API GET \/repos\/o\/r\/actions\/runs\/1 -> 404/);
+  await assert.rejects(api.send('POST', '/repos/o/r/issues/1/comments', { body: 'x' }), /GitHub API POST \/repos\/o\/r\/issues\/1\/comments -> 404/);
+  const noContent = createApi({ fetchImpl: async () => ({ ok: true, status: 204, json: async () => { throw new Error('204 must not be parsed'); } }) });
+  assert.equal(await noContent.json('/anything'), null);
+});
+
+test('json sends GET without a body and send carries method, JSON body and the authorization header', async () => {
+  const requests = [];
+  const fetchImpl = async (url, options = {}) => {
+    requests.push({ url, ...options });
+    return jsonResponse({ done: true });
+  };
+  const api = createApi({ token: 'secret-token', fetchImpl });
+  await api.json('/repos/o/r/x');
+  await api.send('PATCH', '/repos/o/r/y', { title: 'hi' });
+  assert.equal(requests[0].url, 'https://api.github.com/repos/o/r/x');
+  assert.equal(requests[0].method, 'GET');
+  assert.equal(requests[0].body, undefined);
+  assert.equal(requests[0].headers.Authorization, 'Bearer secret-token');
+  assert.equal(requests[0].headers['Content-Type'], undefined, 'no body, no content type');
+  assert.equal(requests[0].headers.Accept, 'application/vnd.github+json');
+  assert.equal(requests[1].method, 'PATCH');
+  assert.equal(requests[1].body, JSON.stringify({ title: 'hi' }));
+  assert.equal(requests[1].headers['Content-Type'], 'application/json');
+  assert.equal(requests[1].headers.Authorization, 'Bearer secret-token');
+});
+
+test('requests omit the authorization header entirely when no token is set', async () => {
+  const requests = [];
+  const fetchImpl = async (url, options = {}) => {
+    requests.push(options.headers ?? {});
+    return jsonResponse({});
+  };
+  const api = createApi({ fetchImpl });
+  await api.json('/rate_limit');
+  assert.equal(Object.hasOwn(requests[0], 'Authorization'), false);
+});
+
 // ------------------------------------------------------------ CLI
 
 test('parseArgs reads flags and the positional mode', () => {

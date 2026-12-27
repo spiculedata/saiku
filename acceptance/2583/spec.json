@@ -1,0 +1,29 @@
+{
+  "issue": 2583,
+  "title": "a Mondrian role granted through a lookup security.mapping no longer admits a non-admin caller to the SQL workbench: raw SQL against the underlying tables needs the administrator's explicit security.sqlGrant=true, and a mapped role's cube and member restrictions are never applied to that SQL",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "an operator or user reading the documentation (docs/ROLE-SECURITY.md, docs/SQL-WORKBENCH-API.md)",
+      "then": "the SQL workbench policy for lookup datasources is documented: raw SQL runs with the datasource's stored credentials and is never scoped by the mapped Mondrian roles' cube and member restrictions, so workbench access requires the administrator's explicit per-datasource grant security.sqlGrant=true, paired with a restricted, read-only warehouse principal — and the migration for existing deployments (add the property to the datasources whose mapped users should keep workbench access; everyone else sees them as unknown) is stated"
+    },
+    {
+      "id": "C2",
+      "given": "a caller whose authority maps to a Mondrian role with cube or member restrictions through a lookup datasource's security.mapping, where the datasource does NOT carry security.sqlGrant=true",
+      "then": "the workbench neither offers the datasource (GET /sql-workbench/datasources) nor opens it (POST /sql-workbench/query): the same unknown-datasource answer, rejected BEFORE a raw JDBC connection is opened with the stored credentials — the mapped role scoped the caller over MDX, but those cube and member restrictions cannot be reproduced over raw SQL, so the mapping alone admits nobody (saiku#2583)"
+    },
+    {
+      "id": "C3",
+      "given": "a lookup datasource carrying security.sqlGrant=true and a caller whose own authority maps to a Mondrian role in security.mapping",
+      "then": "the workbench serves the caller — and the grant does not widen the mapping: a caller whose authority maps to no Mondrian role is still refused, with both surfaces (picker and query path) applying the same decision"
+    },
+    {
+      "id": "C4",
+      "given": "the admin case and the behavioural regressions",
+      "then": "a configured admin keeps workbench access to a lookup datasource even without security.sqlGrant (mirroring the connection path's enforceRoleResolvedOrAdmin exemption), and the JUnit regressions in SqlWorkbenchServiceTest assert the allowed user, the denied user and the admin case"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}
