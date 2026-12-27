@@ -1,0 +1,24 @@
+{
+  "issue": 2458,
+  "title": "PR Metrics closed-PR runs key their concurrency group on the PR number so consecutive merges into development cannot cancel one another's acceptance-rate comment",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "the concurrency group in .github/workflows/pr-metrics.yml",
+      "then": "a closed-PR run keys the group on github.event.pull_request.number falling back to github.ref, so two closed PRs merged into development in quick succession get separate groups and both comment jobs start"
+    },
+    {
+      "id": "C2",
+      "given": "the scheduled and workflow_dispatch runs, which have no pull_request context",
+      "then": "the same expression falls back to github.ref, so the weekly/manual report still serialises per ref"
+    },
+    {
+      "id": "C3",
+      "given": "scripts/pr-metrics.test.mjs, which runs in CI",
+      "then": "a regression test asserts the group expression, so reverting the workflow line turns the build red"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 30
+}
