@@ -193,8 +193,10 @@
 	});
 
 	onMount(async () => {
-		// Snapshot the URL before loading. A click made while the list finishes loading
-		// must not turn into a second automatic selection (or override the clicked file).
+		// Capture the deep-link before the load below: a selection made while it is still
+		// in flight (a user click, or the e2e's) already writes ?open= via goto(), and a
+		// read that ran after the load would replay that selection — a second
+		// /discover/<user>/ossie-model request, goto and catalogue clear (saiku#2632).
 		const openParam = page.url.searchParams.get('open');
 		const [{ registerMondrianXmlLanguage }, { registerOssieYamlLanguage }] = await Promise.all([
 			import('$lib/monaco/mondrian-xml-lang'),
@@ -205,6 +207,7 @@
 		registerOssieYamlLanguage(() => catalogueFor(selected, ossieCatalogueDs, ossieCatalogue));
 		monacoLanguageReady = true;
 
+		// Skip automatic selection if a click during loading already picked a file.
 		if (selected) return;
 		if (openParam?.startsWith('ossie:')) {
 			const ds = ossieDatasources.find((d) => d.name === openParam.slice('ossie:'.length));
