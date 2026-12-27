@@ -159,11 +159,34 @@ jobs:
         id: lint
         continue-on-error: true
         run: npm run lint
+      - name: Install Playwright Chromium for UI coverage
+        id: chromium
+        continue-on-error: true
+        run: npx playwright install --with-deps chromium
+      - name: Capture UI unit and mocked-browser line coverage
+        id: coverage
+        if: steps.chromium.outcome == 'success'
+        continue-on-error: true
+        run: npm run coverage:all
+      - name: Upload UI line coverage
+        if: steps.coverage.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: quality-ui-line-coverage
+          path: |
+            saiku-ui/coverage/unit/lcov.info
+            saiku-ui/coverage/unit/provenance.json
+            saiku-ui/coverage/browser/lcov.info
+            saiku-ui/coverage/browser/provenance.json
+            saiku-ui/coverage/comparison.json
+          retention-days: 30
+          if-no-files-found: error
       - name: Render UI quality report
         env:
           CHECK_RESULT: ${{ steps.check.outcome }}
           VITEST_RESULT: ${{ steps.vitest.outcome }}
           LINT_RESULT: ${{ steps.lint.outcome }}
+          COVERAGE_RESULT: ${{ steps.coverage.outcome }}
         run: |
           set -uo pipefail
           {
@@ -180,6 +203,12 @@ jobs:
               echo "| ESLint | ✅ clean |"
             else
               echo "| ESLint | ❌ ${LINT_RESULT} — see the log |"
+            fi
+            if [ "${COVERAGE_RESULT}" = "success" ] && [ -s coverage/comparison.json ]; then
+              compared=$(jq '.rows | length' coverage/comparison.json)
+              echo "| UI line coverage (unit + mocked browser) | ✅ ${compared} source lines compared; artifact: quality-ui-line-coverage |"
+            else
+              echo "| UI line coverage (unit + mocked browser) | ⚪ unavailable — see coverage step log |"
             fi
             if [ -f vitest-results.json ]; then
               total=$(jq -r '.numTotalTests // 0' vitest-results.json)
