@@ -18,7 +18,6 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import mondrian.olap.OlapElement;
@@ -63,6 +62,13 @@ class SaikuMondrianHelperTest {
         Class.forName("org.hsqldb.jdbcDriver");
         hsqldb = DriverManager.getConnection("jdbc:hsqldb:mem:saikumgtest", "sa", "");
         Statement st = hsqldb.createStatement();
+        // Idempotent setup: a previous failed attempt in the same JVM must not
+        // leave tables behind that break the next fixture start.
+        st.execute("DROP TABLE sales_fact IF EXISTS");
+        st.execute("DROP TABLE ship_fact IF EXISTS");
+        st.execute("DROP TABLE region IF EXISTS");
+        st.execute("DROP TABLE product IF EXISTS");
+        st.execute("DROP TABLE extra IF EXISTS");
         st.execute("CREATE TABLE region (region_id INTEGER, region_name VARCHAR(30))");
         st.execute("CREATE TABLE product (product_id INTEGER, product_name VARCHAR(30))");
         st.execute("CREATE TABLE extra (extra_id INTEGER)");
@@ -176,6 +182,17 @@ class SaikuMondrianHelperTest {
                 "\n",
                 "<?xml version='1.0'?>",
                 "<Schema name='MeasureGroupTest' metamodelVersion='4.0'>",
+                "  <PhysicalSchema>",
+                "    <Table name='sales_fact'>",
+                "      <Key><Column name='region_id'/><Column name='product_id'/></Key>",
+                "    </Table>",
+                "    <Table name='ship_fact'>",
+                "      <Key><Column name='region_id'/><Column name='product_id'/></Key>",
+                "    </Table>",
+                "    <Table name='region'/>",
+                "    <Table name='product'/>",
+                "    <Table name='extra'/>",
+                "  </PhysicalSchema>",
                 "  <Dimension name='Region' table='region' key='Region Id'>",
                 "    <Attributes>",
                 "      <Attribute name='Region Id' keyColumn='region_id' hasHierarchy='false'/>",
