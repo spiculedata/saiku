@@ -1,0 +1,24 @@
+{
+  "issue": 2298,
+  "title": "The CI feedback script's HTTP layer (createApi.json, send, paginate) is exercised by hermetic fake-fetch tests",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "the fake-fetch tests in .github/scripts/ci-feedback.test.mjs",
+      "then": "pagination is exercised at 100 and 101 items — pages walk until the first short batch, a path with an existing query string still gets per_page=100&page=n, and exactly 100 items with an empty next page stop at 100"
+    },
+    {
+      "id": "C2",
+      "given": "a non-2xx response and a 204 response from the fake fetch",
+      "then": "the tests assert non-2xx surfaces a useful error naming the request and status, and 204 returns null instead of parsing a body"
+    },
+    {
+      "id": "C3",
+      "given": "requests issued through the fake fetch",
+      "then": "the tests pin the request method, the JSON body and the Bearer Authorization header, cover the no-token case where the header is omitted entirely, and run without any live GitHub request — with the whole suite passing under node --test"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 120
+}

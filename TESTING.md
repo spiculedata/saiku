@@ -105,6 +105,46 @@ shipped runtime is unchanged — JDK 22 is required to build the full reactor be
 
 A separate `docker` workflow builds the launcher image and does **not** gate the Maven build.
 
+### Separate unit vs launcher-integration coverage (opt-in, saiku#2231)
+
+The per-module floor reports above analyse each module's own execution data only: backend classes
+exercised through the launcher's Failsafe `*IT`s are invisible in the `saiku-service` and
+`saiku-web` reports, and no report can say whether a backend line was hit by unit tests, by
+integration tests, or by both. The opt-in `coverage-dual` profile keeps the two suites'
+execution data separate and writes two aggregate line reports over the backend classes visible
+from the launcher (saiku-service, saiku-web, saiku-webapp, saiku-sql, saiku-launcher):
+
+```bash
+# from the reactor root; same settings.xml prerequisites as every full build
+mvn -Pcoverage-dual -DskipITs=false clean verify
+
+#   saiku-launcher/target/site/jacoco-unit/index.html   Surefire (unit) hits only
+#   saiku-launcher/target/site/jacoco-it/index.html     Failsafe (launcher *IT) hits only
+
+# per-source-line comparison of the two reports:
+node scripts/coverage-compare.mjs \
+  --unit saiku-launcher/target/site/jacoco-unit/jacoco.xml \
+  --it saiku-launcher/target/site/jacoco-it/jacoco.xml
+```
+
+The comparison lists, per line, `integration only` (exercised only through a launcher `*IT`),
+`unit only` (no IT reaches it) and the per-suite totals; `--both` also lists lines both suites
+cover, and `--class <substring>` narrows the listing to matching source files. It is
+informational — not a gate — and always exits 0 when both reports were readable.
+
+Limitations:
+
+- The launcher is the last module with tests in the reactor, so the reports are only meaningful
+  for a full clean reactor run; `mvn -pl saiku-launcher` alone sees no dependency execution data
+  and is not supported.
+- Without `-DskipITs=false` (or `-P integration`) no IT executes, `jacoco-it.exec` is never
+  written, and the integration report comes out empty.
+- The profile is report-only: it does not change the floor reports, `.coverage-thresholds.json`
+  or the shaded fat-JAR (the extra `saiku-web` dependency it adds is `provided`-scoped, so the
+  shade and the default build are untouched).
+- saiku-webapp's late Surefire execution writes `jacoco.exec`, so its hits count as unit hits in
+  the comparison; the UI Playwright suites and `saiku-proptest` are not covered by any of this.
+
 ## Quarantined / flaky tests
 
 None are quarantined. Two sets fail **only on local Windows** (environment, not code) — **CI on Linux is authoritative**

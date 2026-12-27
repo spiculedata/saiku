@@ -1,0 +1,19 @@
+{
+  "issue": 2416,
+  "title": "security-scan is green again: the withdrawn picomatch advisory needs no lockfile change, and the mcp-agent example pins python-multipart so the osv-scanner job clears",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "examples/mcp-agent/python/requirements.txt declares only mcp>=1.9.0, whose dependency tree resolves python-multipart 0.0.9 (PYSEC-2026-1851/1852/3036-3041)",
+      "then": "the check fails and names the unpinned, vulnerable dependency path that keeps the security-scan osv-scanner job red"
+    },
+    {
+      "id": "C2",
+      "given": "examples/mcp-agent/python/requirements.txt pins python-multipart>=0.0.31 directly",
+      "then": "the check passes: 0.0.31 is the highest fixed version across the eight advisories, so the resolved tree carries no known python-multipart vulnerability"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}

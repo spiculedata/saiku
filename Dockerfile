@@ -36,7 +36,7 @@ FROM cgr.dev/concepttocloud.com/jre:openjdk-21@sha256:4dbbdd8c594eca71b6d9f78686
 # Build stage: everything that needs a shell happens here, on the free public
 # wolfi-base, and is staged into /rootfs for a plain COPY into the final image.
 # ---------------------------------------------------------------------------
-FROM cgr.dev/chainguard/wolfi-base:latest@sha256:5172a213d2bba8b1c9ca11957db65562b52b0f9844583a0347318ea5fd8e3aa5 AS rootfs
+FROM cgr.dev/chainguard/wolfi-base:latest@sha256:cc7d4006ee760d035bbfb8475cabbed324d2ee400bfce8972742a318608d31fd AS rootfs
 ARG OTEL_AGENT_VERSION=2.28.1
 ARG OTEL_AGENT_SHA256=faa89bdeebf9b1f52be4a4374689176717b02a59df2d8f8b6eb9aa39f9292589
 

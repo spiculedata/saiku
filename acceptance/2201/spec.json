@@ -1,0 +1,24 @@
+{
+  "issue": 2201,
+  "title": "The coverage gate fails a raw line ratio just below the floor even when its two-decimal display rounds to the floor, and passes exact-floor and above-floor ratios",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a module with 49999 covered and 50001 missed JaCoCo lines against a 50% floor",
+      "then": "scripts/check-coverage.sh fails even though the two-decimal display shows 50.00%, and the display keeps its two-decimal formatting"
+    },
+    {
+      "id": "C2",
+      "given": "a module whose raw line ratio is exactly at the floor and one above it",
+      "then": "scripts/check-coverage.sh passes both"
+    },
+    {
+      "id": "C3",
+      "given": "a module listed in .coverage-thresholds.json whose JaCoCo report is missing",
+      "then": "scripts/check-coverage.sh fails and says no JaCoCo report was found"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}
