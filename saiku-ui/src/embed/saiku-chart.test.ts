@@ -19,11 +19,37 @@ interface FetchCall {
 	init?: RequestInit;
 }
 
+/* happy-dom ships no canvas backend, so `getContext('2d')` returns null and
+ * ECharts' first paint throws (see zrender Layer.initContext). Since svelte
+ * ≥ 5.60 the element's effects flush asynchronously, so those throws escape
+ * the mount and land as unhandled errors after the test ends. The chart's
+ * rendering pipeline is not what this file tests — hand zrender a permissive
+ * 2d-context stub so the wire surface under test is the only variable. */
+function stubCanvas2d(): void {
+	// Any method result (e.g. `measureText()` → `.width`) reads as 0 rather
+	// than undefined, so zrender's text metrics code survives.
+	const zero: Record<PropertyKey, unknown> = new Proxy({} as Record<PropertyKey, unknown>, {
+		get: (t, p) => (p in t ? t[p] : 0),
+		set: (t, p, v) => ((t[p] = v), true)
+	});
+	const ctx = new Proxy({} as Record<PropertyKey, unknown>, {
+		get: (target, prop) => (prop in target ? target[prop] : prop === 'canvas' ? null : () => zero),
+		set: (target, prop, value) => {
+			target[prop] = value;
+			return true;
+		}
+	});
+	vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+		ctx as unknown as CanvasRenderingContext2D
+	);
+}
+
 describe('<saiku-chart/>', () => {
 	let calls: FetchCall[];
 	let nextResp: { status: number; body: unknown };
 
 	beforeEach(async () => {
+		stubCanvas2d();
 		calls = [];
 		nextResp = { status: 200, body: { format: 'records', data: [] } };
 		vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
@@ -41,6 +67,7 @@ describe('<saiku-chart/>', () => {
 	}, 30_000);
 
 	afterEach(() => {
+		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
 		document.body.innerHTML = '';
 	});
@@ -88,6 +115,44 @@ describe('<saiku-chart/>', () => {
 		el.setAttribute('path', 'homes/admin/x.saiku');
 		await flush();
 		expect(calls).toHaveLength(1);
+	});
+
+	// saiku#2677: svelte ≥ 5.60 defers the element's effects past mount, so the
+	// fetch trigger must survive every set-order — attributes/properties, and
+	// which of the pair lands first.
+	it('fetches when server + path are set as properties before connect', async () => {
+		const el = document.createElement('saiku-chart');
+		(el as unknown as { server: string }).server = 'https://demo.saiku.bi';
+		(el as unknown as { path: string }).path = 'homes/admin/x.saiku';
+		document.body.appendChild(el);
+		await flush();
+
+		expect(calls).toHaveLength(1);
+		expect(calls[0].url).toBe(
+			'https://demo.saiku.bi/rest/saiku/api/embed/query/homes/admin/x.saiku'
+		);
+	});
+
+	it('fetches when the attributes arrive after connect, path first', async () => {
+		const el = document.createElement('saiku-chart');
+		document.body.appendChild(el);
+		await flush();
+		expect(calls).toHaveLength(0);
+
+		// path alone is enough — empty server means same-origin (documented
+		// contract), so the request goes out with a relative URL.
+		el.setAttribute('path', 'homes/admin/x.saiku');
+		await flush();
+		expect(calls).toHaveLength(1);
+		expect(calls[0].url).toBe('/rest/saiku/api/embed/query/homes/admin/x.saiku');
+
+		// server arriving afterwards re-fetches against the absolute origin.
+		el.setAttribute('server', 'https://demo.saiku.bi');
+		await flush();
+		expect(calls).toHaveLength(2);
+		expect(calls[1].url).toBe(
+			'https://demo.saiku.bi/rest/saiku/api/embed/query/homes/admin/x.saiku'
+		);
 	});
 
 	it('POSTs a {filters} body when the filter attribute is set', async () => {
