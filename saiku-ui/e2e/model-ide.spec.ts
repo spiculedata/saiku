@@ -29,7 +29,8 @@ function cubeElement(name: string) {
 async function registerBackend(
 	page: Page,
 	onModel?: (name: string) => Promise<void>,
-	onDiff?: () => Record<string, unknown>
+	onDiff?: () => Record<string, unknown>,
+	diffGate?: Promise<void>
 ): Promise<{ uploads: string[]; modelRequests: string[]; diffRequests: string[] }> {
 	const uploads: string[] = [];
 	const modelRequests: string[] = [];
@@ -121,6 +122,9 @@ async function registerBackend(
 			clean: true,
 			breaking: true
 		};
+		// A test-controlled gate holds the response back so a later test can edit or switch
+		// files while the preview request is in flight.
+		await diffGate;
 		await route.fulfill({
 			status: 200,
 			contentType: 'application/json',
@@ -223,6 +227,81 @@ test('Preview changes reports the cubes the pending edit adds and removes', asyn
 	expect(body.after.name).toBe('Foodmart');
 	// Preview never writes: no upload until Save.
 	expect(backend.uploads).toHaveLength(0);
+});
+
+test('editing after a preview drops the stale verdict', async ({ page }) => {
+	await registerBackend(page);
+	await page.goto('/admin/model-ide');
+	await page.getByRole('button', { name: 'Foodmart' }).click();
+	const editor = page.locator('.monaco-editor');
+	await expect(editor).toContainText('Original');
+	const input = editor.getByRole('textbox', { name: 'Editor content' });
+	await input.focus();
+	await input.press('Control+A');
+	await page.keyboard.insertText(EDITED_XML);
+	await page.getByRole('button', { name: /Preview changes/ }).click();
+	await expect(page.getByText(/- Original Cube/)).toBeVisible();
+	// One more keystroke: the verdict described the earlier buffer and must leave the screen.
+	await input.press('Control+End');
+	await page.keyboard.insertText(' ');
+	await expect(page.getByText(/- Original Cube/)).toHaveCount(0);
+	await expect(page.getByText(/\+ Edited Cube/)).toHaveCount(0);
+	await expect(page.getByText(/safe to merge/i)).toHaveCount(0);
+});
+
+test('a delayed preview response that lands after an edit is not shown', async ({ page }) => {
+	let releaseDiff!: () => void;
+	const diffGate = new Promise<void>((resolve) => (releaseDiff = resolve));
+	const backend = await registerBackend(page, undefined, undefined, diffGate);
+	await page.goto('/admin/model-ide');
+	await page.getByRole('button', { name: 'Foodmart' }).click();
+	const editor = page.locator('.monaco-editor');
+	await expect(editor).toContainText('Original');
+	const input = editor.getByRole('textbox', { name: 'Editor content' });
+	await input.focus();
+	await input.press('Control+A');
+	await page.keyboard.insertText(EDITED_XML);
+	await page.getByRole('button', { name: /Preview changes/ }).click();
+	await expect(page.getByText('Previewing…')).toBeVisible();
+	// Edit while the request is in flight: its response describes the earlier buffer.
+	await input.press('Control+End');
+	await page.keyboard.insertText(' ');
+	const lateResponse = page.waitForResponse((r) => r.url().endsWith('/admin/model/diff'));
+	releaseDiff();
+	await lateResponse;
+	expect(backend.diffRequests).toHaveLength(1);
+	await expect(page.getByText(/\+ Edited Cube/)).toHaveCount(0);
+	await expect(page.getByText(/safe to merge/i)).toHaveCount(0);
+	// The editor is usable again and a fresh preview for the current buffer still reports.
+	await expect(page.getByRole('button', { name: /Preview changes/ })).toBeEnabled();
+	await page.getByRole('button', { name: /Preview changes/ }).click();
+	await expect(page.getByText(/\+ Edited Cube/)).toBeVisible();
+	expect(backend.diffRequests).toHaveLength(2);
+});
+
+test('creating a new schema after a preview carries no stale verdict or diff view', async ({
+	page
+}) => {
+	await registerBackend(page);
+	await page.goto('/admin/model-ide');
+	await page.getByRole('button', { name: 'Foodmart' }).click();
+	const editor = page.locator('.monaco-editor');
+	await expect(editor).toContainText('Original');
+	const input = editor.getByRole('textbox', { name: 'Editor content' });
+	await input.focus();
+	await input.press('Control+A');
+	await page.keyboard.insertText(EDITED_XML);
+	await page.getByRole('button', { name: /Preview changes/ }).click();
+	await expect(page.getByText(/- Original Cube/)).toBeVisible();
+	await page.getByRole('button', { name: 'New schema' }).click();
+	await page.getByRole('textbox', { name: 'New schema name' }).fill('Fresh');
+	await page.getByRole('button', { name: 'Create', exact: true }).click();
+	// The brand-new file opens clean: no verdict from the previous file's preview.
+	await expect(editor).toContainText('NewSchema');
+	await expect(page.getByText(/- Original Cube/)).toHaveCount(0);
+	await expect(page.getByText(/\+ Edited Cube/)).toHaveCount(0);
+	await expect(page.getByText(/safe to merge/i)).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Compare' })).toBeDisabled();
 });
 
 test('Preview reports a rename as breaking and lists broken references', async ({ page }) => {

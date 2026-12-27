@@ -111,6 +111,20 @@
 	let previewError = $state<string | null>(null);
 	let previewing = $state(false);
 	let showDiff = $state(false);
+	/** Request counter for the preview: any edit, file switch, save or new schema bumps it,
+	 *  so a preview response that lands afterwards cannot paint a verdict for a buffer that
+	 *  is no longer on screen (PR #2630 review). */
+	let previewToken = 0;
+	/** The exact buffer content the on-screen `preview`/`previewError` verdict was computed
+	 *  for. A verdict that no longer describes the open buffer is stale and must go. */
+	let previewedContent: string | null = null;
+
+	function clearPreview(): void {
+		previewToken++;
+		preview = null;
+		previewError = null;
+		previewedContent = null;
+	}
 	let monacoLanguageReady = $state(false);
 	let newName = $state('');
 	let creating = $state(false);
@@ -312,8 +326,7 @@
 		saveMsg = null;
 		cubeDiffResult = null;
 		conflictPending = false;
-		preview = null;
-		previewError = null;
+		clearPreview(); // also invalidates any in-flight preview response for the old file
 		showDiff = false;
 		void goto(url, { replaceState: true, reset: false });
 	}
@@ -333,11 +346,21 @@
 		newName = '';
 		creating = false;
 		saveMsg = null;
+		// Same reset a file selection does: no verdict and no diff pane carried into the
+		// brand-new file (PR #2630 review).
+		clearPreview();
+		showDiff = false;
 	}
 
 	function onEditorChange(value: string): void {
 		if (!selected || !bufferKey) return;
 		buffers[bufferKey] = value;
+		// A preview verdict describes one exact buffer: as soon as the text differs from the
+		// buffer it was computed for, the verdict is stale — drop it from the screen (PR #2630
+		// review). clearPreview also invalidates the in-flight response, if any.
+		if ((preview !== null || previewError !== null) && value !== previewedContent) {
+			clearPreview();
+		}
 	}
 
 	/** Read the server's current copy of the open file, for the last-writer-wins conflict
@@ -358,15 +381,30 @@
 		const baseline = baselines[bufferKey];
 		if (baseline === undefined) return; // never saved — nothing to diff against
 		const name = selectedName ?? 'model';
+		const sentKey = bufferKey;
+		const sentContent = currentContent;
+		const token = ++previewToken;
 		previewing = true;
 		previewError = null;
 		try {
-			const result = await diffModelContents(baseline, currentContent, name);
+			const result = await diffModelContents(baseline, sentContent, name);
+			if (token !== previewToken || bufferKey !== sentKey || buffers[sentKey] !== sentContent) {
+				// The response landed after an edit, a file switch or a new schema: it describes
+				// a buffer that is no longer on screen — discard it (PR #2630 review).
+				return;
+			}
 			preview = summariseModelDiff(result);
+			previewedContent = sentContent;
 		} catch (e) {
+			if (token !== previewToken || bufferKey !== sentKey || buffers[sentKey] !== sentContent) {
+				return;
+			}
 			preview = null;
 			previewError = e instanceof Error ? e.message : 'Preview failed.';
+			previewedContent = sentContent;
 		} finally {
+			// Only one preview request can be in flight (guarded above), so this response's
+			// completion always ends the previewing state even if its result was discarded.
 			previewing = false;
 		}
 	}
@@ -400,9 +438,9 @@
 		conflictPending = false;
 		saving = true;
 		saveMsg = null;
-		// The preview compared against the saved copy; once Save lands it is history.
-		preview = null;
-		previewError = null;
+		// The preview compared against the saved copy; once Save lands it is history. The token
+		// bump also discards a preview response still in flight against the old baseline.
+		clearPreview();
 		try {
 			if (selected.kind === 'mondrian') {
 				await saveMondrian();
@@ -545,7 +583,7 @@
 					<GitCompareArrows class="h-4 w-4" aria-hidden="true" />
 					{previewing ? 'Previewing…' : 'Preview changes'}
 				</Button>
-				<Button onclick={save} disabled={saving || !isDirty || hasErrors}>
+				<Button onclick={save} disabled={saving || previewing || !isDirty || hasErrors}>
 					{saving ? 'Saving…' : 'Save'}
 				</Button>
 			{/if}
