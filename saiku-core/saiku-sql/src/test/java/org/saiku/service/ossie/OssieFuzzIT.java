@@ -430,12 +430,11 @@ public class OssieFuzzIT {
      * South) keeps 6 of the 12 fact rows, i.e. a predicate that excludes half the fixture. The
      * restricted run must be a row subset of the unrestricted one, <b>strictly</b> smaller
      * whenever the shelf groups by the restricted dataset, and — the leak assertion — no
-     * {@code geography.REGION} cell may ever show a region outside the caller's window. A shelf
-     * that never references geography is <i>still restricted</i> when its datasets reach the
-     * restricted one through relationships (the window then shows up in the values — pinned
-     * exactly by {@code roleRestrictedWindowsMatchHandComputedValues}); for those cases this fuzz
-     * asserts row counts only ever shrink, never grow, so the injected predicates cannot
-     * over-restrict or corrupt an unrelated dataset either.
+     * {@code geography.REGION} cell in ANY restricted result, including shelves that never name
+     * geography, may show a region outside the caller's window. (Extending row-level security to
+     * shelves whose datasets only reach the restricted one through relationships is a production
+     * semantics change, deliberately split out of this CI/IT PR — see the saiku#1393 follow-up
+     * issue; this fuzz already guards the leak side of it defensively.)
      */
     @Test
     public void roleRestrictedFuzzIsAStrictSubsetAndNeverLeaks() throws Exception {
@@ -474,14 +473,13 @@ public class OssieFuzzIT {
                             c.name(), got, want));
                     continue;
                 }
-                // saiku#1393 (final contract): a shelf that never names geography is still
-                // restricted when the query's datasets reach it through relationships — the
-                // global-total window proves that in roleRestrictedWindowsMatchHandComputedValues.
-                // "Unchanged" is therefore NOT the expected shape any more; instead row counts may
-                // only shrink (the window removes fact rows, never adds them), and a group-by
-                // shelf that references geography must shrink strictly. An aggregate with no
-                // GROUP BY always returns exactly one row, so row-count strictness cannot apply
-                // there — restriction shows in the value, which the leak check below guards.
+                // A shelf that never names geography keeps its unrestricted shape unless a later
+                // change extends row-level security across relationships (saiku#1393 follow-up
+                // issue). The strict-subset rule therefore applies only when the shelf itself
+                // references the restricted dataset and there is a row shape to shrink: an
+                // aggregate with no GROUP BY always returns exactly one row, so row-count
+                // strictness cannot apply there — restriction shows in the value, which the
+                // leak check below guards on every case.
                 if (refsGeography
                         && c.model().getLimit() == null
                         && want > 0
