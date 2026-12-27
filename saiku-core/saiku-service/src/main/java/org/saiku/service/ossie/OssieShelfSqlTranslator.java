@@ -4,9 +4,14 @@
  */
 package org.saiku.service.ossie;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.saiku.olap.query2.OssieQueryModel;
 import org.saiku.service.util.exception.SaikuAccessDeniedException;
@@ -100,6 +105,15 @@ public final class OssieShelfSqlTranslator {
             if (s.getDataset() != null) datasets.add(s.getDataset());
         }
 
+        // saiku#1393 — row-level security holds even when the shelf never names the restricted
+        // dataset: a caller could otherwise aggregate the unrestricted warehouse by simply leaving
+        // the restricted dataset off the shelf. Pull every dataset that carries caller-matched
+        // predicates into the FROM set — along the relationship path that connects it to the
+        // query's datasets, so the auto-join rule links it — and the predicate loop below ANDs its
+        // window into the WHERE clause. A restricted dataset with no relationship path to the
+        // query cannot be joined and is skipped: a Cartesian product would corrupt, not constrain.
+        addRestrictedJoinPaths(datasets, semantic, roleContext);
+
         // --- SELECT ---
         List<String> selectCols = new ArrayList<>();
         List<String> groupByCols = new ArrayList<>();
@@ -188,6 +202,51 @@ public final class OssieShelfSqlTranslator {
         }
 
         return sql.toString();
+    }
+
+    /**
+     * Extends {@code datasets} with every dataset that carries caller-matched row predicates and
+     * can reach the query's datasets through the model's relationships, together with the
+     * intermediate datasets on that path (so the auto-join rule can chain the join). Restricted
+     * datasets already named on the shelf are left alone — their predicates are injected by the
+     * normal loop. saiku#1393.
+     */
+    private static void addRestrictedJoinPaths(Set<String> datasets, OssieModelDto semantic, OssieRoleContext roleContext) {
+        List<OssieModelDto.Relationship> relationships = semantic.getRelationships();
+        if (relationships == null || relationships.isEmpty()) return;
+        Map<String, Set<String>> adjacency = new HashMap<>();
+        for (OssieModelDto.Relationship r : relationships) {
+            if (r.getFrom() == null || r.getTo() == null) continue;
+            adjacency.computeIfAbsent(r.getFrom(), k -> new HashSet<>()).add(r.getTo());
+            adjacency.computeIfAbsent(r.getTo(), k -> new HashSet<>()).add(r.getFrom());
+        }
+        for (OssieModelDto.Dataset ds : semantic.getDatasets()) {
+            if (ds.getName() == null || datasets.contains(ds.getName())) continue;
+            if (roleContext.rowPredicatesFor(ds.getName()).isEmpty()) continue;
+            // BFS from the query's datasets over the (undirected) relationship graph, recording
+            // parents so the path to the restricted dataset can be added in full.
+            Map<String, String> parents = new HashMap<>();
+            Deque<String> queue = new ArrayDeque<>();
+            for (String start : datasets) {
+                parents.put(start, null);
+                queue.add(start);
+            }
+            String found = null;
+            while (!queue.isEmpty() && found == null) {
+                String current = queue.poll();
+                for (String next : adjacency.getOrDefault(current, Set.of())) {
+                    if (parents.containsKey(next)) continue;
+                    parents.put(next, current);
+                    if (next.equals(ds.getName())) {
+                        found = next;
+                        break;
+                    }
+                    queue.add(next);
+                }
+            }
+            if (found == null) continue; // unreachable: cannot join, cannot constrain
+            for (String n = found; n != null; n = parents.get(n)) datasets.add(n);
+        }
     }
 
     /** The aggregation function names the workbench UI's picker exposes. */

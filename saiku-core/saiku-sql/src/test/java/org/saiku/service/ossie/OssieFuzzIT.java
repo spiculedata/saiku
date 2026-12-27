@@ -429,10 +429,13 @@ public class OssieFuzzIT {
      * holding the two roles the geography fixture names. The pair of predicates (Northeast ∪
      * South) keeps 6 of the 12 fact rows, i.e. a predicate that excludes half the fixture. The
      * restricted run must be a row subset of the unrestricted one, <b>strictly</b> smaller
-     * whenever the shelf references the restricted dataset, and — the leak assertion — no
-     * {@code geography.REGION} cell may ever show a region outside the caller's window. Shelves
-     * that never reference geography must produce byte-identical results, proving the injected
-     * predicates never over-restrict an unrelated dataset.
+     * whenever the shelf groups by the restricted dataset, and — the leak assertion — no
+     * {@code geography.REGION} cell may ever show a region outside the caller's window. A shelf
+     * that never references geography is <i>still restricted</i> when its datasets reach the
+     * restricted one through relationships (the window then shows up in the values — pinned
+     * exactly by {@code roleRestrictedWindowsMatchHandComputedValues}); for those cases this fuzz
+     * asserts row counts only ever shrink, never grow, so the injected predicates cannot
+     * over-restrict or corrupt an unrelated dataset either.
      */
     @Test
     public void roleRestrictedFuzzIsAStrictSubsetAndNeverLeaks() throws Exception {
@@ -462,7 +465,6 @@ public class OssieFuzzIT {
             FuzzCase c = cases.get(i);
             try {
                 CellDataSet restricted = execute(restrictedCases.get(i).model());
-                String summary = summarize(restricted);
                 int got = bodyRowCount(restricted);
                 int want = unrestrictedRows.get(c.name());
                 boolean refsGeography = referencesGeography(c.model());
@@ -472,19 +474,25 @@ public class OssieFuzzIT {
                             c.name(), got, want));
                     continue;
                 }
-                if (!refsGeography && !summary.equals(unrestrictedSummaries.get(c.name()))) {
-                    failures.add(String.format(
-                            "  %s%n    unrelated dataset changed under a restricted caller:%n    expected: %s%n    actual:   %s",
-                            c.name(), unrestrictedSummaries.get(c.name()), summary));
-                    continue;
-                }
-                if (refsGeography && c.model().getLimit() == null && want > 0 && got >= want) {
+                // saiku#1393 (final contract): a shelf that never names geography is still
+                // restricted when the query's datasets reach it through relationships — the
+                // global-total window proves that in roleRestrictedWindowsMatchHandComputedValues.
+                // "Unchanged" is therefore NOT the expected shape any more; instead row counts may
+                // only shrink (the window removes fact rows, never adds them), and a group-by
+                // shelf that references geography must shrink strictly. An aggregate with no
+                // GROUP BY always returns exactly one row, so row-count strictness cannot apply
+                // there — restriction shows in the value, which the leak check below guards.
+                if (refsGeography
+                        && c.model().getLimit() == null
+                        && want > 0
+                        && got >= want
+                        && (!c.model().getRows().isEmpty() || !c.model().getColumns().isEmpty())) {
                     failures.add(String.format(
                             "  %s%n    restricted rows %d not a strict subset of unrestricted %d",
                             c.name(), got, want));
                     continue;
                 }
-                if (refsGeography && leaksRegion(restricted, forbiddenRegions)) {
+                if (leaksRegion(restricted, forbiddenRegions)) {
                     failures.add(String.format(
                             "  %s%n    restricted result leaked a region outside the Northeast ∪ South window",
                             c.name()));
