@@ -230,6 +230,18 @@ jobs:
         # just wrote. Raise a floor explicitly when coverage goes up.
         run: ./scripts/check-coverage.sh
 
+      - name: Upload Java coverage evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: java-coverage
+          path: |
+            **/target/jacoco.exec
+            **/target/site/jacoco/jacoco.xml
+            **/target/site/jacoco/jacoco.csv
+          retention-days: 30
+          if-no-files-found: warn
+
       # Headline coverage figure for the Hive ci-maintainer card and the README. Built
       # here (read-only token) and published by coverage-badge.yml, which is the only
       # place that can write the `badges` branch. Only on a push to development: a PR
