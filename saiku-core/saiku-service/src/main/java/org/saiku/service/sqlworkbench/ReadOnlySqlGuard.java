@@ -385,8 +385,8 @@ public final class ReadOnlySqlGuard {
         String reasonText = elide(reason(error, raw, near), MAX_ECHOED_REASON_LENGTH);
         // The expected-token list can end in an ellipsis already — no second period after it.
         String joiner = reasonText.endsWith("…") ? " — " : ". ";
-        return truncate(where + ": " + reasonText + joiner
-                + "Only read-only statements can be run in the SQL workbench.");
+        return truncate(
+                where + ": " + reasonText + joiner + "Only read-only statements can be run in the SQL workbench.");
     }
 
     /** Caps for the parts of the syntax message that can be arbitrarily long (the echoed token
@@ -394,6 +394,7 @@ public final class ReadOnlySqlGuard {
      *  the reason and the read-only sentence always fit inside {@link #MAX_SYNTAX_MESSAGE_LENGTH}
      *  — truncation of the assembled message would drop exactly the parts that matter (saiku#2598). */
     private static final int MAX_ECHOED_TOKEN_LENGTH = 60;
+
     private static final int MAX_ECHOED_REASON_LENGTH = 200;
 
     /** Shortens {@code text} to at most {@code max} characters, marking the cut with "...". */
