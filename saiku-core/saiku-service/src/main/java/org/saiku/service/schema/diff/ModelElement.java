@@ -4,6 +4,7 @@
  */
 package org.saiku.service.schema.diff;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.Objects;
 
 /**
@@ -69,6 +70,7 @@ public record ModelElement(
     }
 
     /** Human-readable {@code Cube / Dimension / Name} path used in diff output. */
+    @JsonProperty("displayPath")
     public String displayPath() {
         return container == null || container.isBlank() ? name : cube + " / " + container + " / " + name;
     }
