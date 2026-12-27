@@ -1,0 +1,29 @@
+{
+  "issue": 2290,
+  "title": "SaikuMondrianHelper.getMeasureGroupsForDimension is covered by focused unit tests for the linked, NoLink, foreign-provider and defensive-failure cases",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a Mondrian cube dimension with a real (non-NoLink) join to a measure group",
+      "then": "the test asserts the helper returns every linked measure-group name, in the cube's declaration order"
+    },
+    {
+      "id": "C2",
+      "given": "a Mondrian cube dimension whose only relationship to a measure group is a NoLink",
+      "then": "the test asserts the helper omits the NoLink group (a partially linked dim returns only its real links; a fully NoLinked dim returns an empty set, not null)"
+    },
+    {
+      "id": "C3",
+      "given": "a dimension from a non-Mondrian provider",
+      "then": "the test asserts the helper returns null so callers treat the dimension as applicable"
+    },
+    {
+      "id": "C4",
+      "given": "a Mondrian wrapper whose metadata introspection fails",
+      "then": "the test asserts the helper returns null instead of throwing, so discover never breaks"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}

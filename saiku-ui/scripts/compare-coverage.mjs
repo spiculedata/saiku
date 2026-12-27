@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve, relative, sep } from 'node:path';
+import { assertCleanWorktree, porcelainStatus } from './worktree-state.mjs';
 
 const root = process.cwd();
 export function normalizeSource(path) {
@@ -40,6 +41,24 @@ export function compare(unit, browser) {
 	return rows.sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line);
 }
 
+/**
+ * Two reports may only be compared when they describe the same source text:
+ * the stored revisions must match (existing check) AND the current saiku-ui
+ * worktree must be clean (saiku#2631) — a source edit made after both reports
+ * were written leaves the SHA unchanged, and matching revision strings alone
+ * would present hits for different source text as if they described one
+ * revision.
+ */
+export function assertComparable({ unit, browser, status }) {
+	if (unit.revision !== browser.revision) {
+		throw new Error('Unit and browser coverage came from different revisions');
+	}
+	assertCleanWorktree(
+		status,
+		'when comparing coverage reports — both stored revisions match, but the source on disk may no longer be the source the reports describe'
+	);
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === new URL(import.meta.url).pathname) {
 	const [unitProvenance, browserProvenance, unitLcov, browserLcov] = await Promise.all([
 		readFile(join(root, 'coverage', 'unit', 'provenance.json'), 'utf8').then(JSON.parse),
@@ -47,9 +66,11 @@ if (process.argv[1] && resolve(process.argv[1]) === new URL(import.meta.url).pat
 		readFile(join(root, 'coverage', 'unit', 'lcov.info'), 'utf8'),
 		readFile(join(root, 'coverage', 'browser', 'lcov.info'), 'utf8')
 	]);
-	if (unitProvenance.revision !== browserProvenance.revision) {
-		throw new Error('Unit and browser coverage came from different revisions');
-	}
+	assertComparable({
+		unit: unitProvenance,
+		browser: browserProvenance,
+		status: porcelainStatus(root)
+	});
 	const rows = compare(parseLcov(unitLcov), parseLcov(browserLcov));
 	await writeFile(
 		join(root, 'coverage', 'comparison.json'),
