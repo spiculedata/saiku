@@ -140,13 +140,10 @@ class SaikuMondrianHelperTest {
     /** C3 — a non-Mondrian dimension yields null: callers assume applicability. */
     @Test
     void nonMondrianDimensionYieldsNull() {
-        Dimension foreignDimension =
-                (Dimension) Proxy.newProxyInstance(
-                        Dimension.class.getClassLoader(),
-                        new Class<?>[] {Dimension.class},
-                        (proxy, method, args) -> {
-                            throw new UnsupportedOperationException("foreign provider");
-                        });
+        Dimension foreignDimension = (Dimension) Proxy.newProxyInstance(
+                Dimension.class.getClassLoader(), new Class<?>[] {Dimension.class}, (proxy, method, args) -> {
+                    throw new UnsupportedOperationException("foreign provider");
+                });
         assertNull(SaikuMondrianHelper.getMeasureGroupsForDimension(foreignDimension));
     }
 
@@ -183,19 +180,19 @@ class SaikuMondrianHelperTest {
                 "<?xml version='1.0'?>",
                 "<Schema name='MeasureGroupTest' metamodelVersion='4.0'>",
                 "  <PhysicalSchema>",
-                "    <Table name='sales_fact'>",
+                "    <Table name='SALES_FACT'>",
                 "      <Key><Column name='region_id'/><Column name='product_id'/></Key>",
                 "    </Table>",
-                "    <Table name='ship_fact'>",
+                "    <Table name='SHIP_FACT'>",
                 "      <Key><Column name='region_id'/><Column name='product_id'/></Key>",
                 "    </Table>",
-                "    <Table name='region'/>",
-                "    <Table name='product'/>",
-                "    <Table name='extra'/>",
+                "    <Table name='REGION'/>",
+                "    <Table name='PRODUCT'/>",
+                "    <Table name='EXTRA'/>",
                 "  </PhysicalSchema>",
-                "  <Dimension name='Region' table='region' key='Region Id'>",
+                "  <Dimension name='Region' table='REGION' key='Region Id'>",
                 "    <Attributes>",
-                "      <Attribute name='Region Id' keyColumn='region_id' hasHierarchy='false'/>",
+                "      <Attribute name='Region Id' keyColumn='REGION_ID' hasHierarchy='false'/>",
                 "    </Attributes>",
                 "    <Hierarchies>",
                 "      <Hierarchy name='Region' allMemberName='All Regions'>",
@@ -203,9 +200,9 @@ class SaikuMondrianHelperTest {
                 "      </Hierarchy>",
                 "    </Hierarchies>",
                 "  </Dimension>",
-                "  <Dimension name='Product' table='product' key='Product Id'>",
+                "  <Dimension name='Product' table='PRODUCT' key='Product Id'>",
                 "    <Attributes>",
-                "      <Attribute name='Product Id' keyColumn='product_id' hasHierarchy='false'/>",
+                "      <Attribute name='Product Id' keyColumn='PRODUCT_ID' hasHierarchy='false'/>",
                 "    </Attributes>",
                 "    <Hierarchies>",
                 "      <Hierarchy name='Product' allMemberName='All Products'>",
@@ -213,9 +210,9 @@ class SaikuMondrianHelperTest {
                 "      </Hierarchy>",
                 "    </Hierarchies>",
                 "  </Dimension>",
-                "  <Dimension name='Extra' table='extra' key='Extra Id'>",
+                "  <Dimension name='Extra' table='EXTRA' key='Extra Id'>",
                 "    <Attributes>",
-                "      <Attribute name='Extra Id' keyColumn='extra_id' hasHierarchy='false'/>",
+                "      <Attribute name='Extra Id' keyColumn='EXTRA_ID' hasHierarchy='false'/>",
                 "    </Attributes>",
                 "    <Hierarchies>",
                 "      <Hierarchy name='Extra' allMemberName='All Extras'>",
@@ -230,9 +227,9 @@ class SaikuMondrianHelperTest {
                 "      <Dimension source='Extra'/>",
                 "    </Dimensions>",
                 "    <MeasureGroups>",
-                "      <MeasureGroup name='StoreMG' table='sales_fact'>",
+                "      <MeasureGroup name='StoreMG' table='SALES_FACT'>",
                 "        <Measures>",
-                "          <Measure name='Store Sales' column='store_sales' aggregator='sum'/>",
+                "          <Measure name='Store Sales' column='STORE_SALES' aggregator='sum'/>",
                 "        </Measures>",
                 "        <DimensionLinks>",
                 "          <ForeignKeyLink dimension='Region' foreignKeyColumn='region_id'/>",
@@ -240,9 +237,9 @@ class SaikuMondrianHelperTest {
                 "          <NoLink dimension='Extra'/>",
                 "        </DimensionLinks>",
                 "      </MeasureGroup>",
-                "      <MeasureGroup name='ShipMG' table='ship_fact'>",
+                "      <MeasureGroup name='ShipMG' table='SHIP_FACT'>",
                 "        <Measures>",
-                "          <Measure name='Ship Cost' column='ship_cost' aggregator='sum'/>",
+                "          <Measure name='Ship Cost' column='SHIP_COST' aggregator='sum'/>",
                 "        </Measures>",
                 "        <DimensionLinks>",
                 "          <ForeignKeyLink dimension='Region' foreignKeyColumn='region_id'/>",
