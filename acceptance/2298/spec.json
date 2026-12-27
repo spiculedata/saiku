@@ -1,7 +1,7 @@
 {
   "issue": 2298,
   "title": "The CI feedback script's HTTP layer (createApi.json, send, paginate) is exercised by hermetic fake-fetch tests",
-  "kind": "command",
+  "kind": "ui",
   "criteria": [
     {
       "id": "C1",
