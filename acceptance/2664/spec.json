@@ -1,0 +1,19 @@
+{
+  "issue": 2664,
+  "title": "Required CI runs scripts/agent-guard.test.sh, and ci-wiring.test.mjs asserts it",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "the required `ci / flake-policy tests` job in .github/workflows/ci.yml",
+      "then": "it runs `bash scripts/agent-guard.test.sh`, so a change that breaks the guard's branch, DCO or file-write policy fails required CI"
+    },
+    {
+      "id": "C2",
+      "given": ".github/scripts/ci-wiring.test.mjs",
+      "then": "it asserts the flake-policy job runs the guard suite, so removing the step fails the existing node --test run"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}

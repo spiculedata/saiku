@@ -14,6 +14,7 @@ Role security is configured per datasource, in its advanced properties:
 | `security.enabled` | `true` turns role security on. |
 | `security.type` | `one2one`: a Spring role grants the schema role with the same name.<br>`lookup`: the explicit `security.mapping` table.<br>`passthrough`: the user's credentials go to the warehouse; no Mondrian role is applied. |
 | `security.mapping` | For `lookup`: `SPRING_ROLE=MondrianRole;SPRING_ROLE=OtherRole;...`. Repeat a Spring role to grant it several Mondrian roles. |
+| `security.sqlGrant` | For `lookup`: `true` grants the **SQL workbench** (raw SQL, saiku#2583) to the mapped Spring roles. Default: absent — the workbench refuses the datasource for non-admins. A Mondrian role's cube and member restrictions never apply to raw SQL, so workbench access must be granted explicitly; pair the grant with a restricted, read-only warehouse principal. |
 
 When a user's roles resolve to several Mondrian roles, Mondrian combines them into a union
 role. A non-admin whose roles resolve to **no** Mondrian role is refused (saiku#1968). An

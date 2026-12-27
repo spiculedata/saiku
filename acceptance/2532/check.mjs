@@ -131,8 +131,8 @@ claim('C3', () => {
   );
   assert.match(
     tests,
-    /execute_servesLookupOnlyWhenTheCallerRolesMapToAMondrianRole/,
-    'the lookup-with-mapping / lookup-without-mapping regression exists',
+    /execute_servesLookupOnlyWithAnExplicitSqlGrantAndAMappedCallerRole/,
+    'the lookup-with-mapping / lookup-without-mapping regression exists (saiku#2583 renamed it when it tightened the lookup policy to also require the explicit security.sqlGrant)',
   );
 });
 
