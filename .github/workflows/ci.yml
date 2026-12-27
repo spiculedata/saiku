@@ -224,6 +224,35 @@ jobs:
           done < <(jq -r '.modules | to_entries[] | "\(.key)\t\(.value)"' "$FLOORS")
           exit "$fail"
 
+      - name: Verify integration test floors (saiku#2197)
+        # Same ratchet against Failsafe reports: fails if any module's
+        # integration-test total drops below its floor in
+        # .github/test-floors.json (key: itModules). Catches a dropped
+        # Failsafe binding or a config change that silently skips the whole
+        # IT suite — e.g. the SQL module's *IT classes, which Surefire's
+        # default includes never select. CI's mvn verify runs with
+        # -DskipITs=false, so these reports exist on every gate run.
+        run: |
+          set -euo pipefail
+          FLOORS=.github/test-floors.json
+          fail=0
+          while IFS=$'\t' read -r module floor; do
+            reports="${module}/target/failsafe-reports"
+            if [[ ! -d "$reports" ]]; then
+              echo "::error::No failsafe-reports for ${module} — integration tests did not run (dropped Failsafe binding? -DskipITs?)"
+              fail=1
+              continue
+            fi
+            total=$(grep -hoE 'tests="[0-9]+"' "${reports}"/TEST-*.xml \
+                      | grep -oE '[0-9]+' | awk '{s+=$1} END {print s+0}')
+            echo "  ${module}: ${total} ITs (floor ${floor})"
+            if (( total < floor )); then
+              echo "::error::${module} integration test count ${total} below floor ${floor} — did the IT suite get skipped?"
+              fail=1
+            fi
+          done < <(jq -r '.itModules | to_entries[] | "\(.key)\t\(.value)"' "$FLOORS")
+          exit "$fail"
+
       - name: Verify coverage floors (saiku#2011)
         # Fails if any module's JaCoCo line coverage drops below its floor in
         # .coverage-thresholds.json. Reads the jacoco.csv reports mvn verify
