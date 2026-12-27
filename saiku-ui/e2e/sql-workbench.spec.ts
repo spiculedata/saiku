@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Page, type Route } from './fixtures/coverage';
 
 /**
  * SQL workbench e2e, mocked backend (saiku#2599). Verifies:
