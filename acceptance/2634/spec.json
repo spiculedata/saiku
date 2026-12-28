@@ -1,0 +1,24 @@
+{
+  "issue": 2634,
+  "title": "The SQL workbench mocked browser specs record their page coverage: they import test from the coverage fixture, and a CI-executed guard keeps every mocked e2e spec on the fixture",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "saiku-ui/e2e/sql-workbench.spec.ts",
+      "then": "test and the other Playwright bindings are imported from ./fixtures/coverage — whose page fixture writes raw V8 reports under SAIKU_COVERAGE=1 — not from bare @playwright/test"
+    },
+    {
+      "id": "C2",
+      "given": "the mocked browser specs in saiku-ui/e2e/ (excluding the live specs)",
+      "then": "a regression guard (saiku-ui/scripts/e2e-fixture-guard.test.mjs) fails when a mocked spec imports test from bare @playwright/test, and the ui job in .github/workflows/ci.yml executes it, so the regression is caught in CI"
+    },
+    {
+      "id": "C3",
+      "given": "the live specs (*.live.spec.ts)",
+      "then": "the guard intentionally exempts them — they keep plain Playwright and stay outside the mocked coverage report"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 30
+}

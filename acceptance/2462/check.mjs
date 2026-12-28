@@ -52,19 +52,23 @@ claim('C4', 'HealthcheckCommand exists and is registered', read(`${launcherDir}/
 claim('C4', 'HealthcheckCommandTest ships', existsSync(join(root, 'saiku-launcher/src/test/java/org/saiku/launcher/HealthcheckCommandTest.java')));
 claim('C4', 'HEALTHCHECK invokes the healthcheck subcommand', /HEALTHCHECK[\s\S]*CMD\s+\[[^\]]*"healthcheck"/.test(lastStage));
 
-// C5
+// C5 (saiku#2462, OIDC since the stored pull token kept expiring): each image build
+// authenticates to cgr.dev through setup-chainctl with a Chainguard identity (GitHub
+// OIDC, no stored secret), before building, and the retired pull-token secrets are gone.
 for (const wf of ['docker.yml', 'release.yml']) {
   const y = read(`.github/workflows/${wf}`);
-  const login = y.search(/registry:\s*cgr\.dev/);
+  const login = y.search(/uses:\s*chainguard-dev\/setup-chainctl@[0-9a-f]{40}/);
   const build = y.search(/docker\/build-push-action@/);
-  claim('C5', `${wf} logs in to cgr.dev before building`, login >= 0 && build > login);
-  claim('C5', `${wf} uses CHAINGUARD_IDENTITY_ID and CHAINGUARD_TOKEN`, y.includes('secrets.CHAINGUARD_IDENTITY_ID') && y.includes('secrets.CHAINGUARD_TOKEN'));
+  const block = login >= 0 ? y.slice(login, login + 400) : '';
+  claim('C5', `${wf} logs in to cgr.dev via setup-chainctl (pinned SHA) before building`, login >= 0 && build > login);
+  claim('C5', `${wf} assumes a Chainguard identity (OIDC), not a stored token`, /identity:\s*[0-9a-f]{40}\/[0-9a-f]{16}/.test(block));
+  claim('C5', `${wf} no longer uses the CHAINGUARD_IDENTITY_ID / CHAINGUARD_TOKEN pull-token secrets`, !/secrets\.CHAINGUARD_(IDENTITY_ID|TOKEN)\b/.test(y));
 }
-claim('C5', 'docker.yml skips the image build when the Chainguard secrets are absent', /HAVE_CHAINGUARD|chainguard\.outputs\.available/.test(read('.github/workflows/docker.yml')));
+claim('C5', 'docker.yml skips the image build when the run has no OIDC token (fork / Dependabot PRs)', /ACTIONS_ID_TOKEN_REQUEST_URL/.test(read('.github/workflows/docker.yml')) && /chainguard\.outputs\.available/.test(read('.github/workflows/docker.yml')));
 
 // C6
 const evalDoc = read('docs/docker-chainguard-evaluation.md');
-claim('C6', 'evaluation doc records the adoption', /adopted/i.test(evalDoc) && /30[- ]day/i.test(evalDoc));
+claim('C6', 'evaluation doc records the adoption and the OIDC registry access (no token to rotate)', /adopted/i.test(evalDoc) && /OIDC/.test(evalDoc) && /setup-chainctl/.test(evalDoc));
 
 if (failures.length) {
   console.error(`acceptance/2462: ${failures.length} claim(s) do not hold:`);
