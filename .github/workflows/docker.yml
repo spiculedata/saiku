@@ -249,37 +249,36 @@ jobs:
           fi
           echo "short_sha=${IMAGE_SHA::7}" >> "$GITHUB_OUTPUT"
 
-      # saiku#2462: the runtime base lives in a private Chainguard org, so the
-      # build needs its pull token (repo secrets CHAINGUARD_IDENTITY_ID +
-      # CHAINGUARD_TOKEN; rotation: docs/docker-chainguard-evaluation.md). Secrets
-      # are withheld from fork and Dependabot PRs: those skip the image build (it
-      # cannot pull the base) and the job ends neutral. Any OTHER run without the
-      # secrets is a misconfiguration and fails loudly rather than skipping.
+      # saiku#2462: the runtime base lives in a private Chainguard org. The build
+      # pulls it with GitHub OIDC: setup-chainctl exchanges this job's id-token for
+      # short-lived Chainguard credentials as the `saiku-ci-oidc` identity
+      # (registry.pull only, subject-pinned to this repo's branches, tags, same-repo
+      # PRs and the release environment), so there is no stored token to rotate
+      # (docs/docker-chainguard-evaluation.md). GitHub withholds id-tokens from fork
+      # and Dependabot PRs: those skip the image build (it cannot pull the base) and
+      # the job ends neutral. Any OTHER run without an id-token is a
+      # misconfiguration and fails loudly rather than skipping.
       - name: Resolve Chainguard access
         id: chainguard
         env:
-          HAVE_CHAINGUARD: ${{ secrets.CHAINGUARD_IDENTITY_ID != '' && secrets.CHAINGUARD_TOKEN != '' }}
           PUBLISHABLE: ${{ steps.publish.outputs.push }}
         run: |
           set -euo pipefail
-          if [ "$HAVE_CHAINGUARD" = "true" ]; then
+          if [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then
             echo "available=true" >> "$GITHUB_OUTPUT"
           elif [ "$PUBLISHABLE" = "true" ]; then
-            echo "::error::CHAINGUARD_IDENTITY_ID / CHAINGUARD_TOKEN are not set; the image base cannot be pulled"
+            echo "::error::No GitHub OIDC token for this run (id-token: write missing?); the image base cannot be pulled"
             exit 1
           else
             echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::No Chainguard pull token for this run (fork or Dependabot PR): image build skipped."
+            echo "::notice::No GitHub OIDC token for this run (fork or Dependabot PR): image build skipped."
           fi
 
-      - name: Log in to Chainguard registry
+      - name: Log in to Chainguard registry (OIDC)
         if: steps.chainguard.outputs.available == 'true'
-        # docker/login-action passes the password to `docker login` on stdin.
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        uses: chainguard-dev/setup-chainctl@bfe7503a12660737d9d66d02d2610a399d804316 # v0.6.0
         with:
-          registry: cgr.dev
-          username: ${{ secrets.CHAINGUARD_IDENTITY_ID }}
-          password: ${{ secrets.CHAINGUARD_TOKEN }}
+          identity: fbbcf169de06a8a11dfbde82fccf70cbba0524cd/cacad517cd803b2b
 
       - name: Log in to GHCR
         if: steps.publish.outputs.push == 'true'
