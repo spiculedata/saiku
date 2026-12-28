@@ -1,0 +1,24 @@
+{
+  "issue": 2652,
+  "title": "[shared-ci] Maven build toolchain aligned with the repository's Node 24 CI lane: frontend-maven-plugin installs Node 24, and a CI guard fails when the Maven Node major drifts from ci.yml",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "saiku-webapp/pom.xml's frontend-maven-plugin configuration",
+      "then": "<nodeVersion> resolves to the Node 24 line (v24.22.3), the same major the UI job in .github/workflows/ci.yml uses, so Maven's npm ci runs against the lockfiles the passing UI job validates"
+    },
+    {
+      "id": "C2",
+      "given": "the Maven launcher build on a saiku-ui dependency lockfile update",
+      "then": "the Node toolchain Maven installs matches the UI CI job's Node major, so npm ci under Maven and the acceptance job no longer fail with EUSAGE on packages missing from the lock file while the UI job passes"
+    },
+    {
+      "id": "C3",
+      "given": "the Maven Node version and the UI CI job's Node major version",
+      "then": "a CI-executed check (scripts/node-drift.test.mjs, run by the ci / flake-policy job via node --test \"scripts/*.test.mjs\") fails when their majors drift apart again"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 30
+}
