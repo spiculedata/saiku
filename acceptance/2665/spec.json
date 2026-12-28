@@ -1,0 +1,24 @@
+{
+  "issue": 2665,
+  "title": "A plugin tile mounted through the embedded app bundle renders only token-scoped registry HTML in a sandboxed frame, shows the token-scoped query rows, and degrades to a placeholder when the plugin is unavailable",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "an <saiku-embed kind=\"app\"> host page whose app document tile is a type:\"custom\" plugin tile with only options.pluginId, and a mocked token-scoped embed surface (app doc GET /embed/app/{path}, registry GET /embed/app/{path}/plugin/{id}/html, tile query POST .../tile/{id}/query)",
+      "then": "the plugin ID drives the registry fetch — the request hits /embed/app/{path}/plugin/records-bars/html and carries the X-Saiku-Embed-Token header — and the app doc and tile query fetches carry the same token"
+    },
+    {
+      "id": "C2",
+      "given": "the registry returns the admin-installed plugin HTML and the tile query returns records rows; the tile options additionally carry author-supplied markup",
+      "then": "exactly one iframe titled after the tile renders with sandbox=\"allow-scripts\" and a frame document built from the fetched registry HTML only, the frame displays the rows returned by the token-scoped tile query, and the author-supplied option markup renders in no frame"
+    },
+    {
+      "id": "C3",
+      "given": "the same embed with the registry endpoint answering 404 for the plugin id",
+      "then": "the tile renders the Plugin not installed placeholder and no plugin iframe, and no author markup renders"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 120
+}

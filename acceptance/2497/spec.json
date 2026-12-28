@@ -1,0 +1,29 @@
+{
+  "issue": 2497,
+  "title": "Contributor setup docs (README, CONTRIBUTING, AGENTS, TESTING) agree on the build JDK, Ubuntu-only Maven CI and the UI manifest, and CONTRIBUTING puts GitHub Packages auth before the first build command",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "README.md and CONTRIBUTING.md",
+      "then": "they state JDK 22 is required to build the full reactor while main artifacts still compile at release 21, and neither tells a contributor the full build needs JDK 21"
+    },
+    {
+      "id": "C2",
+      "given": "CONTRIBUTING.md's CI description",
+      "then": "it describes the Ubuntu-only Maven CI on JDK 22 and does not promise an 'Ubuntu and macOS' run"
+    },
+    {
+      "id": "C3",
+      "given": "the saiku-ui package manifest as the source of truth",
+      "then": "README.md and AGENTS.md describe the UI as SvelteKit 3 (not SvelteKit 5 or SvelteKit 2) with Svelte 5"
+    },
+    {
+      "id": "C4",
+      "given": "CONTRIBUTING.md",
+      "then": "the GitHub Packages authentication prerequisite appears before the first `mvn verify` build instruction, and the docs cross-reference each other (README, TESTING.md) instead of pointing only at CLAUDE.md"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 30
+}

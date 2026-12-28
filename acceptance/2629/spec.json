@@ -1,0 +1,24 @@
+{
+  "issue": 2629,
+  "title": "Direct unit tests pin the Saiku UI session API client contracts: login, session lookup and logout credentials, and the strict response parsing",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "saiku-ui/src/lib/api/session.test.ts with a mocked fetch",
+      "then": "login is asserted to send form-encoded credentials with credentials 'include', return the follow-up valid session, and reject a failed POST (and an absent follow-up session)"
+    },
+    {
+      "id": "C2",
+      "given": "the getCurrentSession tests",
+      "then": "they cover the valid session and null for 401/403, other unsuccessful responses, empty or malformed JSON, and a session missing username or roles"
+    },
+    {
+      "id": "C3",
+      "given": "the logout test",
+      "then": "it asserts DELETE /rest/saiku/session is sent with cookie credentials"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 30
+}

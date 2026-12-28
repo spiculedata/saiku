@@ -26,12 +26,12 @@
     {
       "id": "C5",
       "given": "the workflows that build the image (docker.yml, release.yml)",
-      "then": "each logs in to cgr.dev with CHAINGUARD_IDENTITY_ID / CHAINGUARD_TOKEN before building, and docker.yml skips the build where the secrets are absent (fork PRs)"
+      "then": "each authenticates to cgr.dev before building through setup-chainctl (pinned to a commit SHA) assuming a Chainguard identity via GitHub OIDC, with no stored CHAINGUARD_IDENTITY_ID / CHAINGUARD_TOKEN pull-token secret, and docker.yml skips the build where the run has no OIDC token (fork and Dependabot PRs)"
     },
     {
       "id": "C6",
       "given": "the docs",
-      "then": "docs/docker-chainguard-evaluation.md records the adoption decision and the 30-day pull-token rotation"
+      "then": "docs/docker-chainguard-evaluation.md records the adoption decision and how CI reaches cgr.dev with GitHub OIDC through setup-chainctl, so there is no pull token to rotate"
     }
   ],
   "command": ["node", "check.mjs"],

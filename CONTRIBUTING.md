@@ -22,24 +22,37 @@ git fetch upstream
 # 3. Branch off development, NOT main / master
 git checkout -b feature/short-descriptive-name upstream/development
 
-# 4. Build once so you know your machine is set up
-mvn verify   # requires JDK 21 + Maven 3.9+
+# 4. Set up GitHub Packages auth BEFORE building. Saiku's Mondrian
+#    fork, olap4j, saiku-query and Ossie artifacts are published to
+#    GitHub Packages, which 401s without a token even though the
+#    packages are public. Add the five <server> blocks from
+#    .github/workflows/ci.yml to ~/.m2/settings.xml — full walk-through
+#    in README.md under "Build from source".
 
-# 5. Make your change. Write tests. Run `mvn spotless:apply` before
+# 5. Build once so you know your machine is set up
+mvn verify   # requires JDK 22 + Maven 3.9+
+
+# 6. Make your change. Write tests. Run `mvn spotless:apply` before
 #    committing to satisfy the style-check.
 
-# 6. Open a PR against `development` (NOT `main`)
+# 7. Open a PR against `development` (NOT `main`)
 ```
 
-Every PR against `development` triggers CI on Ubuntu and macOS with
-JDK 21. Green CI + one maintainer approval merges the PR.
+Every PR against `development` triggers CI on Ubuntu with JDK 22
+(Temurin). Green CI + one maintainer approval merges the PR.
 
 ## Development setup
 
 **Prerequisites:**
 
-- JDK 21 (Temurin recommended). Older JDKs won't compile the reactor.
+- JDK 22 (Temurin recommended) — required to build the full reactor
+  (`saiku-proptest` is Java-22 bytecode); main artifacts still compile
+  at `release 21`, so the shipped runtime runs on JRE 21+. See
+  [`TESTING.md`](TESTING.md).
 - Maven 3.9+.
+- A GitHub **classic** PAT with `read:packages`, wired into
+  `~/.m2/settings.xml` — required before the first Maven build (see
+  [README "Build from source"](README.md#build-from-source)).
 - Node.js 20+ (only if you're touching `saiku-ui/`).
 - Docker (only for the launcher integration tests and end-to-end
   UI runs).
@@ -62,7 +75,8 @@ mvn spotless:apply                                      # auto-format Java (Pala
 
 Full build environment details — including the GitHub Packages auth
 gotcha for Mondrian dependencies — live in
-[`CLAUDE.md`](./CLAUDE.md) at the repo root.
+[`README.md`](./README.md#build-from-source) ("Build from source");
+[`TESTING.md`](TESTING.md) mirrors the CI environment.
 
 ## Branching
 
