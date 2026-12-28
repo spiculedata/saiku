@@ -366,6 +366,144 @@ public class OssieShelfSqlTranslatorTest {
         assertTrue(sql, sql.contains("WHERE \"customers\".\"region\" <> 'TEST' AND REGION = 'APAC'"));
     }
 
+    // saiku#2702 — row-level security across relationships.
+
+    /** Declare an (undirected) relationship between two datasets of the shared fixture. */
+    private static void relate(OssieModelDto semantic, String from, String to) {
+        OssieModelDto.Relationship r = new OssieModelDto.Relationship();
+        r.setName(from + "_to_" + to);
+        r.setFrom(from);
+        r.setTo(to);
+        r.setFromColumns(List.of(from.toUpperCase() + "KEY"));
+        r.setToColumns(List.of(to.toUpperCase() + "KEY"));
+        semantic.getRelationships().add(r);
+    }
+
+    @Test
+    public void unnamedRestrictedDatasetReachableThroughRelationshipIsPulledIntoFrom() {
+        addRowPredicate(semantic, "customers", "ROLE_APAC", "REGION = 'APAC'");
+        relate(semantic, "orders", "customers");
+
+        OssieQueryModel m = new OssieQueryModel();
+        m.setFactDataset("orders");
+        m.setValues(List.of(metric("revenue")));
+
+        String sql = translator.translate(m, semantic, Set.of("ROLE_APAC"));
+        // customers is not on the shelf, but its window must still constrain the query —
+        // pulled into FROM so the auto-join rule links it, predicate ANDed into WHERE.
+        assertTrue(sql, sql.contains("FROM \"orders\", \"customers\""));
+        assertTrue(sql, sql.contains("WHERE REGION = 'APAC'"));
+    }
+
+    @Test
+    public void intermediateDatasetsOnTwoHopPathArePulledIn() {
+        OssieModelDto.Dataset lineItems = new OssieModelDto.Dataset();
+        lineItems.setName("line_items");
+        lineItems.getFields().add(field("amount"));
+        semantic.getDatasets().add(lineItems);
+        addRowPredicate(semantic, "customers", "ROLE_APAC", "REGION = 'APAC'");
+        relate(semantic, "orders", "line_items");
+        relate(semantic, "line_items", "customers");
+
+        OssieQueryModel m = new OssieQueryModel();
+        m.setFactDataset("orders");
+        m.setValues(List.of(metric("revenue")));
+
+        String sql = translator.translate(m, semantic, Set.of("ROLE_APAC"));
+        // The full path is named so the auto-join rule can chain the two hops (order within the
+        // FROM list follows discovery, not the path's direction).
+        assertTrue(sql, sql.contains("\"orders\""));
+        assertTrue(sql, sql.contains("\"line_items\""));
+        assertTrue(sql, sql.contains("\"customers\""));
+        assertTrue(sql, sql.startsWith("SELECT SUM(\"orders\".\"amount\") AS \"revenue\" FROM \"orders\", "));
+        assertTrue(sql, sql.contains("WHERE REGION = 'APAC'"));
+    }
+
+    @Test
+    public void relationshipDeclaredFromRestrictedSideIsStillFollowed() {
+        addRowPredicate(semantic, "customers", "ROLE_APAC", "REGION = 'APAC'");
+        relate(semantic, "customers", "orders");
+
+        OssieQueryModel m = new OssieQueryModel();
+        m.setFactDataset("orders");
+        m.setValues(List.of(metric("revenue")));
+
+        String sql = translator.translate(m, semantic, Set.of("ROLE_APAC"));
+        assertTrue(sql, sql.contains("FROM \"orders\", \"customers\""));
+        assertTrue(sql, sql.contains("WHERE REGION = 'APAC'"));
+    }
+
+    @Test
+    public void unreachableRestrictedDatasetIsDeniedNotSilentlyDropped() {
+        addRowPredicate(semantic, "audit", "ROLE_AUDITOR", "AUDIT_ID IS NOT NULL");
+        // No relationship connects audit to anything — its predicate cannot be enforced.
+        relate(semantic, "orders", "customers");
+
+        OssieQueryModel m = new OssieQueryModel();
+        m.setFactDataset("orders");
+        m.setValues(List.of(metric("revenue")));
+
+        try {
+            translator.translate(m, semantic, Set.of("ROLE_AUDITOR"));
+            fail("an unenforceable row-level restriction must deny the query, not silently drop it");
+        } catch (SaikuAccessDeniedException e) {
+            assertTrue(e.getMessage(), e.getMessage().contains("audit"));
+        }
+    }
+
+    @Test
+    public void restrictedDatasetWithNoRelationshipsAtAllIsDenied() {
+        addRowPredicate(semantic, "audit", "ROLE_AUDITOR", "AUDIT_ID IS NOT NULL");
+        // The fixture declares no relationships — nothing can be joined.
+
+        OssieQueryModel m = new OssieQueryModel();
+        m.setFactDataset("orders");
+        m.setValues(List.of(metric("revenue")));
+
+        try {
+            translator.translate(m, semantic, Set.of("ROLE_AUDITOR"));
+            fail("a restricted dataset no relationship can reach must deny the query");
+        } catch (SaikuAccessDeniedException e) {
+            assertTrue(e.getMessage(), e.getMessage().contains("audit"));
+        }
+    }
+
+    @Test
+    public void restrictedDatasetNamedOnShelfNeedsNoRelationship() {
+        addRowPredicate(semantic, "customers", "ROLE_APAC", "REGION = 'APAC'");
+        // customers is named on the shelf, so its predicate is injected by the normal loop —
+        // no relationship required, no denial.
+
+        OssieQueryModel m = new OssieQueryModel();
+        m.setFactDataset("orders");
+        m.setRows(List.of(fieldRef("customers", "region")));
+        m.setValues(List.of(metric("revenue")));
+
+        String sql = translator.translate(m, semantic, Set.of("ROLE_APAC"));
+        assertTrue(sql, sql.contains("WHERE REGION = 'APAC'"));
+    }
+
+    @Test
+    public void unrestrictedCallerSqlIsUnchangedByRestrictedJoinPaths() {
+        // A caller holding no role that matches a row predicate must get exactly the SQL it got
+        // before saiku#2702: no extra FROM datasets (no join fan-out inflating SUM/COUNT), no
+        // injected predicates — even though the model declares a restricted dataset related to
+        // the query's fact.
+        addRowPredicate(semantic, "customers", "ROLE_APAC", "REGION = 'APAC'");
+        relate(semantic, "orders", "customers");
+
+        OssieQueryModel m = new OssieQueryModel();
+        m.setFactDataset("orders");
+        m.setValues(List.of(metric("revenue")));
+
+        assertEquals(
+                "SELECT SUM(\"orders\".\"amount\") AS \"revenue\" FROM \"orders\"",
+                translator.translate(m, semantic, Set.of("ROLE_OTHER")));
+        assertEquals(
+                "SELECT SUM(\"orders\".\"amount\") AS \"revenue\" FROM \"orders\"",
+                translator.translate(m, semantic, Set.of()));
+    }
+
     @Test
     public void hiddenFieldDeniedForNonMatchingRole() {
         dataset("customers").getFields().add(restrictedField("ssn", "ROLE_ADMIN"));

@@ -425,14 +425,19 @@ public class OssieFuzzIT {
     // -------------------------------------------------------------------------
 
     /**
-     * saiku#1393 acceptance: every fuzz case runs twice — once unrestricted, once as a caller
-     * holding the two roles the geography fixture names. The pair of predicates (Northeast ∪
-     * South) keeps 6 of the 12 fact rows, i.e. a predicate that excludes half the fixture. The
-     * restricted run must be a row subset of the unrestricted one, <b>strictly</b> smaller
-     * whenever the shelf references the restricted dataset, and — the leak assertion — no
-     * {@code geography.REGION} cell may ever show a region outside the caller's window. Shelves
-     * that never reference geography must produce byte-identical results, proving the injected
-     * predicates never over-restrict an unrelated dataset.
+     * saiku#1393 acceptance, extended by saiku#2702: every fuzz case runs twice — once
+     * unrestricted, once as a caller holding the two roles the geography fixture names. The pair
+     * of predicates (Northeast ∪ South) keeps 6 of the 12 fact rows, i.e. a predicate that
+     * excludes half the fixture. Since #2702 the translator enforces the window across
+     * relationships: a shelf that never names geography is <i>still</i> restricted, because the
+     * restricted dataset is pulled into the FROM set along the fact-to-geography relationship and
+     * its predicate ANDs into the WHERE. The old byte-identical expectation for geography-free
+     * shelves is therefore deliberately gone — the window shows up in the values instead, pinned
+     * exactly by {@code roleRestrictedWindowsMatchHandComputedValues}. This fuzz pins the shape
+     * side: the restricted run is a row subset of the unrestricted one, <b>strictly</b> smaller
+     * whenever the shelf groups by the restricted dataset, and — the leak assertion — no
+     * {@code geography.REGION} value outside the caller's window appears in ANY restricted
+     * result, including shelves that never name geography.
      */
     @Test
     public void roleRestrictedFuzzIsAStrictSubsetAndNeverLeaks() throws Exception {
@@ -441,12 +446,9 @@ public class OssieFuzzIT {
 
         // Pass 1 — unrestricted baseline (no authentication on the SecurityContextHolder).
         Map<String, Integer> unrestrictedRows = new LinkedHashMap<>();
-        Map<String, String> unrestrictedSummaries = new LinkedHashMap<>();
         for (FuzzCase c : cases) {
             SecurityContextHolder.clearContext();
-            CellDataSet r = execute(c.model());
-            unrestrictedRows.put(c.name(), bodyRowCount(r));
-            unrestrictedSummaries.put(c.name(), summarize(r));
+            unrestrictedRows.put(c.name(), bodyRowCount(execute(c.model())));
         }
 
         // Pass 2 — restricted caller. Roles are supplied exactly the way production does it:
@@ -462,7 +464,6 @@ public class OssieFuzzIT {
             FuzzCase c = cases.get(i);
             try {
                 CellDataSet restricted = execute(restrictedCases.get(i).model());
-                String summary = summarize(restricted);
                 int got = bodyRowCount(restricted);
                 int want = unrestrictedRows.get(c.name());
                 boolean refsGeography = referencesGeography(c.model());
@@ -472,19 +473,25 @@ public class OssieFuzzIT {
                             c.name(), got, want));
                     continue;
                 }
-                if (!refsGeography && !summary.equals(unrestrictedSummaries.get(c.name()))) {
-                    failures.add(String.format(
-                            "  %s%n    unrelated dataset changed under a restricted caller:%n    expected: %s%n    actual:   %s",
-                            c.name(), unrestrictedSummaries.get(c.name()), summary));
-                    continue;
-                }
-                if (refsGeography && c.model().getLimit() == null && want > 0 && got >= want) {
+                // saiku#2702 — a shelf that never names geography is still constrained (the window
+                // shows up in the values, pinned by roleRestrictedWindowsMatchHandComputedValues),
+                // so there is no byte-identical expectation to hold any more. The strict-subset
+                // rule applies only when the shelf itself references the restricted dataset and has
+                // a row shape to shrink: an aggregate with no GROUP BY always returns exactly one
+                // row, so row-count strictness cannot apply there — restriction shows in the value,
+                // which the leak check below guards on every case.
+                if (refsGeography
+                        && c.model().getLimit() == null
+                        && want > 0
+                        && got >= want
+                        && (!c.model().getRows().isEmpty()
+                                || !c.model().getColumns().isEmpty())) {
                     failures.add(String.format(
                             "  %s%n    restricted rows %d not a strict subset of unrestricted %d",
                             c.name(), got, want));
                     continue;
                 }
-                if (refsGeography && leaksRegion(restricted, forbiddenRegions)) {
+                if (leaksRegion(restricted, forbiddenRegions)) {
                     failures.add(String.format(
                             "  %s%n    restricted result leaked a region outside the Northeast ∪ South window",
                             c.name()));
@@ -1203,6 +1210,11 @@ public class OssieFuzzIT {
 
         // -- Value-only scan (no rows, no cols) — two metrics ---------------------
         // Exercises the shape where the SELECT has ONLY aggregates and no GROUP BY.
+        // saiku#2702 fan-out control: this is also the unrestricted-pass pin that the join-path
+        // extension never inflates or filters an unrestricted caller's aggregates — the model
+        // declares a restricted dataset related to the fact, but datasets are pulled into the
+        // FROM only for callers whose roles match a row predicate, so this totals scan keeps the
+        // full-warehouse values (the role-restricted pass sees [1071.50, 6] for the same case).
         cases.add(fc(
                 "no-dim scan × (net_revenue, line_count) — global totals",
                 model(m -> {

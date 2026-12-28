@@ -4,9 +4,14 @@
  */
 package org.saiku.service.ossie;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.saiku.olap.query2.OssieQueryModel;
 import org.saiku.service.util.exception.SaikuAccessDeniedException;
@@ -61,6 +66,11 @@ public final class OssieShelfSqlTranslator {
      *       its physical column instead.
      *   <li>Injects each referenced dataset's role-matched row predicates as extra WHERE
      *       conjunctions, ORed together per dataset and ANDed with the shelf's own filters.
+     *   <li>Extends row-level security across relationships (saiku#2702): a dataset that carries
+     *       caller-matched row predicates is pulled into the FROM set along its relationship path
+     *       even when the shelf never names it, so its window constrains the query; a restricted
+     *       dataset with no relationship path to the query denies the query rather than letting
+     *       the restriction silently lapse.
      * </ol>
      */
     public String translate(OssieQueryModel model, OssieModelDto semantic, Set<String> callerRoles) {
@@ -99,6 +109,16 @@ public final class OssieShelfSqlTranslator {
         for (OssieQueryModel.SortRef s : model.getSorts()) {
             if (s.getDataset() != null) datasets.add(s.getDataset());
         }
+
+        // saiku#2702 — row-level security holds even when the shelf never names the restricted
+        // dataset: a caller could otherwise aggregate the unrestricted warehouse by simply leaving
+        // the restricted dataset off the shelf. Pull every dataset that carries caller-matched
+        // predicates into the FROM set — along the relationship path that connects it to the
+        // query's datasets, so the auto-join rule links it — and the predicate loop below ANDs its
+        // window into the WHERE clause. A restricted dataset with no relationship path to the
+        // query cannot be joined, so its predicate cannot be enforced: that is a denial (fail-
+        // closed), never a silent drop of the restriction.
+        addRestrictedJoinPaths(datasets, semantic, roleContext);
 
         // --- SELECT ---
         List<String> selectCols = new ArrayList<>();
@@ -188,6 +208,87 @@ public final class OssieShelfSqlTranslator {
         }
 
         return sql.toString();
+    }
+
+    /**
+     * Extends {@code datasets} with every dataset that carries caller-matched row predicates and
+     * can reach the query's datasets through the model's relationships, together with the
+     * intermediate datasets on that path (so the auto-join rule can chain the join). Restricted
+     * datasets already named on the shelf are left alone — their predicates are injected by the
+     * normal loop. A caller-matched restricted dataset with no relationship path to the query
+     * cannot constrain the rows it would have filtered, so the query is refused with {@link
+     * SaikuAccessDeniedException} — for row-level security an unenforceable restriction denies
+     * rather than silently applying to nothing (saiku#2702; a Cartesian product would corrupt,
+     * not constrain).
+     */
+    private static void addRestrictedJoinPaths(
+            Set<String> datasets, OssieModelDto semantic, OssieRoleContext roleContext) {
+        List<OssieModelDto.Relationship> relationships = semantic.getRelationships();
+        if (relationships == null || relationships.isEmpty()) {
+            // No relationships at all: a restricted dataset can never be joined into the query,
+            // so any caller-matched restriction outside the shelf is unenforceable.
+            denyUnjoinableRestrictedDatasets(datasets, semantic, roleContext);
+            return;
+        }
+        Map<String, Set<String>> adjacency = new HashMap<>();
+        for (OssieModelDto.Relationship r : relationships) {
+            if (r.getFrom() == null || r.getTo() == null) continue;
+            adjacency.computeIfAbsent(r.getFrom(), k -> new HashSet<>()).add(r.getTo());
+            adjacency.computeIfAbsent(r.getTo(), k -> new HashSet<>()).add(r.getFrom());
+        }
+        for (OssieModelDto.Dataset ds : semantic.getDatasets()) {
+            if (ds.getName() == null || datasets.contains(ds.getName())) continue;
+            if (roleContext.rowPredicatesFor(ds.getName()).isEmpty()) continue;
+            // BFS from the query's datasets over the (undirected) relationship graph, recording
+            // parents so the path to the restricted dataset can be added in full.
+            Map<String, String> parents = new HashMap<>();
+            Deque<String> queue = new ArrayDeque<>();
+            for (String start : datasets) {
+                parents.put(start, null);
+                queue.add(start);
+            }
+            String found = null;
+            while (!queue.isEmpty() && found == null) {
+                String current = queue.poll();
+                for (String next : adjacency.getOrDefault(current, Set.of())) {
+                    if (parents.containsKey(next)) continue;
+                    parents.put(next, current);
+                    if (next.equals(ds.getName())) {
+                        found = next;
+                        break;
+                    }
+                    queue.add(next);
+                }
+            }
+            if (found == null) {
+                throw new SaikuAccessDeniedException("Access denied: row-level security for dataset '"
+                        + ds.getName()
+                        + "' cannot be enforced because it has no relationship path to the queried"
+                        + " datasets of model '"
+                        + (semantic.getName() == null ? "?" : semantic.getName())
+                        + "'");
+            }
+            for (String n = found; n != null; n = parents.get(n)) datasets.add(n);
+        }
+    }
+
+    /**
+     * Fail-closed helper for the no-relationships case of {@link #addRestrictedJoinPaths}: any
+     * caller-matched restricted dataset that the shelf does not already name is unenforceable
+     * and denies the query.
+     */
+    private static void denyUnjoinableRestrictedDatasets(
+            Set<String> datasets, OssieModelDto semantic, OssieRoleContext roleContext) {
+        if (semantic.getDatasets() == null) return;
+        for (OssieModelDto.Dataset ds : semantic.getDatasets()) {
+            if (ds.getName() == null || datasets.contains(ds.getName())) continue;
+            if (!roleContext.rowPredicatesFor(ds.getName()).isEmpty()) {
+                throw new SaikuAccessDeniedException("Access denied: row-level security for dataset '"
+                        + ds.getName()
+                        + "' cannot be enforced because the model declares no relationships and the"
+                        + " query does not name the dataset");
+            }
+        }
     }
 
     /** The aggregation function names the workbench UI's picker exposes. */
