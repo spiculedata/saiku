@@ -87,6 +87,15 @@ anonymous write scope has no tenant to attribute it to.
 In React (`@concepttocloud/saiku-embed-react`), `kind` and `cube` are typed
 props, and `mintEmbedToken` takes `tenantId` for `resourceKind: "authoring"`.
 
+**Same-origin only.** Creator Mode is the one embed kind that writes, so it is
+deliberately not supported from a host page on another origin: don't add the
+`/embed/authoring/` prefix to a CORS allowlist (the
+[quickstart CORS recipe](quickstart.md#cross-origin-setup-cors) covers the
+guest read + ask prefixes only) and don't proxy that path through your own site
+(same-origin-by-proxy puts a write surface on your origin's cookie scope). Serve
+the host page from the Saiku origin itself — the table in the
+[quickstart](quickstart.md#cross-origin-setup-cors) summarises every kind.
+
 What the visitor gets: the pinned cube's dimensions, levels, members and
 measures; a rows picker; a measures picker; a table or bar/line/pie chart; a
 **Save query** and a **Save dashboard** button; and a list of what they've

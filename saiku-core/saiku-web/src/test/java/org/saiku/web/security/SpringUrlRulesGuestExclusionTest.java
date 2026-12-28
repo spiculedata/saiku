@@ -124,7 +124,6 @@ public class SpringUrlRulesGuestExclusionTest {
 
     private static final String[] FALLBACK_PATHS = {
         "/rest/saiku/api/embed/tokens",
-        "/rest/saiku/api/embed/ai/x",
         "/rest/saiku/api/embed/public/x",
         "/rest/saiku/share/foo",
         "/rest/saiku/query/abc",
@@ -142,6 +141,10 @@ public class SpringUrlRulesGuestExclusionTest {
         assertTrue(granted(mainChain, embedGuest(), "/rest/saiku/api/embed/query/x"));
         assertTrue(granted(mainChain, embedGuest(), "/rest/saiku/api/embed/dashboard/x"));
         assertTrue(granted(mainChain, embedGuest(), "/rest/saiku/api/embed/app/x"));
+        // saiku#2419: the ai ask resource (POST /embed/ai/{cube}/ask) IS mounted and
+        // the bundle calls it, so the ai prefix gets its own guest rule like the read
+        // prefixes instead of falling through to the /embed/** denial.
+        assertTrue(granted(mainChain, embedGuest(), "/rest/saiku/api/embed/ai/FoodMart/Sales/ask"));
         assertFalse(granted(mainChain, embedGuest(), "/rest/saiku/api/embed/authoring/x"));
     }
 
