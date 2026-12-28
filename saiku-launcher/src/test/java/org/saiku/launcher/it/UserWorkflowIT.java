@@ -7,7 +7,11 @@ package org.saiku.launcher.it;
 import static org.junit.Assert.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.net.URI;
+import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import org.junit.BeforeClass;
 import org.junit.Test;
 
@@ -117,5 +121,132 @@ public class UserWorkflowIT {
                 "cellset must contain at least header + 3 product families, got "
                         + r.path("cellset").size(),
                 r.path("cellset").size() >= 4);
+    }
+
+    /**
+     * saiku#2449 — the SCIM leaver workflow, end to end over HTTP: console-create an H2 row for
+     * the seeded properties user {@code scimleaver}, mint a SCIM bearer, PATCH
+     * {@code active:false} through /rest/scim/v2 and watch the basic login start refusing;
+     * re-activate and watch it answer again.
+     *
+     * <p>The PATCH step is the regression lock for the bug itself: with {@code scimAuthFilter}
+     * registered {@code before="FIRST"}, Spring Security 6's SecurityContextHolderFilter replaced
+     * the principal the filter had installed and every bearer call answered 401 — this test could
+     * not even list the directory. The account exists in BOTH stores on purpose (properties row
+     * vouches for the credential, H2 row carries the ENABLED flag the AccountStatusPolicy
+     * enforces), so the deactivation is observable as a refused login, not a vacuous 401.
+     */
+    @Test
+    public void scimDeactivate_revokesLogin() throws Exception {
+        // 1. Console-create the H2 row. The password is policy-validated but inert: no
+        //    AuthenticationProvider reads the H2 hash (saiku#1514). Login auth comes from the
+        //    seeded properties row (password "admin", same as viewer).
+        HttpResponse<String> created = harness.postAuthJson(
+                "/rest/saiku/admin/users",
+                "{\"username\":\"scimleaver\",\"email\":\"scimleaver@example.com\","
+                        + "\"password\":\"ScimLeaver-2449!\",\"roles\":[\"ROLE_USER\"]}");
+        assertEquals(
+                "console-create of the scimleaver row must succeed, body=" + created.body(), 200, created.statusCode());
+
+        // 2. Mint a SCIM bearer through the admin surface.
+        HttpResponse<String> minted =
+                harness.postAuthJson("/rest/saiku/admin/scim/tokens", "{\"label\":\"it-2449\",\"idp\":\"it\"}");
+        assertEquals("token mint must succeed, body=" + minted.body(), 201, minted.statusCode());
+        String bearer = harness.parse(minted).path("token").asText();
+        assertFalse("mint response must carry the one-time secret", bearer.isBlank());
+
+        // 3. A valid bearer must reach the SCIM surface (saiku#2449: this used to 401).
+        HttpResponse<String> list = scim("GET", "/rest/scim/v2/Users?startIndex=1&count=1000", bearer, null);
+        assertEquals(
+                "SCIM directory listing with a valid bearer must answer 200, body=" + list.body(),
+                200,
+                list.statusCode());
+
+        // 4. An absent and an invalid bearer must both stay 401 (the filter is still the boundary).
+        assertEquals(
+                "SCIM call without a bearer must stay 401",
+                401,
+                scim("GET", "/rest/scim/v2/Users", null, null).statusCode());
+        assertEquals(
+                "SCIM call with an unknown bearer must stay 401",
+                401,
+                scim("GET", "/rest/scim/v2/Users", "not-a-real-secret", null).statusCode());
+
+        // 5. Find the leaver's SCIM id from the directory.
+        String leaverId = null;
+        for (JsonNode u : harness.parse(list).path("Resources")) {
+            if ("scimleaver".equals(u.path("userName").asText())) {
+                leaverId = u.path("id").asText();
+                break;
+            }
+        }
+        assertFalse("scimleaver must be listed by the SCIM directory", leaverId == null || leaverId.isBlank());
+
+        // 6. PATCH active:false — the IdP deprovision call. Must be 2xx (the bug 401'd here),
+        //    and the change must be visible on a subsequent read.
+        HttpResponse<String> deactivated = scim(
+                "PATCH",
+                "/rest/scim/v2/Users/" + leaverId,
+                bearer,
+                "{\"Operations\":[{\"op\":\"replace\",\"path\":\"active\",\"value\":false}]}");
+        assertEquals(
+                "SCIM PATCH active:false must succeed with a valid bearer, body=" + deactivated.body(),
+                200,
+                deactivated.statusCode());
+        assertFalse(
+                "deactivated user must read back active=false",
+                harness.parse(scim("GET", "/rest/scim/v2/Users/" + leaverId, bearer, null))
+                        .path("active")
+                        .asBoolean(true));
+
+        // 7. The leaver's basic login is refused. The policy caches row lookups for ~2s, so poll
+        //    briefly for the revocation to land.
+        HttpResponse<String> refused =
+                pollBasicUntil("scimleaver", "/rest/saiku/api/discover", 401, Duration.ofSeconds(10));
+        assertEquals("deactivated account must be refused at login, body=" + refused.body(), 401, refused.statusCode());
+
+        // 8. Re-activate through SCIM; the leaver is a person again.
+        HttpResponse<String> reactivated = scim(
+                "PATCH",
+                "/rest/scim/v2/Users/" + leaverId,
+                bearer,
+                "{\"Operations\":[{\"op\":\"replace\",\"path\":\"active\",\"value\":true}]}");
+        assertEquals("SCIM PATCH active:true must succeed, body=" + reactivated.body(), 200, reactivated.statusCode());
+        HttpResponse<String> readmitted =
+                pollBasicUntil("scimleaver", "/rest/saiku/api/discover", 200, Duration.ofSeconds(10));
+        assertEquals("re-activated account must log in again, body=" + readmitted.body(), 200, readmitted.statusCode());
+    }
+
+    /** Raw SCIM call: bearer auth, SCIM media type, any method. */
+    private HttpResponse<String> scim(String method, String path, String bearer, String json) throws Exception {
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(harness.baseUrl() + path))
+                .timeout(Duration.ofSeconds(60))
+                .header("Accept", "application/scim+json, application/json");
+        if (bearer != null) {
+            b.header("Authorization", "Bearer " + bearer);
+        }
+        if (json != null) {
+            b.header("Content-Type", "application/scim+json");
+            b.method(method, HttpRequest.BodyPublishers.ofString(json, StandardCharsets.UTF_8));
+        } else {
+            b.method(method, HttpRequest.BodyPublishers.noBody());
+        }
+        return harness.send(b.build());
+    }
+
+    /**
+     * Drive a basic-auth GET until it answers {@code expected} — the account-status policy caches
+     * H2 lookups for ~2s, so a revocation or re-admission lands on a later request, not the very
+     * first. Returns the last response (caller asserts on it, so the failure names the body).
+     */
+    private HttpResponse<String> pollBasicUntil(String user, String path, int expected, Duration timeout)
+            throws Exception {
+        long deadline = System.currentTimeMillis() + timeout.toMillis();
+        HttpResponse<String> resp = harness.getAuth(user, "admin", path);
+        while (resp.statusCode() != expected && System.currentTimeMillis() < deadline) {
+            Thread.sleep(250);
+            resp = harness.getAuth(user, "admin", path);
+        }
+        return resp;
     }
 }

@@ -127,6 +127,12 @@ public final class SaikuItHarness {
      * the viewer simply lacks ROLE_ADMIN, which is exactly what AdminIT's role-boundary
      * assertions need. Preserving the admin row keeps every other IT (which authenticates as
      * admin/admin) working unchanged.
+     *
+     * <p>saiku#2449: also seed {@code scimleaver} (ROLE_USER). The SCIM deactivation IT needs an
+     * account that exists in BOTH stores — the properties file vouches for the credential while
+     * the H2 row (created by the test through the admin console) carries the ENABLED flag the
+     * AccountStatusPolicy enforces — so a SCIM deactivation can be observed as a refused login,
+     * not merely as an unauthenticatable account.
      */
     private static void seedUsersFile(Path home) throws Exception {
         Files.write(
@@ -134,7 +140,8 @@ public final class SaikuItHarness {
                 java.util.List.of(
                         "# saiku#1732 IT harness: admin + non-admin viewer, both password \"admin\".",
                         "admin=" + BCRYPT_ADMIN_PASSWORD + ",ROLE_USER,ROLE_ADMIN",
-                        "viewer=" + BCRYPT_ADMIN_PASSWORD + ",ROLE_USER"));
+                        "viewer=" + BCRYPT_ADMIN_PASSWORD + ",ROLE_USER",
+                        "scimleaver=" + BCRYPT_ADMIN_PASSWORD + ",ROLE_USER"));
     }
 
     private void waitForReady() throws Exception {
