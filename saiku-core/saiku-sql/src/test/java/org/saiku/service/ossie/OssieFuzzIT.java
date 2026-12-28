@@ -468,6 +468,21 @@ public class OssieFuzzIT {
                 int got = bodyRowCount(restricted);
                 int want = unrestrictedRows.get(c.name());
                 boolean refsGeography = referencesGeography(c.model());
+                if (!refsGeography) {
+                    // saiku#1393 review round 3: a shelf that never names geography is untouched
+                    // by row-level security on this PR — the join-path production change was
+                    // split out (quarantined below, owned by saiku#2702/#2710) — so its result
+                    // must be byte-identical to the unrestricted baseline. Any difference means
+                    // row predicates started propagating through relationships.
+                    String unrestricted = unrestrictedSummaries.get(c.name());
+                    String actualSummary = summarize(restricted);
+                    if (!actualSummary.equals(unrestricted)) {
+                        failures.add(String.format(
+                                "  %s%n    shelf never names geography but the restricted result differs from the unrestricted one%n    expected: %s%n    actual:   %s",
+                                c.name(), unrestricted, actualSummary));
+                        continue;
+                    }
+                }
                 if (got > want) {
                     failures.add(String.format(
                             "  %s%n    restricted rows %d > unrestricted %d (over-restriction or leak)",
