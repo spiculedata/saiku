@@ -1,0 +1,19 @@
+{
+  "issue": 2666,
+  "title": "Add direct tests for schema-canvas join suggestions",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "saiku-ui/src/lib/cube-designer/auto-suggest.test.ts",
+      "then": "it directly asserts the suggestJoins heuristics — exact column-name match with original spelling preserved, forward and reverse foreign-key naming, plural/singular table-name handling, exact-before-FK ordering, duplicate suppression, and no suggestion for unrelated columns"
+    },
+    {
+      "id": "C2",
+      "given": "saiku-ui/src/lib/cube-designer/state.svelte.ts",
+      "then": "it still imports and consumes suggestJoins, so the pinned contract guards the automatic-join path rather than a dead helper"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}
