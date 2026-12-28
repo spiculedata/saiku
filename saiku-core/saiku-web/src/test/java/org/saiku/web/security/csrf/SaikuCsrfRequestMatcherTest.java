@@ -104,6 +104,20 @@ public class SaikuCsrfRequestMatcherTest {
     }
 
     @Test
+    public void embedAiAskPostWithTokenIsExempt() {
+        // saiku#2419: the kind="ai" ask POST is a guest prefix like the tile queries —
+        // bearer token header only, credentials:"omit", no ambient cookie to forge.
+        MockHttpServletRequest r = req("POST", "/rest/saiku/api/embed/ai/foodmart/FoodMart/FoodMart/Sales/ask");
+        r.addHeader(EMBED_HEADER, "tok-abc");
+        assertFalse("token-only embed ai ask POST must be CSRF-exempt", matcher.matches(r));
+    }
+
+    @Test
+    public void embedAiAskPostWithoutTokenStillRequiresCsrf() {
+        assertTrue(matcher.matches(req("POST", "/rest/saiku/api/embed/ai/foodmart/FoodMart/FoodMart/Sales/ask")));
+    }
+
+    @Test
     public void embedReadPostWithoutTokenStillRequiresCsrf() {
         // A logged-in user hitting the read prefix without the token header falls through
         // to the isFullyAuthenticated() branch — CSRF must still apply (no exemption).
