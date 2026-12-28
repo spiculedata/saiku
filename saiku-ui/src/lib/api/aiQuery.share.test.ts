@@ -23,11 +23,11 @@ const SAMPLE_ENVELOPE = {
 
 describe('runSharedTileQuery', () => {
 	let originalFetch: typeof globalThis.fetch;
-	let fetchMock: ReturnType<typeof vi.fn>;
+	let fetchMock: ReturnType<typeof vi.fn<typeof fetch>>;
 
 	beforeEach(() => {
 		originalFetch = globalThis.fetch;
-		fetchMock = vi.fn().mockResolvedValue(
+		fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
 			new Response(JSON.stringify(SAMPLE_ENVELOPE), {
 				status: 200,
 				headers: { 'Content-Type': 'application/json' }
