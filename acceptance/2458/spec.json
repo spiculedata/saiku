@@ -6,12 +6,12 @@
     {
       "id": "C1",
       "given": "the concurrency group in .github/workflows/pr-metrics.yml",
-      "then": "a closed-PR run keys the group on github.event.pull_request.number falling back to github.ref, so two closed PRs merged into development in quick succession get separate groups and both comment jobs start"
+      "then": "a closed-PR run keys the group on github.event.pull_request.number falling back to github.run_id, so two closed PRs merged into development in quick succession get separate groups and both comment jobs start"
     },
     {
       "id": "C2",
       "given": "the scheduled and workflow_dispatch runs, which have no pull_request context",
-      "then": "the same expression falls back to github.ref, so the weekly/manual report still serialises per ref"
+      "then": "the same expression falls back to github.run_id (saiku#2639: on a pull_request.closed event github.ref is the BASE branch, so a ref fallback would merge concurrent merged PRs into one group), so the weekly/manual report runs stay isolated per run"
     },
     {
       "id": "C3",
