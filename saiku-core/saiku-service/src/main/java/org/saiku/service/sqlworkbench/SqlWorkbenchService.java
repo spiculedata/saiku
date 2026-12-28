@@ -7,20 +7,26 @@
 package org.saiku.service.sqlworkbench;
 
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
+import org.saiku.datasources.connection.ISaikuConnection;
 import org.saiku.datasources.datasource.SaikuDatasource;
 import org.saiku.service.datasource.DatasourceNameDecoration;
 import org.saiku.service.datasource.DatasourceService;
 import org.saiku.service.schema.generate.session.SchemaGenOrchestrator;
+import org.saiku.service.user.UserService;
+import org.saiku.service.util.security.MondrianRolePolicy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -43,6 +49,20 @@ public class SqlWorkbenchService {
     private static final int MAX_MAX_ROWS = 5000;
     private static final int QUERY_TIMEOUT_SECONDS = 30;
     private static final int MAX_ERROR_MESSAGE_LENGTH = 500;
+    /** saiku#2599 — a schema with more tables than this is unreadable in a picker anyway. */
+    private static final int MAX_TABLES = 2000;
+
+    /** saiku#2599 — URL userinfo (scheme://user:password@host) never survives redaction. */
+    private static final Pattern URL_USERINFO =
+            Pattern.compile("(?i)(\\w+://)[^/\\\s\"']*@", Pattern.UNICODE_CHARACTER_CLASS);
+
+    /** saiku#2599 — secret-bearing URL properties (;password=…, ?JdbcPassword=…) never survive redaction. */
+    private static final Pattern URL_SECRET_PROPERTY = Pattern.compile(
+            "(?i)([;?&])(jdbc\\s*password|password|pwd|passphrase|keystore\\s*password|truststore\\s*password|ssl\\s*password)\\s*=\\s*[^;\\\s&\"']{0,512}");
+
+    /** saiku#2599 — the Oracle thin form jdbc:oracle:thin:user/password@host never survives redaction. */
+    private static final Pattern ORACLE_THIN_CREDENTIALS =
+            Pattern.compile("(?i)(thin:)[^/@\\\s\"']+/[^/@\\\s\"']+@", Pattern.UNICODE_CHARACTER_CLASS);
 
     /** saiku#2550h: byte cap on a single materialised cell. A cell whose stringified
      *  value exceeds this is TRUNCATED (with a marker appended) rather than refused —
@@ -63,6 +83,10 @@ public class SqlWorkbenchService {
     private final DatasourceService datasourceService;
     private final SqlWorkbenchAuditLog auditLog;
 
+    // saiku#2532: optional (property-injected, same pattern as SqlWorkbenchResource) so the
+    // constructor stays test-friendly. Null means "admin roles unknown" — fail closed, non-admin.
+    private UserService userService;
+
     public SqlWorkbenchService(
             SchemaGenOrchestrator.ConnectionProvider connectionProvider,
             DatasourceService datasourceService,
@@ -72,20 +96,43 @@ public class SqlWorkbenchService {
         this.auditLog = Objects.requireNonNull(auditLog, "auditLog");
     }
 
+    public void setUserService(UserService userService) {
+        this.userService = userService;
+    }
+
     public record DatasourceView(String name, String type) {}
 
     public record SqlQueryResult(
             List<String> columns, List<List<Object>> rows, int rowCount, boolean truncated, long durationMs) {}
 
+    /** saiku#2599 — what the selected datasource actually connects to, read live from
+     *  {@link DatabaseMetaData}. {@code url} is redacted (never a password, never URL userinfo); the
+     *  password itself is never present anywhere in this record. */
+    public record DatasourceInfo(
+            String name,
+            String databaseProductName,
+            String databaseProductVersion,
+            String driverName,
+            String driverVersion,
+            String catalog,
+            String schema,
+            String url) {}
+
     /** Datasources visible to {@code userRoles} — the same ACL {@link DatasourceService} already
-     *  applies for cube listing, so the picker never offers a datasource the user couldn't
-     *  otherwise reach. Credentials/properties are never included. */
+     *  applies for cube listing, narrowed by the workbench's own security decision
+     *  ({@link #isWorkbenchAccessible}: saiku#2532 — a security-enabled datasource the OLAP path
+     *  would deny this caller is never offered here, because the workbench opens raw JDBC with the
+     *  stored credentials and no connection-time denial would ever fire). Credentials/properties
+     *  are never included. */
     public List<DatasourceView> listDatasources(String[] userRoles) {
         Map<String, SaikuDatasource> all = datasourceService.getDatasources(userRoles);
+        boolean admin = isAdmin(userRoles);
         List<DatasourceView> out = new ArrayList<>();
         for (SaikuDatasource ds : all.values()) {
-            out.add(new DatasourceView(
-                    ds.getName(), ds.getType() == null ? null : ds.getType().name()));
+            if (isWorkbenchAccessible(ds, userRoles, admin)) {
+                out.add(new DatasourceView(
+                        ds.getName(), ds.getType() == null ? null : ds.getType().name()));
+            }
         }
         out.sort(Comparator.comparing(DatasourceView::name));
         return out;
@@ -105,6 +152,11 @@ public class SqlWorkbenchService {
      * — the same filtered map the picker offers — rather than trusted. A datasource the caller's
      * roles cannot see is reported as unknown (never a distinguishable "exists but denied").
      *
+     * <p>saiku#2532: visibility is not sufficient — the workbench additionally re-derives the OLAP
+     * connection path's datasource security decision ({@code SecurityAwareConnectionManager
+     * .applySecurity}) for the resolved record and refuses a security-enabled datasource whose
+     * decision it cannot reproduce, with the same unknown-datasource answer.
+     *
      * @param userRoles the caller's Spring authorities; the datasource must be visible to them
      * @throws SqlWorkbenchException with a message safe to show a {@code ROLE_SQL_EXEC} user —
      *     never a stack trace or Java class name — when the statement is rejected or execution
@@ -121,6 +173,19 @@ public class SqlWorkbenchService {
         String validated;
         try {
             validated = ReadOnlySqlGuard.validatedStatement(sql);
+        } catch (ReadOnlySqlGuard.SqlSyntaxException syntax) {
+            // saiku#2598: an unparseable statement is a syntax problem, not a permission problem —
+            // a distinct code so the UI and API clients can tell the two apart. Still a refusal:
+            // the guard stays fail-closed and nothing reaches a JDBC driver.
+            audit(
+                    username,
+                    dataSourceId,
+                    sql,
+                    SqlWorkbenchAuditEntry.OUTCOME_REJECTED,
+                    null,
+                    syntax.getMessage(),
+                    elapsedMs(started));
+            throw new SqlWorkbenchException(SqlWorkbenchException.Code.SQL_SYNTAX_ERROR, syntax.getMessage());
         } catch (IllegalArgumentException rejected) {
             audit(
                     username,
@@ -178,6 +243,103 @@ public class SqlWorkbenchService {
     }
 
     /**
+     * saiku#2599 — what {@code dataSourceId} connects to, so the workbench can show the picker's
+     * effect even when several datasources share one warehouse (where {@code SHOW TABLES} looks
+     * identical for all of them). Read live from {@link DatabaseMetaData} on the datasource's own
+     * connection — the same connection {@link #execute} would use. Same entitlement check as
+     * {@link #execute}: a datasource the caller's roles cannot see is reported as unknown.
+     */
+    public DatasourceInfo describeDatasource(String[] userRoles, String dataSourceId) {
+        requireEntitled(userRoles, dataSourceId);
+        try (Connection conn = connectionProvider.get(dataSourceId)) {
+            DatabaseMetaData md = conn.getMetaData();
+            return new DatasourceInfo(
+                    dataSourceId,
+                    md.getDatabaseProductName(),
+                    md.getDatabaseProductVersion(),
+                    md.getDriverName(),
+                    md.getDriverVersion(),
+                    bestEffort(conn::getCatalog),
+                    bestEffort(conn::getSchema),
+                    redactUrl(bestEffort(md::getURL)));
+        } catch (SQLException e) {
+            LOG.warn("SQL workbench info failed for datasource '{}': {}", dataSourceId, e.toString());
+            throw new SqlWorkbenchException(SqlWorkbenchException.Code.QUERY_FAILED, redactUrl(safeMessage(e)));
+        }
+    }
+
+    /**
+     * saiku#2599 — the table names of the datasource's default schema ({@link DatabaseMetaData#getTables}
+     * on the same connection {@link #execute} would use, base-table types only), sorted
+     * case-insensitively and capped at {@link #MAX_TABLES}. Read-only metadata; nothing here
+     * executes user SQL. Same entitlement check as {@link #execute}.
+     */
+    public List<String> listTables(String[] userRoles, String dataSourceId) {
+        requireEntitled(userRoles, dataSourceId);
+        List<String> out = new ArrayList<>();
+        try (Connection conn = connectionProvider.get(dataSourceId)) {
+            DatabaseMetaData md = conn.getMetaData();
+            String catalog = bestEffort(conn::getCatalog);
+            String schema = bestEffort(conn::getSchema);
+            try (ResultSet rs = md.getTables(catalog, schema, "%", new String[] {"TABLE"})) {
+                while (rs.next() && out.size() < MAX_TABLES) {
+                    String name = rs.getString("TABLE_NAME");
+                    if (name != null && !name.isBlank()) {
+                        out.add(name);
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            LOG.warn("SQL workbench table list failed for datasource '{}': {}", dataSourceId, e.toString());
+            throw new SqlWorkbenchException(SqlWorkbenchException.Code.QUERY_FAILED, redactUrl(safeMessage(e)));
+        }
+        out.sort(String.CASE_INSENSITIVE_ORDER);
+        return out;
+    }
+
+    /**
+     * The entitlement half of {@link #execute} — the target is resolved by name or UUID and the
+     * resolved record must be in the caller's role-filtered datasource map. A miss is reported as
+     * an unknown datasource (never a distinguishable "exists but denied", saiku#2318).
+     */
+    private void requireEntitled(String[] userRoles, String dataSourceId) {
+        if (!isEntitledTo(userRoles, dataSourceId)) {
+            throw new SqlWorkbenchException(
+                    SqlWorkbenchException.Code.UNKNOWN_DATASOURCE, "No such datasource: " + dataSourceId);
+        }
+    }
+
+    /** A JDBC metadata read that may throw {@link SQLException} — what {@link #bestEffort} tolerates. */
+    private interface SqlStringCall {
+        String get() throws SQLException;
+    }
+
+    /** A JDBC metadata read that returns {@code null} instead of throwing when the driver does not support the call. */
+    private static String bestEffort(SqlStringCall call) {
+        try {
+            return call.get();
+        } catch (SQLException | UnsupportedOperationException notSupported) {
+            return null;
+        }
+    }
+
+    /**
+     * saiku#2599 (cf. #2547) — redacts credentials out of any text that may carry a JDBC URL:
+     * {@code scheme://user:password@host} userinfo becomes {@code scheme://***@}, and secret-bearing
+     * URL properties ({@code ;password=…}, {@code ?JdbcPassword=…}) become {@code ;password=***}.
+     * Applied both to the URL we report and to any error message that might quote one.
+     */
+    static String redactUrl(String text) {
+        if (text == null || text.isBlank()) {
+            return text;
+        }
+        String out = URL_USERINFO.matcher(text).replaceAll("$1***@");
+        out = URL_SECRET_PROPERTY.matcher(out).replaceAll("$1$2=***");
+        out = ORACLE_THIN_CREDENTIALS.matcher(out).replaceAll("$1***/***@");
+        return out;
+    }
+
+    /**
      * Whether {@code dataSourceId} names a datasource the caller's roles can see.
      *
      * <p>saiku#2394: the requested id is RESOLVED once — name or UUID, the same resolution the
@@ -201,10 +363,107 @@ public class SqlWorkbenchService {
         if (visible == null) {
             return false;
         }
+        boolean admin = isAdmin(userRoles);
         for (SaikuDatasource ds : visible.values()) {
             if (isSameDatasource(ds, requested)) {
-                return true;
+                // saiku#2532: visible over OLAP is not enough — the workbench must be able to
+                // reproduce the connection path's security decision itself (see
+                // isWorkbenchAccessible); it never opens the connection whose
+                // applySecurity would have denied this caller.
+                return isWorkbenchAccessible(requested, userRoles, admin);
             }
+        }
+        return false;
+    }
+
+    /**
+     * saiku#2532 — the workbench's own reproduction of the OLAP connection path's datasource
+     * security decision ({@code SecurityAwareConnectionManager.applySecurity}, saiku#1968/#2394).
+     *
+     * <p>The role-filtered datasource map deliberately leaves {@code one2one} and {@code
+     * passthrough} visible, because over MDX the connection path itself denies a caller who
+     * resolves to no Mondrian role. The SQL workbench never walks that path: it opens a raw JDBC
+     * connection with the <b>stored</b> credentials, so a caller denied over MDX could read the
+     * same tables over SQL — and on pass-through would connect as the service account. The
+     * workbench therefore refuses every security-enabled mode whose decision it cannot reproduce:
+     * <ul>
+     *   <li>{@code one2one} — deciding it needs the schema's role list, which only an OLAP
+     *       connection can read;</li>
+     *   <li>{@code passthrough} — access is decided by the caller's own warehouse credentials,
+     *       which the workbench does not hold;</li>
+     *   <li>{@code unknown} — an unrecognised {@code security.type} applies no role at all
+     *       (same rule as the connection path's fail-closed handling);</li>
+     *   <li>{@code lookup} is allowed ONLY when the caller's own authorities map to at least one
+     *       Mondrian role in {@code security.mapping} — re-checked here (not just inherited from
+     *       the visibility filter) so the decision does not depend on which
+     *       {@code IDatasourceManager} backs the service — AND the administrator has set the
+     *       explicit raw-SQL grant {@code security.sqlGrant=true} on the datasource
+     *       (saiku#2583). A mapped Mondrian role alone is no longer sufficient: its cube and
+     *       member restrictions cannot be applied to raw SQL against the underlying tables, so
+     *       workbench access must be a deliberate per-datasource administrator decision.</li>
+     * </ul>
+     *
+     * <p>A configured admin keeps access to every mode, mirroring the connection path's admin
+     * exemption ({@code enforceRoleResolvedOrAdmin}). Fail-closed: when the admin roles are
+     * unavailable the caller is treated as non-admin, never defaulted to full.
+     * On a lookup datasource carrying {@code security.sqlGrant=true} the workbench runs raw SQL
+     * with the datasource's stored credentials; Mondrian cube and member restrictions of the
+     * mapped roles are NOT applied to those queries — the grant attests that this is acceptable
+     * for the mapped Spring roles, ideally paired with a restricted, read-only warehouse
+     * principal (see {@code docs/SQL-WORKBENCH-API.md}).
+     */
+    private static boolean isWorkbenchAccessible(SaikuDatasource datasource, String[] userRoles, boolean admin) {
+        MondrianRolePolicy.Mode mode = MondrianRolePolicy.modeOf(datasource);
+        if (mode == MondrianRolePolicy.Mode.DISABLED) {
+            return true;
+        }
+        if (admin) {
+            return true;
+        }
+        if (mode != MondrianRolePolicy.Mode.LOOKUP) {
+            return false;
+        }
+        // saiku#2583: a mapped Mondrian role's cube and member restrictions do not apply to raw
+        // SQL, so a security.mapping entry alone must not admit anyone to the workbench. The
+        // administrator opts the datasource in explicitly; the mapping check still applies on
+        // top of the grant (the caller's own authority must resolve to a Mondrian role).
+        String sqlGrant = datasource.getProperties() == null
+                ? null
+                : datasource.getProperties().getProperty(ISaikuConnection.SECURITY_SQL_GRANT_KEY);
+        if (!Boolean.parseBoolean(sqlGrant)) {
+            return false;
+        }
+        return !MondrianRolePolicy.resolveMondrianRoles(
+                        mode, roleList(userRoles), null, MondrianRolePolicy.mappingOf(datasource))
+                .isEmpty();
+    }
+
+    /** The caller's authorities as a list; null-safe. */
+    private static List<String> roleList(String[] roles) {
+        return roles == null ? List.of() : Arrays.asList(roles);
+    }
+
+    /**
+     * Whether any of {@code roles} is a configured admin role — the same determination
+     * {@code RepositoryDatasourceManager} applies for the visibility filter. Unavailable admin
+     * roles (null service, null/empty list, lookup error) mean non-admin: fail closed.
+     */
+    private boolean isAdmin(String[] roles) {
+        if (roles == null || roles.length == 0 || userService == null) {
+            return false;
+        }
+        try {
+            List<String> adminRoles = userService.getAdminRoles();
+            if (adminRoles == null || adminRoles.isEmpty()) {
+                return false;
+            }
+            for (String role : roles) {
+                if (role != null && adminRoles.contains(role)) {
+                    return true;
+                }
+            }
+        } catch (Exception e) {
+            LOG.debug("saiku#2532: could not read admin roles; treating caller as non-admin", e);
         }
         return false;
     }

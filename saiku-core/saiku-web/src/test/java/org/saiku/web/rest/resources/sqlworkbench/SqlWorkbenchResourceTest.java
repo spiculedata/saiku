@@ -7,6 +7,7 @@
 package org.saiku.web.rest.resources.sqlworkbench;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import jakarta.ws.rs.core.Response;
@@ -106,6 +107,50 @@ public class SqlWorkbenchResourceTest {
         assertEquals("READ_ONLY_VIOLATION", body.code());
     }
 
+    /** saiku#2598 — an unparseable statement is a distinct SQL_SYNTAX_ERROR, still 400, with the
+     *  parse position in the message; a genuine write keeps READ_ONLY_VIOLATION. */
+    @Test
+    public void query_unparseable_returns400WithSqlSyntaxErrorCodeAndPosition() {
+        Response response = resource.query(new QueryRequest(DATA_SOURCE_ID, "select * from 'account'", null));
+        assertEquals(400, response.getStatus());
+        ErrorBody body = (ErrorBody) response.getEntity();
+        assertEquals("SQL_SYNTAX_ERROR", body.code());
+        assertTrue(body.message().contains("SQL syntax error at line 1, column 15"));
+        assertTrue(body.message().contains("Only read-only statements can be run"));
+    }
+
+    @Test
+    public void query_delete_stillReturns400WithReadOnlyViolationCode() {
+        Response response = resource.query(new QueryRequest(DATA_SOURCE_ID, "DELETE FROM customer", null));
+        assertEquals(400, response.getStatus());
+        ErrorBody body = (ErrorBody) response.getEntity();
+        assertEquals("READ_ONLY_VIOLATION", body.code());
+        assertTrue(body.message().contains("Only read-only queries"));
+    }
+
+    @Test
+    public void query_unparseableDdlAndDialectDml_return400WithReadOnlyViolationCode() {
+        for (String sql : List.of(
+                "CREATE TABLE copied_customer (id INT)",
+                "INSERT INTO customer (id) VALUES (2) ON CONFLICT (id) DO NOTHING")) {
+            Response response = resource.query(new QueryRequest(DATA_SOURCE_ID, sql, null));
+            assertEquals(400, response.getStatus());
+            ErrorBody body = (ErrorBody) response.getEntity();
+            assertEquals("READ_ONLY_VIOLATION", body.code());
+            assertTrue(body.message().contains("Only read-only queries"));
+        }
+    }
+
+    @Test
+    public void query_dataModifyingCte_stillReturns400WithReadOnlyViolationCode() {
+        Response response = resource.query(
+                new QueryRequest(DATA_SOURCE_ID, "WITH d AS (DELETE FROM customer RETURNING 1) SELECT * FROM d", null));
+        assertEquals(400, response.getStatus());
+        ErrorBody body = (ErrorBody) response.getEntity();
+        assertEquals("READ_ONLY_VIOLATION", body.code());
+        assertTrue(body.message().contains("Only read-only queries"));
+    }
+
     @Test
     public void query_missingSql_returns400() {
         Response response = resource.query(new QueryRequest(DATA_SOURCE_ID, "", null));
@@ -136,6 +181,45 @@ public class SqlWorkbenchResourceTest {
         assertEquals(400, response.getStatus());
         ErrorBody body = (ErrorBody) response.getEntity();
         assertTrue(body.message() != null && !body.message().contains("org.saiku"));
+    }
+
+    // saiku#2599 — the datasource info / table-list endpoints.
+
+    @Test
+    public void datasourceInfo_reportsTheDatabaseProductAndSchema() {
+        Response response = resource.datasourceInfo(DATA_SOURCE_ID);
+        assertEquals(200, response.getStatus());
+        SqlWorkbenchService.DatasourceInfo info = (SqlWorkbenchService.DatasourceInfo) response.getEntity();
+        assertEquals(DATA_SOURCE_ID, info.name());
+        assertEquals("H2", info.databaseProductName());
+        assertTrue(info.url().startsWith("jdbc:h2:"));
+        assertFalse(
+                "no credential in the reported URL", info.url().toLowerCase().contains("password"));
+    }
+
+    @Test
+    public void datasourceInfo_unknownDatasource_returns400WithUnknownDatasourceCode() {
+        Response response = resource.datasourceInfo("no-such-ds");
+        assertEquals(400, response.getStatus());
+        ErrorBody body = (ErrorBody) response.getEntity();
+        assertEquals("UNKNOWN_DATASOURCE", body.code());
+    }
+
+    @Test
+    public void datasourceTables_listsTheSeededTable() {
+        Response response = resource.datasourceTables(DATA_SOURCE_ID);
+        assertEquals(200, response.getStatus());
+        @SuppressWarnings("unchecked")
+        List<String> tables = (List<String>) response.getEntity();
+        assertTrue("the seeded table must be listed, got " + tables, tables.contains("CUSTOMER"));
+    }
+
+    @Test
+    public void datasourceTables_unknownDatasource_returns400WithUnknownDatasourceCode() {
+        Response response = resource.datasourceTables("no-such-ds");
+        assertEquals(400, response.getStatus());
+        ErrorBody body = (ErrorBody) response.getEntity();
+        assertEquals("UNKNOWN_DATASOURCE", body.code());
     }
 
     /** Hand-rolled stub (house pattern — saiku-web has no Mockito), mirrors CubeDesignerResourceTest's. */

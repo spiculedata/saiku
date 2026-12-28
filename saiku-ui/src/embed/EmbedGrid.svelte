@@ -85,9 +85,17 @@
 		overrides: EmbedFilterOverride[],
 		cancelledRef: { current: boolean }
 	): void {
+		// Build the pending map from scratch and REPLACE tileData in one write:
+		// reading the old map here (a spread) inside a tracked $effect that also
+		// writes it re-triggers the effect on its own write — the tile queries
+		// refire forever (effect_update_depth_exceeded) and rows never settle, so
+		// a queryable tile is stuck on Loading. Every queryable tile is refetched
+		// on each call, so dropping stale entries is safe; the .then/.catch
+		// updates below run outside the effect's tracking scope.
+		const pending: Record<string, EmbedRow[] | null> = {};
 		for (const tile of tiles) {
 			if (!isQueryable(tile)) continue;
-			tileData = { ...tileData, [tile.id]: null };
+			pending[tile.id] = null;
 			fetchTile(tile.id, overrides)
 				.then((res) => {
 					if (cancelledRef.current) return;
@@ -98,6 +106,7 @@
 					tileData = { ...tileData, [tile.id]: [] };
 				});
 		}
+		tileData = pending;
 	}
 
 	// Initial load whenever the layout (page) changes. Resets the filter bus so a

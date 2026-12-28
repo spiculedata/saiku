@@ -1,0 +1,24 @@
+{
+  "issue": 2231,
+  "title": "The coverage-dual profile keeps Surefire and launcher-Failsafe line coverage in separate reports and a per-line comparison proves the split",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "the reactor at one revision",
+      "then": "an opt-in command (`mvn -Pcoverage-dual -DskipITs=false clean verify`) wires a Failsafe-side JaCoCo agent and two report-aggregate executions that write distinct unit (jacoco-unit/, from **/jacoco.exec) and launcher-integration (jacoco-it/, from **/jacoco-it.exec) aggregate line reports over backend source paths, without touching the per-module floor reports"
+    },
+    {
+      "id": "C2",
+      "given": "a backend line covered only through a launcher *IT",
+      "then": "the integration report shows the line covered while the unit report shows it missed, and scripts/coverage-compare.mjs classifies it integration-only (and symmetrically a unit-only line unit-only)"
+    },
+    {
+      "id": "C3",
+      "given": "TESTING.md",
+      "then": "it explains how to reproduce and compare the two reports (the profile command, both report paths, the compare invocation) and states the exclusions and limitations (ITs must run, not a gate, floor reports unchanged, non-reactor runs unsupported)"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}

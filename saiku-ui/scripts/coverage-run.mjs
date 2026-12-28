@@ -1,9 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { assertCleanWorktree, porcelainStatus } from './worktree-state.mjs';
 
-const mode = process.argv[2];
-if (!['unit', 'browser', 'all'].includes(mode)) {
+const invokedDirectly =
+	process.argv[1] && resolve(process.argv[1]) === new URL(import.meta.url).pathname;
+const mode = invokedDirectly ? process.argv[2] : undefined;
+
+if (invokedDirectly && !['unit', 'browser', 'all'].includes(mode)) {
 	throw new Error('Usage: node scripts/coverage-run.mjs unit|browser|all');
 }
 
@@ -17,13 +21,21 @@ function run(command, args, env = {}) {
 	if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
-const revision = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' });
-if (revision.status !== 0) throw new Error('Cannot determine source revision');
-const sha = revision.stdout.trim();
+/**
+ * Provenance gate (saiku#2631): a suite is recorded only against a clean
+ * saiku-ui worktree. The revision string alone cannot see a source edit —
+ * `git rev-parse HEAD` is unchanged by one — so each suite is gated before it
+ * runs and again after it completes, before any provenance.json is written.
+ * The check covers tracked edits and new untracked source files alike.
+ */
+export function requireCleanWorktree(phase) {
+	assertCleanWorktree(porcelainStatus(), phase);
+}
 
 async function provenance(suite, command) {
 	const directory = join('coverage', suite);
 	await mkdir(directory, { recursive: true });
+	const sha = revision();
 	await writeFile(
 		join(directory, 'provenance.json'),
 		JSON.stringify(
@@ -34,26 +46,40 @@ async function provenance(suite, command) {
 	);
 }
 
-if (mode === 'unit' || mode === 'all') {
-	const command =
-		'npx vitest run --coverage --coverage.provider=v8 --coverage.reporter=lcov --coverage.reportsDirectory=coverage/unit';
-	run('npx', [
-		'vitest',
-		'run',
-		'--coverage',
-		'--coverage.provider=v8',
-		'--coverage.reporter=lcov',
-		'--coverage.reportsDirectory=coverage/unit'
-	]);
-	await provenance('unit', command);
+function revision() {
+	const result = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' });
+	if (result.status !== 0) throw new Error('Cannot determine source revision');
+	return result.stdout.trim();
 }
-if (mode === 'browser' || mode === 'all') {
-	const command =
-		'npm run build:app -- --sourcemap && npx playwright test && node scripts/browser-coverage.mjs';
-	await rm(join('coverage', 'browser'), { recursive: true, force: true });
-	run('npm', ['run', 'build:app', '--', '--sourcemap']);
-	run('npx', ['playwright', 'test'], { SAIKU_COVERAGE: '1' });
-	run('node', ['scripts/browser-coverage.mjs']);
-	await provenance('browser', command);
+
+async function main() {
+	if (mode === 'unit' || mode === 'all') {
+		const command =
+			'npx vitest run --coverage --coverage.provider=v8 --coverage.reporter=lcov --coverage.reportsDirectory=coverage/unit';
+		requireCleanWorktree('before the unit coverage suite');
+		run('npx', [
+			'vitest',
+			'run',
+			'--coverage',
+			'--coverage.provider=v8',
+			'--coverage.reporter=lcov',
+			'--coverage.reportsDirectory=coverage/unit'
+		]);
+		requireCleanWorktree('after the unit coverage suite');
+		await provenance('unit', command);
+	}
+	if (mode === 'browser' || mode === 'all') {
+		const command =
+			'npm run build:app -- --sourcemap && npx playwright test && node scripts/browser-coverage.mjs';
+		requireCleanWorktree('before the browser coverage suite');
+		await rm(join('coverage', 'browser'), { recursive: true, force: true });
+		run('npm', ['run', 'build:app', '--', '--sourcemap']);
+		run('npx', ['playwright', 'test'], { SAIKU_COVERAGE: '1' });
+		run('node', ['scripts/browser-coverage.mjs']);
+		requireCleanWorktree('after the browser coverage suite');
+		await provenance('browser', command);
+	}
+	if (mode === 'all') run('node', ['scripts/compare-coverage.mjs']);
 }
-if (mode === 'all') run('node', ['scripts/compare-coverage.mjs']);
+
+if (invokedDirectly) await main();

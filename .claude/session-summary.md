@@ -75,12 +75,69 @@ pushed down; normal sessions append and the history stays useful.
 
 ## Log
 
+## 2026-11-30 — feature/1428-model-ide-branch-preview — PR #2630 review rework
+**Was doing:** exposed the model-diff record helpers in JSON with a response serialization test, kept Compare available on a saved file, and synced the saved pane after Save. UI check, 2,740 Vitest tests, lint, build and TypeScript compilation passed locally.
+**Now:** check PR #2630 CI for the Java response test and the two Compare browser paths after the push.
+**Watch out:** this host has no Java or Maven executable; Chromium cannot launch because `libglib-2.0.so.0` is missing, so those tests need CI verification.
+**Refs:** #1428, PR #2630
+
+## 2026-11-29 — feature/1428-model-ide-branch-preview — PR #2630 UI CI rework
+**Was doing:** gave the Monaco diff host a definite height, fixed the Model IDE's startup URL/selection race, and strengthened the Playwright compare and Ossie completion checks. UI check, 2,740 Vitest tests, lint and build pass locally.
+**Now:** check PR #2630's `ui` CI job after the rework push, especially the seven Model IDE browser tests.
+**Watch out:** local Chromium cannot launch because `libglib-2.0.so.0` and other browser libraries are missing; the focused Playwright run stops before any test executes.
+**Refs:** #1428, PR #2630
+
+## 2026-11-26 — feature/1428-model-ide-branch-preview — Model IDE branch preview
+**Was doing:** wired the Model IDE's remaining #1428 slice: "Preview changes" diffs the edited buffer against the saved copy via the existing `POST /rest/saiku/admin/model/diff` endpoint (no backend change — its `content` sides were built for this), rendered as new/removed/renamed cubes + broken references; "Compare" swaps in a side-by-side Monaco diff (`MonacoDiffEditor.svelte`); retired the old Admin › Schemas upload modal with a deprecation banner pointing at the IDE. New pure modules `branchPreview.ts` + `modelDiff.ts` with Vitest coverage; mocked-backend e2e added for preview/compare (NOT run locally — Chromium cannot launch here, no `libglib-2.0.so.0` and no root).
+**Now:** open PR against development; watch the `ui` CI job for the new browser tests, and the `spec-first` detect (no spec shipped — issue 1428 predates the acceptance cutoff 2181, same as PRs #2061/#2490).
+**Watch out:** a reviewer may want the issue's original overlay shape (`POST /admin/model-ide/preview` with a temporary saiku-home) instead of the diff-endpoint approach; the PR body explains why the diff service answers the same acceptance criterion without a second home or live-connection churn.
+**Refs:** #1428, #1434
+
+## 2026-11-30 — feature/e2e-ossie-refresh-flake-2632 — PR #2633 opened, flaky model-ide e2e root-caused and fixed
+**Was doing:** shipped. Root cause of the #2632 flake was not the test's timing: `onMount` read the `?open` deep-link only after `loadAll()` resolved, so a selection made while the load was in flight (the e2e's click) was replayed after the load — a second `/discover/…/ossie-model` request, hence `modelRequests ['A','A','B','A']`. Fixed by capturing the param before the first await; spec-first in `acceptance/2632/` (red on base, green on head); e2e passes `--repeat-each=20`.
+**Now:** nothing pending — wait for CI/review on PR #2633.
+**Watch out:** the failing run's error (`toEqual` on `modelRequests`) pointed away from the issue's own hypothesis ("asserts before the catalogue refresh lands"); reproduce locally before trusting it. Also: `npm install-scripts approve esbuild core-js` is needed before any build on this host (npm 11 allowScripts blocks their postinstalls), and the Playwright browser needs `LD_LIBRARY_PATH` + `FONTCONFIG_FILE` pointing at user-extracted Debian libs (no sudo here).
+**Refs:** saiku#2632, PR #2633, `saiku-ui/src/routes/admin/model-ide/+page.svelte`, `acceptance/2632/`.
+
+## 2026-11-25 — feature/2459-ci-secret-lifecycle-gate — PR #2494 base conflict rework
+**Was doing:** merged current development into the PR branch, retaining both sides of the corrections and session entries; the credential gate remains unchanged.
+**Now:** check PR #2494 CI after the push, especially the Python scripts and acceptance gate.
+**Watch out:** local Maven verify stops before compilation because GitHub Packages returns 401 for Mondrian and olap4j; the Python and acceptance suites pass.
+**Refs:** #2459, PR #2494
+
+## 2026-11-25 — feature/2459-ci-secret-lifecycle-gate — PR #2494 review rework
+**Was doing:** merged development and restored detection of non-redirect credential writes, PR-tree switches, and npm config writes with regression fixtures.
+**Now:** check PR #2494 CI on the pushed head; the Python suite and acceptance command pass locally.
+**Refs:** #2459, PR #2494
+
+## 2026-11-25 — feature/2547-redact-connection-error-logs — PR #2594 base merge
+**Was doing:** merged current development into the existing PR branch and retained its earlier redaction fixes and tests.
+**Now:** check PR #2594 CI after the push, especially the Maven suites and acceptance spec.
+**Watch out:** local dependency resolution stops at GitHub Packages HTTP 401.
+**Refs:** #2547, PR #2594
+
+## 2026-11-25 — feature/2599-sql-workbench-scroll-ds-info — PR #2609 overlap rework
+**Was doing:** merged current development, kept #2610's scroll implementation and test, removed this PR's duplicate scroll code and test, and retained datasource info, table-list, and topbar coverage.
+**Now:** check PR #2609 CI after the push, especially Java compilation and the focused SQL workbench browser tests.
+**Watch out:** local Maven stops before compilation on GitHub Packages 401; Chromium lacks `libglib-2.0.so.0` here. UI check, 2,732 Vitest tests, lint, build, and Java Spotless pass.
+**Refs:** #2599, PR #2609, PR #2610
+
 ## 2026-11-25 — feature/share-bind-content-2536 — PR #2565 CI fixture rework
 **Was doing:** wired valid share-token store records into the older dashboard and notebook resource tests after CI reported 409 instead of their expected 200/404 responses.
 **Now:** check PR #2565 CI on the pushed head for the Java tests and Docker image job.
 **Watch out:** local Maven stops before compilation on GitHub Packages 401; the previous Docker job hit Maven Central 429 while downloading the telemetry agent.
 **Refs:** #2536, PR #2565
 
+## 2026-11-24 — fix/2541-named-set-expression-validation — PR #2593 review rework
+**Was doing:** closed the named-set name injection and hierarchy-navigation PII gaps, corrected acceptance C3 to use seeded FoodMart, and added regression tests.
+**Now:** check PR #2593 CI after the rework push, especially acceptance C3 and `AiSchemaConverterTest`.
+**Watch out:** local Maven tests stop before compilation: GitHub Packages returns 401 for Mondrian and olap4j; Spotless and static checks pass.
+**Refs:** #2541, PR #2593
+
+## 2026-11-24 — feature/2459-ci-secret-lifecycle-gate — trusted checkout rework
+**Was doing:** tightened PR #2494's trusted-base detection to require the base SHA as the full checkout ref and added regression fixtures for comment, path-only, and checkout-action cases.
+**Now:** check PR #2494 CI after the push; the Python script suite and acceptance check pass locally.
+**Refs:** #2459, #2494
 ## 2026-11-24 — feature/2535-rest-body-size-limits — PR #2566 review rework
 **Was doing:** formatted the REST body filter test and corrected the operator guide; local Spotless, licence, and static acceptance checks pass. Maven service/web tests stop at GitHub Packages 401 before compilation.
 **Now:** check PR #2566 CI on the rework commit for the full build and Java tests.
@@ -280,3 +337,12 @@ the tree first.
 **Was doing:** added `acceptance/2543` to prove the OAuth audience, explicit role mapping, and session-context requirements that the existing PR implements. The command spec passes on the PR head and fails on the current development base; there is no merge conflict.
 **Now:** check CI after the push. Local focused Maven tests stopped before compilation because GitHub Packages returned 401 for private Mondrian and olap4j artifacts.
 **Refs:** #2543, #2574
+
+## 2026-11-24 — feature/2459-ci-secret-lifecycle-gate — PR #2494 review rework
+**Was doing:** covered scalar `on: pull_request`, `github.token`, `permissions: write-all`, explicit Maven settings paths, and `.npmrc` in the credential-lifecycle gate, with fixtures for each review case. The latest development tip merged cleanly in a dry run, so no base merge was needed.
+**Now:** check PR #2494 CI after the push. The Python script suite and acceptance spec passed locally.
+**Refs:** #2459, #2494
+## 2026-11-24 — feature/2599-sql-workbench-scroll-ds-info — PR #2609 CI rework
+**Was doing:** fixed the SQL result grid's flex shrink so the page reaches its pager, bounded the grid's own scrolling to keep headers sticky, and strengthened the Playwright scroll assertions.
+**Now:** check PR #2609 CI after the push; local Chromium cannot launch because this host lacks `libglib-2.0.so.0`, and focused Maven tests stop at GitHub Packages 401 before compilation.
+**Refs:** #2599, #2609

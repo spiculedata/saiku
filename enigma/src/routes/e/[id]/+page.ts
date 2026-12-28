@@ -1,6 +1,6 @@
 import type { PageLoad } from './$types';
 import { error } from '@sveltejs/kit';
-import { base } from '$app/paths';
+import { base } from '$lib/paths';
 import type { EntityProfile } from '$lib/types';
 
 export const load: PageLoad = async ({ params, fetch }): Promise<EntityProfile> => {

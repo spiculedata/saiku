@@ -6,7 +6,7 @@
     <parent>
         <groupId>org.saikuanalytics</groupId>
         <artifactId>saiku</artifactId>
-        <version>4.10.0</version>
+        <version>4.11.0</version>
     </parent>
 
     <artifactId>saiku-launcher</artifactId>
@@ -15,7 +15,7 @@
     <description>Executable Saiku distribution: Picocli CLI + embedded Jetty serving the Saiku webapp.</description>
 
     <properties>
-        <jetty.version>12.1.14</jetty.version>
+        <jetty.version>12.1.15</jetty.version>
         <picocli.version>4.7.7</picocli.version>
         <maven.compiler.release>21</maven.compiler.release>
         <!-- Default: skip launcher ITs so a bare local `mvn verify` stays fast.
@@ -328,6 +328,101 @@
                         <configuration>
                             <skipITs>false</skipITs>
                         </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+
+        <!-- saiku#2231: opt-in split coverage. Activate with
+             `mvn -Pcoverage-dual -DskipITs=false clean verify` from the reactor
+             root. Keeps the launcher's Failsafe IT execution data in a separate
+             file from the Surefire unit-test data and writes two aggregate
+             line reports over the backend classes visible from this module
+             (saiku-service, saiku-web, saiku-webapp, saiku-sql, saiku-launcher):
+
+               target/site/jacoco-unit/   Surefire (unit) execution data only
+               target/site/jacoco-it/     Failsafe (launcher *IT) data only
+
+             scripts/coverage-compare.mjs then diffs the two jacoco.xml files
+             per source line. The per-module floor reports
+             (target/site/jacoco/) and scripts/check-coverage.sh are untouched
+             and keep gating CI. -->
+        <profile>
+            <id>coverage-dual</id>
+            <dependencies>
+                <!-- report-aggregate collects class and source files only from
+                     compile/runtime/provided dependencies (JaCoCo
+                     AggregateReportMojo), and a war dependency exposes none of
+                     its WEB-INF/lib jars. This provided-scoped dependency puts
+                     saiku-web's REST-layer classes — which the ITs exercise
+                     through the embedded webapp — inside the launcher's
+                     reportable set. Provided keeps it out of the shaded
+                     fat-JAR and out of the default build entirely. -->
+                <dependency>
+                    <groupId>org.saikuanalytics</groupId>
+                    <artifactId>saiku-web</artifactId>
+                    <version>${project.version}</version>
+                    <scope>provided</scope>
+                </dependency>
+            </dependencies>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.jacoco</groupId>
+                        <artifactId>jacoco-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <!-- Runs at pre-integration-test, after every
+                                     Surefire fork has gone: the Failsafe JVM's
+                                     @{argLine} therefore resolves to the IT
+                                     agent, and IT execution data lands in
+                                     target/jacoco-it.exec, separate from
+                                     Surefire's target/jacoco.exec. -->
+                                <id>jacoco-prepare-agent-it</id>
+                                <goals>
+                                    <goal>prepare-agent-integration</goal>
+                                </goals>
+                            </execution>
+                            <execution>
+                                <id>jacoco-report-aggregate-unit</id>
+                                <phase>verify</phase>
+                                <goals>
+                                    <goal>report-aggregate</goal>
+                                </goals>
+                                <configuration>
+                                    <dataFileIncludes>
+                                        <dataFileInclude>**/jacoco.exec</dataFileInclude>
+                                    </dataFileIncludes>
+                                    <outputDirectory>${project.build.directory}/site/jacoco-unit</outputDirectory>
+                                    <title>saiku backend - unit (Surefire) line coverage</title>
+                                    <!-- Same guard as the root pom's module-local
+                                         report: copy-war stages saiku.war under
+                                         target/classes/webapp before verify. -->
+                                    <excludes>
+                                        <exclude>**/*.war</exclude>
+                                        <exclude>**/*.jar</exclude>
+                                    </excludes>
+                                </configuration>
+                            </execution>
+                            <execution>
+                                <id>jacoco-report-aggregate-it</id>
+                                <phase>verify</phase>
+                                <goals>
+                                    <goal>report-aggregate</goal>
+                                </goals>
+                                <configuration>
+                                    <dataFileIncludes>
+                                        <dataFileInclude>**/jacoco-it.exec</dataFileInclude>
+                                    </dataFileIncludes>
+                                    <outputDirectory>${project.build.directory}/site/jacoco-it</outputDirectory>
+                                    <title>saiku backend - launcher integration (Failsafe *IT) line coverage</title>
+                                    <excludes>
+                                        <exclude>**/*.war</exclude>
+                                        <exclude>**/*.jar</exclude>
+                                    </excludes>
+                                </configuration>
+                            </execution>
+                        </executions>
                     </plugin>
                 </plugins>
             </build>

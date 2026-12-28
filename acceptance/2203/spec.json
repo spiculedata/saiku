@@ -1,0 +1,19 @@
+{
+  "issue": 2203,
+  "title": "The Java quality report treats a declared coverage floor with no JaCoCo data as unmeasured, not as a pass",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a module with Surefire XML but no target/site/jacoco/jacoco.csv and a declared coverage floor",
+      "then": "the report classifies the module as not measured, adds a coverage note naming the missing jacoco.csv, and the verdict discloses the incomplete signal"
+    },
+    {
+      "id": "C2",
+      "given": "the same fixture under --strict",
+      "then": "an unmeasured declared signal is a failure: --strict exits nonzero, while a module whose JaCoCo CSV is present and above its floor still passes"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}

@@ -1,0 +1,29 @@
+{
+  "issue": 2301,
+  "title": "The dependabot-automerge CLI entry point is exercised as a subprocess: eligible, ineligible and malformed inputs are verified at the workflow boundary",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "the CLI run as a subprocess with PR_TITLE, PR_LABELS and PR_FILES_FILE describing an eligible single-package patch bump",
+      "then": "it exits 0, prints eligible=true and appends eligible=true to GITHUB_OUTPUT"
+    },
+    {
+      "id": "C2",
+      "given": "the CLI run as a subprocess with an ineligible bump (a major) that still passes the classifiers",
+      "then": "it exits 0 and reports eligible=false in its stdout and in GITHUB_OUTPUT"
+    },
+    {
+      "id": "C3",
+      "given": "the CLI run as a subprocess with malformed PR_FILES_FILE input",
+      "then": "it exits non-zero and writes no eligible result to GITHUB_OUTPUT"
+    },
+    {
+      "id": "C4",
+      "given": "node --test .github/scripts/dependabot-automerge.test.mjs",
+      "then": "the suite passes and carries subprocess tests of the CLI's GITHUB_OUTPUT wiring (red on base: before #2301 the tests import only the pure classifiers)"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 120
+}

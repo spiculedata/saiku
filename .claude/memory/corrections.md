@@ -17,6 +17,41 @@ A promoted entry has the same shape plus `**Status:** promoted`, `**Supersedes:*
 
 ---
 
+## 2026-11-30 — Model diff: verify the JSON that Jackson actually emits
+When UI code uses helper methods on Java records, annotate those methods for JSON output or derive their values from record components. Serialize a real response in a Java test and check every UI field.
+**Why:** Jackson serializes record components, but ordinary helper methods such as `path()` and `describe()` are absent from the response even when UI mocks include them.
+**Source:** PR #2630 review of #1428
+
+## 2026-11-30 — Feature toggles: persist and load the same grant schema
+When saving feature grants, round-trip the JSON through a new registry instance. Treat an existing unreadable or malformed config as denied for non-admins, and serialize each admin read-modify-write with its audit entry.
+**Why:** A mismatched writer and loader silently reopened restricted features; a corrupt file did the same, and concurrent updates could overwrite each other or stall on an unreleased audit lock.
+**Source:** PR #2619 review of #2618
+
+## 2026-11-25 — CI credential gate: track non-redirect credential writes
+When tracking credential files by path, include `tee`, in-place edits, and script writes that name `settings.xml` or `.npmrc`; keep explicit custom paths so later Maven `-s` and `rm` steps are modeled.
+**Why:** redirect-only tracking let a later PR-controlled build read a token written by common commands while the gate reported no finding.
+**Source:** PR #2494 review of #2459
+
+## 2026-11-25 — SQL workbench: reconcile separately merged issue criteria
+Before updating a PR that spans several acceptance criteria, check whether another PR has already landed one of them. For #2599, preserve #2610's C1 scroll implementation on `development` and keep #2609 focused on its remaining datasource work.
+**Why:** carrying both scroll implementations through a base merge creates conflicting containers and duplicate browser coverage.
+**Source:** PR #2609 maintainer feedback; merged PR #2610
+
+## 2026-11-24 — AI named sets: validate names and reachable PII levels
+Treat both `namedSets[].name` and `expression` as untrusted MDX inputs. Validate names as identifiers before writing `WITH SET`; reject references to a hierarchy containing a PII level, since navigation can reach that level without naming it literally. Reject string-to-MDX functions that hide references in quoted text.
+**Why:** a name could inject a calculated `MEMBER` even after expression validation, while hierarchy navigation and `StrToSet` bypassed literal level matching.
+**Source:** PR #2593 review of #2541
+
+## 2026-11-24 — CI security gates: test ordinary workflow and credential spellings
+When a gate parses GitHub Actions, cover scalar and mapping `on:` triggers, both `secrets.GITHUB_TOKEN` and `github.token`, `permissions: write-all`, and credential files supplied through tool flags or `.npmrc`.
+**Why:** a gate that recognizes only one valid spelling can pass while an equivalent credential-bearing PR build runs.
+**Source:** PR #2494 reviews of the #2459 credential-lifecycle gate
+
+## 2026-11-24 — Mondrian errors: redact parsed password values through the next field
+Mondrian's connection error writes parsed values without Saiku's connect-string quoting. Treat `JdbcPassword=` as a raw value ending at the next `; Key=` field boundary; spaces, `;` without a following key, `&`, and quotes can all be part of the password.
+**Why:** stopping at the first whitespace or punctuation leaks the remainder of a supported password.
+**Source:** PR #2594 review of #2547
+
 ## 2026-11-24 — Model IDE: exercise the page's buffer and completion paths
 Use one buffer-key function at every page read and write site, and only offer live Ossie completions for the currently selected datasource. Test the actual editor-to-upload path and datasource switches, including late model responses.
 **Why:** a self-contained key helper test can pass while the page uploads stale XML, and a shared completion catalogue can show another datasource's names.

@@ -8,6 +8,7 @@ package org.saiku.service.sqlworkbench;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
@@ -27,9 +28,11 @@ import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.saiku.datasources.connection.ISaikuConnection;
 import org.saiku.datasources.datasource.SaikuDatasource;
 import org.saiku.service.datasource.DatasourceService;
 import org.saiku.service.schema.generate.session.SchemaGenOrchestrator;
+import org.saiku.service.user.UserService;
 
 /**
  * Tests {@link SqlWorkbenchService} against a real H2 in-memory database. The JDBC-URL resolution
@@ -201,6 +204,22 @@ public class SqlWorkbenchServiceTest {
         // the rejected INSERT that ran first.
         List<SqlWorkbenchAuditEntry> audited = auditLog.recent(10, 0, null);
         assertEquals(SqlWorkbenchAuditEntry.OUTCOME_REJECTED, audited.get(1).outcome);
+    }
+
+    @Test
+    public void unparseableWrites_keepReadOnlyViolationAndRejectedAudit() {
+        for (String sql : List.of(
+                "CREATE TABLE copied_customer (id INT)",
+                "INSERT INTO customer (id) VALUES (3) ON CONFLICT (id) DO NOTHING")) {
+            SqlWorkbenchException ex = assertThrows(
+                    SqlWorkbenchException.class,
+                    () -> service.execute("alice", sqlExecRoles, DATA_SOURCE_ID, sql, null));
+            assertEquals(SqlWorkbenchException.Code.READ_ONLY_VIOLATION, ex.getCode());
+            assertTrue(ex.getMessage().contains("Only read-only queries"));
+        }
+        List<SqlWorkbenchAuditEntry> audited = auditLog.recent(10, 0, null);
+        assertEquals(2, audited.size());
+        assertTrue(audited.stream().allMatch(entry -> SqlWorkbenchAuditEntry.OUTCOME_REJECTED.equals(entry.outcome)));
     }
 
     @Test
@@ -417,6 +436,288 @@ public class SqlWorkbenchServiceTest {
     }
 
     /**
+     * saiku#2532 — a security-enabled datasource whose OLAP-side decision the workbench cannot
+     * reproduce is refused BEFORE a JDBC connection is opened, with the same unknown-datasource
+     * answer as a datasource that does not exist (never a distinguishable "exists but denied").
+     * Covers one2one and passthrough: the connection path would deny a caller with no Mondrian
+     * role / no warehouse credentials — but the workbench opens raw JDBC with the stored
+     * credentials, so over SQL the denial would never fire.
+     */
+    @Test
+    public void execute_refusesOne2OneAndPassthroughSecurityEnabledDatasources() {
+        for (String securityType : new String[] {
+            ISaikuConnection.SECURITY_TYPE_SPRING2MONDRIAN_VALUE, ISaikuConnection.SECURITY_TYPE_PASSTHROUGH_VALUE
+        }) {
+            java.util.Properties props = new java.util.Properties();
+            props.setProperty(ISaikuConnection.SECURITY_ENABLED_KEY, "true");
+            props.setProperty(ISaikuConnection.SECURITY_TYPE_KEY, securityType);
+            SaikuDatasource secured = new SaikuDatasource("secured-ds", SaikuDatasource.Type.OLAP, props);
+            List<String> openedFor = new ArrayList<>();
+            SqlWorkbenchService securedService = new SqlWorkbenchService(
+                    id -> {
+                        openedFor.add(id);
+                        return DriverManager.getConnection(JDBC_URL, "sa", "");
+                    },
+                    new StubDatasourceService("secured-ds") {
+                        @Override
+                        public SaikuDatasource getDatasource(String datasourceName) {
+                            return "secured-ds".equals(datasourceName) ? secured : null;
+                        }
+
+                        @Override
+                        public Map<String, SaikuDatasource> getDatasources(String[] roles) {
+                            // The shared visibility filter leaves one2one/passthrough visible —
+                            // over OLAP the connection path denies. Mirrors that exactly.
+                            return Map.of("secured-ds", secured);
+                        }
+                    },
+                    auditLog);
+
+            SqlWorkbenchException ex = assertThrows(
+                    SqlWorkbenchException.class,
+                    () -> securedService.execute("alice", sqlExecRoles, "secured-ds", "SELECT 1", null));
+            assertEquals(securityType, SqlWorkbenchException.Code.UNKNOWN_DATASOURCE, ex.getCode());
+            assertTrue(openedFor.isEmpty());
+            assertEquals(
+                    SqlWorkbenchAuditEntry.OUTCOME_ERROR,
+                    auditLog.recent(1, 0, null).get(0).outcome);
+        }
+    }
+
+    /** saiku#2532 — an unrecognised security.type applies no role at all: refused, fail-closed. */
+    @Test
+    public void execute_refusesSecurityEnabledDatasourceWithUnrecognisedSecurityType() {
+        java.util.Properties props = new java.util.Properties();
+        props.setProperty(ISaikuConnection.SECURITY_ENABLED_KEY, "true");
+        props.setProperty(ISaikuConnection.SECURITY_TYPE_KEY, "something-else");
+        SaikuDatasource secured = new SaikuDatasource("secured-ds", SaikuDatasource.Type.OLAP, props);
+        SqlWorkbenchService securedService = new SqlWorkbenchService(
+                id -> DriverManager.getConnection(JDBC_URL, "sa", ""),
+                new StubDatasourceService("secured-ds") {
+                    @Override
+                    public SaikuDatasource getDatasource(String datasourceName) {
+                        return "secured-ds".equals(datasourceName) ? secured : null;
+                    }
+
+                    @Override
+                    public Map<String, SaikuDatasource> getDatasources(String[] roles) {
+                        return Map.of("secured-ds", secured);
+                    }
+                },
+                auditLog);
+
+        SqlWorkbenchException ex = assertThrows(
+                SqlWorkbenchException.class,
+                () -> securedService.execute("alice", sqlExecRoles, "secured-ds", "SELECT 1", null));
+        assertEquals(SqlWorkbenchException.Code.UNKNOWN_DATASOURCE, ex.getCode());
+    }
+
+    /**
+     * saiku#2532/#2583 — a lookup datasource is served only when the administrator has set the
+     * explicit raw-SQL grant ({@code security.sqlGrant=true}) AND the caller's own authorities map
+     * to at least one Mondrian role. Without the grant, even a caller the mapping admits is
+     * refused: a mapped Mondrian role's cube and member restrictions cannot be applied to raw SQL
+     * against the underlying tables (saiku#2583).
+     */
+    @Test
+    public void execute_servesLookupOnlyWithAnExplicitSqlGrantAndAMappedCallerRole() {
+        java.util.Properties mapped = new java.util.Properties();
+        mapped.setProperty(ISaikuConnection.SECURITY_ENABLED_KEY, "true");
+        mapped.setProperty(
+                ISaikuConnection.SECURITY_TYPE_KEY, ISaikuConnection.SECURITY_TYPE_SPRINGLOOKUPMONDRIAN_VALUE);
+        mapped.setProperty(ISaikuConnection.SECURITY_LOOKUP_KEY, "ROLE_SQL_EXEC=Sales;");
+        SaikuDatasource lookupDs = new SaikuDatasource("lookup-ds", SaikuDatasource.Type.OLAP, mapped);
+        DatasourceService lookupService = new StubDatasourceService("lookup-ds") {
+            @Override
+            public SaikuDatasource getDatasource(String datasourceName) {
+                return "lookup-ds".equals(datasourceName) ? lookupDs : null;
+            }
+
+            @Override
+            public Map<String, SaikuDatasource> getDatasources(String[] roles) {
+                return Map.of("lookup-ds", lookupDs);
+            }
+        };
+        SqlWorkbenchService service2 =
+                new SqlWorkbenchService(id -> DriverManager.getConnection(JDBC_URL, "sa", ""), lookupService, auditLog);
+
+        // No security.sqlGrant: even a caller the mapping admits is refused before a connection
+        // is opened — the mapping's Mondrian role cannot scope raw SQL (saiku#2583).
+        List<String> openedFor = new ArrayList<>();
+        SqlWorkbenchService denied = new SqlWorkbenchService(
+                id -> {
+                    openedFor.add(id);
+                    return DriverManager.getConnection(JDBC_URL, "sa", "");
+                },
+                lookupService,
+                auditLog);
+        SqlWorkbenchException ex = assertThrows(
+                SqlWorkbenchException.class,
+                () -> denied.execute("alice", sqlExecRoles, "lookup-ds", "SELECT 1", null));
+        assertEquals(SqlWorkbenchException.Code.UNKNOWN_DATASOURCE, ex.getCode());
+        assertTrue(openedFor.isEmpty());
+
+        // With the explicit raw-SQL grant, a caller whose authority maps to a Mondrian role is
+        // served...
+        lookupDs.getProperties().setProperty(ISaikuConnection.SECURITY_SQL_GRANT_KEY, "true");
+        assertEquals(
+                1,
+                service2.execute("alice", sqlExecRoles, "lookup-ds", "SELECT 1", null)
+                        .rowCount());
+
+        // ...but the grant does not widen the mapping: no mapped authority is still refused.
+        ex = assertThrows(
+                SqlWorkbenchException.class,
+                () -> service2.execute("alice", new String[] {"ROLE_OTHER"}, "lookup-ds", "SELECT 1", null));
+        assertEquals(SqlWorkbenchException.Code.UNKNOWN_DATASOURCE, ex.getCode());
+    }
+
+    /**
+     * saiku#2583 — the admin exemption covers the new lookup refusal too: a configured admin keeps
+     * workbench access to a lookup datasource even without {@code security.sqlGrant}, mirroring
+     * the connection path's {@code enforceRoleResolvedOrAdmin} exemption.
+     */
+    @Test
+    public void execute_adminKeepsLookupAccessWithoutTheExplicitSqlGrant() {
+        java.util.Properties mapped = new java.util.Properties();
+        mapped.setProperty(ISaikuConnection.SECURITY_ENABLED_KEY, "true");
+        mapped.setProperty(
+                ISaikuConnection.SECURITY_TYPE_KEY, ISaikuConnection.SECURITY_TYPE_SPRINGLOOKUPMONDRIAN_VALUE);
+        mapped.setProperty(ISaikuConnection.SECURITY_LOOKUP_KEY, "ROLE_SQL_EXEC=Sales;");
+        SaikuDatasource lookupDs = new SaikuDatasource("lookup-ds", SaikuDatasource.Type.OLAP, mapped);
+        DatasourceService lookupService = new StubDatasourceService("lookup-ds") {
+            @Override
+            public SaikuDatasource getDatasource(String datasourceName) {
+                return "lookup-ds".equals(datasourceName) ? lookupDs : null;
+            }
+
+            @Override
+            public Map<String, SaikuDatasource> getDatasources(String[] roles) {
+                return Map.of("lookup-ds", lookupDs);
+            }
+        };
+
+        UserService adminUser = new UserService();
+        adminUser.setAdminRoles(List.of("ROLE_ADMIN"));
+        SqlWorkbenchService admin =
+                new SqlWorkbenchService(id -> DriverManager.getConnection(JDBC_URL, "sa", ""), lookupService, auditLog);
+        admin.setUserService(adminUser);
+        assertEquals(
+                1,
+                admin.execute("root", new String[] {"ROLE_ADMIN"}, "lookup-ds", "SELECT 1", null)
+                        .rowCount());
+    }
+
+    /**
+     * saiku#2532 — the admin exemption mirrors the connection path: a configured admin keeps
+     * access to security-enabled one2one/passthrough datasources on the workbench, while the same
+     * roles without the admin list (or with no UserService wired) fail closed to non-admin.
+     */
+    @Test
+    public void execute_adminExemptionMirrorsTheConnectionPath_andFailsClosedWithoutAdminRoles() {
+        java.util.Properties props = new java.util.Properties();
+        props.setProperty(ISaikuConnection.SECURITY_ENABLED_KEY, "true");
+        props.setProperty(ISaikuConnection.SECURITY_TYPE_KEY, ISaikuConnection.SECURITY_TYPE_PASSTHROUGH_VALUE);
+        SaikuDatasource secured = new SaikuDatasource("secured-ds", SaikuDatasource.Type.OLAP, props);
+        DatasourceService securedService = new StubDatasourceService("secured-ds") {
+            @Override
+            public SaikuDatasource getDatasource(String datasourceName) {
+                return "secured-ds".equals(datasourceName) ? secured : null;
+            }
+
+            @Override
+            public Map<String, SaikuDatasource> getDatasources(String[] roles) {
+                return Map.of("secured-ds", secured);
+            }
+        };
+
+        UserService adminUser = new UserService();
+        adminUser.setAdminRoles(List.of("ROLE_ADMIN"));
+        SqlWorkbenchService admin = new SqlWorkbenchService(
+                id -> DriverManager.getConnection(JDBC_URL, "sa", ""), securedService, auditLog);
+        admin.setUserService(adminUser);
+        assertEquals(
+                1,
+                admin.execute("root", new String[] {"ROLE_ADMIN"}, "secured-ds", "SELECT 1", null)
+                        .rowCount());
+
+        // Same service, a non-admin caller: refused.
+        SqlWorkbenchException ex = assertThrows(
+                SqlWorkbenchException.class,
+                () -> admin.execute("alice", sqlExecRoles, "secured-ds", "SELECT 1", null));
+        assertEquals(SqlWorkbenchException.Code.UNKNOWN_DATASOURCE, ex.getCode());
+
+        // No UserService wired (headless/test wiring): admin roles unknown — fail closed to
+        // non-admin, so the admin role in the authorities alone is NOT enough.
+        SqlWorkbenchService noUserService = new SqlWorkbenchService(
+                id -> DriverManager.getConnection(JDBC_URL, "sa", ""), securedService, auditLog);
+        ex = assertThrows(
+                SqlWorkbenchException.class,
+                () -> noUserService.execute("root", new String[] {"ROLE_ADMIN"}, "secured-ds", "SELECT 1", null));
+        assertEquals(SqlWorkbenchException.Code.UNKNOWN_DATASOURCE, ex.getCode());
+    }
+
+    /**
+     * saiku#2532/#2583 — the picker applies the same decision as {@code execute}: a security-enabled
+     * datasource the workbench cannot serve is not offered to a non-admin, and a lookup datasource
+     * is offered only when the caller's roles map to a Mondrian role AND the datasource carries the
+     * explicit raw-SQL grant ({@code security.sqlGrant=true}).
+     */
+    @Test
+    public void listDatasources_omitsSecurityEnabledDatasourcesTheWorkbenchCannotServe() {
+        java.util.Properties one2one = new java.util.Properties();
+        one2one.setProperty(ISaikuConnection.SECURITY_ENABLED_KEY, "true");
+        one2one.setProperty(ISaikuConnection.SECURITY_TYPE_KEY, ISaikuConnection.SECURITY_TYPE_SPRING2MONDRIAN_VALUE);
+        SaikuDatasource one2oneDs = new SaikuDatasource("b-one2one", SaikuDatasource.Type.OLAP, one2one);
+
+        java.util.Properties mappedNoGrant = new java.util.Properties();
+        mappedNoGrant.setProperty(ISaikuConnection.SECURITY_ENABLED_KEY, "true");
+        mappedNoGrant.setProperty(
+                ISaikuConnection.SECURITY_TYPE_KEY, ISaikuConnection.SECURITY_TYPE_SPRINGLOOKUPMONDRIAN_VALUE);
+        mappedNoGrant.setProperty(ISaikuConnection.SECURITY_LOOKUP_KEY, "ROLE_SQL_EXEC=Sales");
+        SaikuDatasource lookupNoGrantDs = new SaikuDatasource("c-lookup", SaikuDatasource.Type.OLAP, mappedNoGrant);
+
+        java.util.Properties mappedGranted = new java.util.Properties(mappedNoGrant);
+        mappedGranted.setProperty(ISaikuConnection.SECURITY_SQL_GRANT_KEY, "true");
+        SaikuDatasource lookupGrantedDs =
+                new SaikuDatasource("d-lookup-granted", SaikuDatasource.Type.OLAP, mappedGranted);
+
+        SaikuDatasource plain = new SaikuDatasource("a-plain", SaikuDatasource.Type.OLAP, null);
+
+        DatasourceService mixed = new StubDatasourceService(DATA_SOURCE_ID) {
+            @Override
+            public Map<String, SaikuDatasource> getDatasources(String[] roles) {
+                Map<String, SaikuDatasource> all = new java.util.LinkedHashMap<>();
+                all.put(plain.getName(), plain);
+                all.put(one2oneDs.getName(), one2oneDs);
+                all.put(lookupNoGrantDs.getName(), lookupNoGrantDs);
+                all.put(lookupGrantedDs.getName(), lookupGrantedDs);
+                return all;
+            }
+        };
+
+        UserService adminUser = new UserService();
+        adminUser.setAdminRoles(List.of("ROLE_ADMIN"));
+
+        SqlWorkbenchService service2 =
+                new SqlWorkbenchService(id -> DriverManager.getConnection(JDBC_URL, "sa", ""), mixed, auditLog);
+
+        // Non-admin: the one2one datasource and the lookup without the raw-SQL grant are not
+        // offered; the granted lookup and the security-disabled one are (saiku#2583).
+        List<String> names = service2.listDatasources(sqlExecRoles).stream()
+                .map(SqlWorkbenchService.DatasourceView::name)
+                .toList();
+        assertEquals(List.of("a-plain", "d-lookup-granted"), names);
+
+        // Admin: everything is offered, mirroring the connection path's admin exemption.
+        service2.setUserService(adminUser);
+        names = service2.listDatasources(new String[] {"ROLE_ADMIN"}).stream()
+                .map(SqlWorkbenchService.DatasourceView::name)
+                .toList();
+        assertEquals(List.of("a-plain", "b-one2one", "c-lookup", "d-lookup-granted"), names);
+    }
+
+    /**
      * saiku#2522 — the guard validates one text and the service executes exactly that text, with
      * JDBC escape processing disabled: the recording connection sees the validated statement —
      * byte-for-byte the submission when there is nothing to strip, the comment-stripped text
@@ -514,6 +815,134 @@ public class SqlWorkbenchServiceTest {
         assertEquals(0, tableCount("T3"));
     }
 
+    /**
+     * saiku#2598 — a statement the guard cannot parse is a SYNTAX error (SQL_SYNTAX_ERROR), not a
+     * permission problem: the message carries the parse position and the refusal is still audited.
+     */
+    @Test
+    public void unparseableStatement_isRejectedAsSqlSyntaxError_notReadOnlyViolation() {
+        SqlWorkbenchException ex = assertThrows(
+                SqlWorkbenchException.class,
+                () -> service.execute("alice", sqlExecRoles, DATA_SOURCE_ID, "select * from 'account'", null));
+        assertEquals(SqlWorkbenchException.Code.SQL_SYNTAX_ERROR, ex.getCode());
+        assertTrue(ex.getMessage().contains("SQL syntax error"));
+        assertTrue(ex.getMessage().contains("Only read-only statements can be run"));
+        assertEquals(
+                SqlWorkbenchAuditEntry.OUTCOME_REJECTED,
+                auditLog.recent(1, 0, null).get(0).outcome);
+    }
+
+    /** saiku#2598 — an unterminated quote names the unterminated quote. */
+    @Test
+    public void unbalancedQuote_isRejectedAsSqlSyntaxError_withItsOwnMessage() {
+        SqlWorkbenchException ex = assertThrows(
+                SqlWorkbenchException.class,
+                () -> service.execute(
+                        "alice", sqlExecRoles, DATA_SOURCE_ID, "select * from account where name = 'o", null));
+        assertEquals(SqlWorkbenchException.Code.SQL_SYNTAX_ERROR, ex.getCode());
+        assertTrue(ex.getMessage().contains("Unterminated string or identifier quote"));
+        assertEquals(
+                SqlWorkbenchAuditEntry.OUTCOME_REJECTED,
+                auditLog.recent(1, 0, null).get(0).outcome);
+    }
+
+    // saiku#2599 — the datasource info / table-list metadata surface.
+
+    @Test
+    public void describeDatasource_reportsTheTargetDatabaseAndSchema() {
+        SqlWorkbenchService.DatasourceInfo info = service.describeDatasource(sqlExecRoles, DATA_SOURCE_ID);
+        assertEquals(DATA_SOURCE_ID, info.name());
+        assertEquals("H2", info.databaseProductName());
+        assertTrue(info.url().startsWith("jdbc:h2:"));
+        // The driver-reported URL is what we show (credential-free here), never the datasource's
+        // stored property text — and whatever it is, it went through the redactor.
+        assertTrue(info.url().startsWith("jdbc:"));
+        assertFalse(info.url().toLowerCase(java.util.Locale.ROOT).contains("password"));
+    }
+
+    @Test
+    public void describeDatasource_redactsCredentialsFromTheReportedUrl() {
+        Connection lying = recordingConnection(
+                "jdbc:postgresql://warehouse:SecretPass123@db.internal:5432/foodmart?password=SecretPass123",
+                new ArrayList<>(),
+                false);
+        SqlWorkbenchService redaction =
+                new SqlWorkbenchService(id -> lying, new StubDatasourceService(DATA_SOURCE_ID), auditLog);
+
+        SqlWorkbenchService.DatasourceInfo info = redaction.describeDatasource(sqlExecRoles, DATA_SOURCE_ID);
+        assertFalse("userinfo password must not survive", info.url().contains("SecretPass123"));
+        assertTrue("userinfo is replaced", info.url().contains("://***@"));
+        assertTrue("secret URL properties are replaced", info.url().contains("password=***"));
+    }
+
+    @Test
+    public void listTables_listsTheDefaultSchemaTablesSorted() {
+        List<String> tables = service.listTables(sqlExecRoles, DATA_SOURCE_ID);
+        assertTrue("the seeded table must be listed, got " + tables, tables.contains("CUSTOMER"));
+        List<String> sorted = new ArrayList<>(tables);
+        sorted.sort(String.CASE_INSENSITIVE_ORDER);
+        assertEquals("tables come back sorted case-insensitively", sorted, tables);
+    }
+
+    @Test
+    public void describeDatasource_refusesCallerWhoseRolesCannotSeeTheDatasource() {
+        assertRefusedWithoutOpeningConnection(
+                id -> DriverManager.getConnection(JDBC_URL, "sa", ""),
+                (scoped, roles) -> scoped.describeDatasource(roles, DATA_SOURCE_ID));
+    }
+
+    @Test
+    public void listTables_refusesCallerWhoseRolesCannotSeeTheDatasource() {
+        assertRefusedWithoutOpeningConnection(
+                id -> DriverManager.getConnection(JDBC_URL, "sa", ""),
+                (scoped, roles) -> scoped.listTables(roles, DATA_SOURCE_ID));
+    }
+
+    /** Shared body of the two entitlement refusals: UNKNOWN_DATASOURCE, no connection opened. */
+    private void assertRefusedWithoutOpeningConnection(
+            SchemaGenOrchestrator.ConnectionProvider provider,
+            java.util.function.BiFunction<SqlWorkbenchService, String[], Object> call) {
+        List<String> openedFor = new ArrayList<>();
+        SqlWorkbenchService scoped = new SqlWorkbenchService(
+                id -> {
+                    openedFor.add(id);
+                    return provider.get(id);
+                },
+                new StubDatasourceService(DATA_SOURCE_ID) {
+                    @Override
+                    public Map<String, SaikuDatasource> getDatasources(String[] roles) {
+                        // Simulates the role filter excluding everything for this caller.
+                        return Map.of();
+                    }
+                },
+                auditLog);
+
+        SqlWorkbenchException ex = assertThrows(SqlWorkbenchException.class, () -> call.apply(scoped, sqlExecRoles));
+        assertEquals(SqlWorkbenchException.Code.UNKNOWN_DATASOURCE, ex.getCode());
+        assertTrue("the datasource was never opened", openedFor.isEmpty());
+    }
+
+    @Test
+    public void redactUrl_redactsUserinfoAndSecretProperties_andLeavesPlainUrlsAlone() {
+        String plain = "jdbc:h2:file:/data/foodmart;IFEXISTS=TRUE";
+        assertEquals("a credential-free URL is untouched", plain, SqlWorkbenchService.redactUrl(plain));
+        assertEquals(
+                "jdbc:postgresql://***@db.internal:5432/foodmart",
+                SqlWorkbenchService.redactUrl("jdbc:postgresql://warehouse:hunter2@db.internal:5432/foodmart"));
+        assertEquals(
+                "jdbc:mysql://db.internal/foodmart;JdbcPassword=***;Catalog=FoodMart",
+                SqlWorkbenchService.redactUrl(
+                        "jdbc:mysql://db.internal/foodmart;JdbcPassword=hunter2;Catalog=FoodMart"));
+        assertEquals(
+                "jdbc:postgresql://db.internal/foodmart?password=***&ssl=true",
+                SqlWorkbenchService.redactUrl("jdbc:postgresql://db.internal/foodmart?password=hunter2&ssl=true"));
+        assertEquals(
+                "the Oracle thin credential form is redacted too",
+                "jdbc:oracle:thin:***/***@host:1521/orcl",
+                SqlWorkbenchService.redactUrl("jdbc:oracle:thin:scott/tiger@host:1521/orcl"));
+        assertNull(SqlWorkbenchService.redactUrl(null));
+    }
+
     // --- saiku#2550h: byte caps on materialised cells and the result as a whole ---
 
     @Test
@@ -564,7 +993,6 @@ public class SqlWorkbenchServiceTest {
         assertTrue(result.truncated());
         assertEquals(0, result.rowCount());
     }
-
     /** Rows in INFORMATION_SCHEMA.TABLES matching a table name (0 when it was never created). */
     private long tableCount(String tableName) {
         SqlWorkbenchService.SqlQueryResult result = service.execute(

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { base } from '$app/paths';
+	import { base } from '$lib/paths';
 	import type { Core, ElementDefinition, StylesheetJson } from 'cytoscape';
 	import type { OwnershipGraph } from '$lib/types';
 
