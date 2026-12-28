@@ -5,6 +5,21 @@ All notable changes to Saiku are documented here. This project follows
 
 ## Unreleased
 
+## 4.11.1 — 2026-12-28
+
+Re-ships 4.11.0. The 4.11.0 release published its npm embed packages and GitHub Packages jars, but its Docker image, GitHub release (JAR, dist zip, SBOMs, checksums) and docs changelog never published. The release job downloaded Chainguard's `chainctl` at "latest" while Chainguard's download servers were serving a binary that didn't match its checksum, and the job correctly refused it. **Use 4.11.1. Everything in the 4.11.0 notes below applies, including its upgrade notes.**
+
+### Fixed
+
+- **Release and Docker builds pin `chainctl` to 0.2.415** instead of downloading "latest", so a Chainguard mid-release can't break a release again.
+- **Creator Mode's level, member-filter and add-level selects have explicit accessible names** (saiku#2663), so screen readers announce "Level 1" and not the selected value.
+
+### Build and tests
+
+- The Maven build installs Node 24.22.3, matching the UI CI lane, and CI fails if they drift apart (saiku#2652).
+- New regression tests: Creator Mode widget interaction e2e (saiku#2663), guest tile queries omit session cookies (saiku#2653), and schema-canvas join auto-suggest (saiku#2666).
+- `actions/setup-node` 7.2.0.
+
 ## 4.11.0 — 2026-12-28
 
 A security and workbench release. It closes the remaining gaps from the November security review (SQL workbench datasource security, file-engine confinement, AI named-set injection, credential leaks in logs), makes the daily AI cost budget actually enforce, adds per-role feature toggles, and ships the Model IDE's branch preview. Every fix ships with an acceptance spec.

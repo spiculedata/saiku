@@ -419,6 +419,10 @@ jobs:
         uses: chainguard-dev/setup-chainctl@bfe7503a12660737d9d66d02d2610a399d804316 # v0.6.0
         with:
           identity: fbbcf169de06a8a11dfbde82fccf70cbba0524cd/cacad517cd803b2b
+          # Pinned: `latest` can briefly serve a binary that does not match its
+          # published checksum while Chainguard is mid-release (broke the v4.11.0
+          # docker job). Bump deliberately.
+          version: 0.2.415
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -616,7 +620,7 @@ jobs:
         with:
           ref: ${{ needs.guard.outputs.sha }}
       - name: Set up Node 24
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           # saiku#2530: no `cache: npm` — release.yml restores no Actions
@@ -688,7 +692,7 @@ jobs:
       id-token: write # npm --provenance mints an OIDC token for Sigstore (saiku#1992)
     steps:
       - name: Set up Node 24
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
