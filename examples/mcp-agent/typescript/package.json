@@ -8,7 +8,7 @@
     "start": "tsx agent.ts"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.88.0",
+    "@anthropic-ai/sdk": "^0.91.1",
     "@modelcontextprotocol/sdk": "^1.12.0"
   },
   "devDependencies": {

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { base } from '$app/paths';
+	import { base } from '$lib/paths';
 	import { goto, invalidateAll } from '$app/navigation';
 	import type { PageData } from './$types';
 	import { STATUS_META, PRIORITY_META, STATUS_ORDER, activityMeta } from '$lib/caseMeta';

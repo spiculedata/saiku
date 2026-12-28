@@ -1,0 +1,34 @@
+{
+  "issue": 2663,
+  "title": "A mocked-backend Playwright spec exercises <saiku-embed kind=\"creator\"> through the host-visible UI: context load picks the first level and measure, member/measure changes reach the preview request, a dashboard save sends the query first with the returned query path, the saved list refreshes and deletion reaches the intended object, and a failed authoring request shows an error and emits saiku:error",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "saiku-ui/e2e/creator-mode.spec.ts mounting <saiku-embed kind=\"creator\"> from the built embed bundle against the mocked authoring backend",
+      "then": "the spec asserts that context load pre-selects the first visible level (with all members) and the first measure, and that the host page receives the saiku:load announcement"
+    },
+    {
+      "id": "C2",
+      "given": "the creator's rows and measures pickers",
+      "then": "the spec asserts that changing a row member and adding a measure reaches the /preview request: the ROWS hierarchy carries the narrowed member selection and the details carry both measures, with the embed token in the header and never in the URL"
+    },
+    {
+      "id": "C3",
+      "given": "the save-dashboard flow",
+      "then": "the spec asserts the query save reaches the server first and the dashboard save then carries the query path the server returned (kind reference), and the notice names the returned dashboard path"
+    },
+    {
+      "id": "C4",
+      "given": "the saved-object list",
+      "then": "the spec asserts the list re-fetches after a save, and that deleting an object sends DELETE addressed to that object's name and the list no longer shows it"
+    },
+    {
+      "id": "C5",
+      "given": "an authoring request that fails",
+      "then": "the spec asserts the widget displays the user-visible error message and re-dispatches saiku:error with that message to the host page"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 30
+}

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { base } from '$app/paths';
+	import { base } from '$lib/paths';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
