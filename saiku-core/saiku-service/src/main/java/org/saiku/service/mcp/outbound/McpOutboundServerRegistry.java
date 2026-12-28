@@ -156,6 +156,7 @@ public final class McpOutboundServerRegistry {
         }
         ArrayNode enabled = node.putArray("enabledTools");
         server.enabledTools().forEach(enabled::add);
+        node.put("preTrusted", server.preTrusted());
         return node;
     }
 

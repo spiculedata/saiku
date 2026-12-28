@@ -29,6 +29,8 @@ import org.saiku.service.olap.ai.AiRequestJsonSchema;
 import org.saiku.service.olap.ai.AiSchema;
 import org.saiku.service.olap.ai.AiSchemaConverter;
 import org.saiku.service.olap.ai.KAnonymityFilter;
+import org.saiku.service.olap.ai.audit.AiAuditEntry;
+import org.saiku.service.olap.ai.audit.AiAuditLog;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -124,6 +126,21 @@ public class AiAskService {
      */
     private McpOutboundToolCatalog mcpOutbound;
 
+    /**
+     * saiku#2585: audit log for model-chosen outbound MCP calls — approve, decline and pre-trusted
+     * each write one entry carrying the tool, the server, the chain step and {@code modelChosen:
+     * true}. Optional (setter-injected, mirrors {@code McpResource}'s posture): null/unenabled means
+     * the calls still work, they just are not audited here (the /ai/ filter still audits the HTTP
+     * ask itself).
+     */
+    private AiAuditLog auditLog;
+
+    /**
+     * saiku#2585: parked model-chosen outbound calls awaiting user confirmation. Bounded + TTL'd —
+     * see {@link McpPendingCallStore}.
+     */
+    private final McpPendingCallStore<PendingMcpAsk> pendingMcpCalls = new McpPendingCallStore<>();
+
     public AiAskService(AiCubeMetadataService metadataService, NlAskProvider provider) {
         this(metadataService, provider, defaultMapper());
     }
@@ -175,6 +192,11 @@ public class AiAskService {
     /** Outbound MCP tool catalogue, or {@code null} if the operator hasn't configured any servers. */
     public McpOutboundToolCatalog mcpOutbound() {
         return mcpOutbound;
+    }
+
+    /** Spring setter — wired to {@code aiAuditLog} in {@code saiku-beans.xml} (saiku#2585). */
+    public void setAuditLog(AiAuditLog auditLog) {
+        this.auditLog = auditLog;
     }
 
     /** Spring setter — wired to {@code aiLlmEgressGuard} in {@code saiku-beans.xml}. */
@@ -333,6 +355,7 @@ public class AiAskService {
             SpaceAccess denial,
             McpToolCallSummary mcpToolCall,
             CertifiedQuery certifiedQuery,
+            McpPendingToolCall pendingMcpTool,
             int inputTokens,
             int outputTokens) {
 
@@ -361,6 +384,7 @@ public class AiAskService {
                     denial,
                     mcpToolCall,
                     certifiedQuery,
+                    null,
                     -1,
                     -1);
         }
@@ -405,6 +429,7 @@ public class AiAskService {
                     denial,
                     null,
                     null,
+                    null,
                     inputTokens,
                     outputTokens);
         }
@@ -420,7 +445,21 @@ public class AiAskService {
                 AiEmailDraft emailDraft,
                 String model,
                 SpaceAccess denial) {
-            this(kind, degraded, reason, request, insight, viewChange, emailDraft, model, denial, null, null, -1, -1);
+            this(
+                    kind,
+                    degraded,
+                    reason,
+                    request,
+                    insight,
+                    viewChange,
+                    emailDraft,
+                    model,
+                    denial,
+                    null,
+                    null,
+                    null,
+                    -1,
+                    -1);
         }
 
         /** Total provider-reported tokens for this turn; {@code 0} when nothing was reported. */
@@ -447,7 +486,15 @@ public class AiAskService {
              * chain by itself (a step cap or a later terminal tool does). Carries no {@link #request}
              * / {@link #insight} / etc — see {@link #mcpToolCall} instead.
              */
-            MCP_TOOL_CALL
+            MCP_TOOL_CALL,
+            /**
+             * saiku#2585: the model chose an outbound MCP tool whose server is NOT pre-trusted, so
+             * the call is parked pending user confirmation — {@link #pendingMcpTool()} names the
+             * tool, server, arguments and chain step, and NOTHING has been sent yet. Terminal for
+             * the HTTP turn that produced it; {@code POST /ai/ask/mcp/{pendingId}/approve} executes
+             * the call and resumes the chain, {@code .../decline} stops it for good.
+             */
+            MCP_TOOL_PENDING
         }
 
         public static AskOutcome ok(AiQueryRequest request, String model) {
@@ -485,6 +532,29 @@ public class AiAskService {
         public static AskOutcome okMcpToolCall(McpToolCallSummary mcpToolCall, String model) {
             return new AskOutcome(
                     Kind.MCP_TOOL_CALL, false, null, null, null, null, null, model, SpaceAccess.OK, mcpToolCall);
+        }
+
+        /**
+         * saiku#2585: the model chose an outbound call that needs user confirmation first. Terminal
+         * for this HTTP turn; the pending record names everything the client (and the audit trail)
+         * needs to decide it.
+         */
+        public static AskOutcome okMcpToolPending(McpPendingToolCall pending, String model) {
+            return new AskOutcome(
+                    Kind.MCP_TOOL_PENDING,
+                    false,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    model,
+                    SpaceAccess.OK,
+                    null,
+                    null,
+                    pending,
+                    -1,
+                    -1);
         }
 
         /**
@@ -533,6 +603,86 @@ public class AiAskService {
      *     was actually told.
      */
     public record McpToolCallSummary(String qualifiedName, String argumentsJson, String resultDigest, boolean error) {}
+
+    /**
+     * saiku#2585: one model-chosen outbound MCP tool call parked awaiting user confirmation. The ask
+     * response carries this verbatim — the client shows the user exactly WHAT will be called (tool +
+     * arguments), WHERE it will go (server) and WHERE in the chain the model asked for it (step),
+     * and sends {@code pendingId} back on the approve/decline endpoints. {@code serverId} /
+     * {@code toolName} are the resolved server and tool behind {@code qualifiedName}; never null on
+     * a pending state (an unresolvable name is refused locally without a confirmation round-trip).
+     */
+    public record McpPendingToolCall(
+            String pendingId,
+            String qualifiedName,
+            String serverId,
+            String toolName,
+            String argumentsJson,
+            int step) {}
+
+    /**
+     * saiku#2585: the parked continuation state behind a {@link McpPendingToolCall} — everything the
+     * approve endpoint needs to execute the call and resume the chain exactly where it paused.
+     * Mutable holder (not a record) because the loop parks the SAME {@link ChainRun} it is still
+     * mutating: the pending step is appended and {@code nextStep} advanced after the park.
+     */
+    private static final class PendingMcpAsk {
+        final String qualifiedName;
+        final String serverId;
+        final String toolName;
+        final String argumentsJson;
+        final int step;
+        ChainConfig cfg;
+        ChainRun run;
+        boolean hitStepLimitAfterResume;
+        String model;
+        String callId;
+
+        PendingMcpAsk(String qualifiedName, String serverId, String toolName, String argumentsJson, int step) {
+            this.qualifiedName = qualifiedName;
+            this.serverId = serverId;
+            this.toolName = toolName;
+            this.argumentsJson = argumentsJson;
+            this.step = step;
+        }
+    }
+
+    /**
+     * saiku#2585: the immutable per-chain inputs {@code askChained} computes once in its preamble —
+     * bundled so a chain paused for MCP confirmation can resume later (the approve endpoint) without
+     * re-deriving any of it.
+     */
+    private record ChainConfig(
+            AiCubeRef ref,
+            String effectiveQuestion,
+            String schemaJson,
+            String requestSchemaJson,
+            List<NlAskMessage> hist,
+            String skillsFragment,
+            String currentQueryJson,
+            NlAskRequest.ForceTool ft,
+            boolean forceReport,
+            int cap,
+            List<McpOutboundToolDescriptor> mcpToolsForChain,
+            boolean hadCellsetOnScreen) {}
+
+    /**
+     * saiku#2585: the mutable per-chain state the loop advances — steps, transcript, digest and cost
+     * counters. Extracted from {@code askChained}'s locals so a paused chain's state survives the
+     * HTTP turn that created it and resumes on the approve turn.
+     */
+    private static final class ChainRun {
+        final List<AskOutcome> steps = new ArrayList<>();
+        final List<ToolTurn> transcript = new ArrayList<>();
+        String turnDigest;
+        int nextStep;
+        int providerCalls;
+        long inputTokens;
+        long outputTokens;
+        String lastModel;
+        boolean hitStepLimit;
+        long chainStartNanos;
+    }
 
     /**
      * Ordered transcript of one chained ask: each step reuses the single-turn {@link AskOutcome}
@@ -979,28 +1129,42 @@ public class AiAskService {
         final List<McpOutboundToolDescriptor> mcpToolsForChain = mcpOutbound != null ? mcpOutbound.tools() : List.of();
 
         // --- the loop ---
-        List<AskOutcome> steps = new ArrayList<>();
-        List<ToolTurn> transcript = new ArrayList<>();
-        String turnDigest = effectiveDigest; // the cellset the model sees THIS turn; starts as on-screen (gated)
+        // saiku#2585: the loop's inputs and mutable state are bundled into ChainConfig / ChainRun so
+        // a chain paused for outbound-MCP confirmation can resume later (approve endpoint) from the
+        // SAME state — not a re-run, not a stale transcript.
         int cap = maxSteps();
-        boolean hitStepLimit = false;
-        final boolean forceReport = forceReportAfterQuery();
-
+        ChainConfig cfg = new ChainConfig(
+                ref,
+                effectiveQuestion,
+                schemaJson,
+                requestSchemaJson,
+                hist,
+                skillsFragment,
+                currentQueryJson,
+                ft,
+                forceReportAfterQuery(),
+                cap,
+                mcpToolsForChain,
+                hadCellsetOnScreen);
+        ChainRun run = new ChainRun();
+        run.turnDigest = effectiveDigest; // the cellset the model sees THIS turn; starts as on-screen (gated)
         // F3: total wall-clock budget for the WHOLE chain. Captured once here, checked at the top of
         // every iteration below — an OUTER bound over the loop (never inside askWithPacedRetry's
-        // sleep, so paced-retry semantics stay intact). nanoClock is injectable for tests.
-        final long chainStartNanos = nanoClock.getAsLong();
-        final long chainDeadlineNanos = chainDeadlineSeconds() * 1_000_000_000L;
-        String lastModel = null; // most recent provider model, for a clean degraded return on deadline
-        // saiku#1918 (17d): accumulate the chain's true cost. Every iteration below is a real
-        // provider round-trip, including the paced retries inside askWithPacedRetry and the turns
-        // that end in a degrade, so the counters are bumped the moment a response comes back rather
-        // than only on the success path.
-        int providerCalls = 0;
-        long inputTokens = 0L;
-        long outputTokens = 0L;
+        // sleep, so paced-retry semantics stay intact). nanoClock is injectable for tests. A chain
+        // resumed after MCP approval gets a FRESH budget from its approval time.
+        run.chainStartNanos = nanoClock.getAsLong();
+        return continueChain(cfg, run, listener);
+    }
 
-        for (int i = 0; i < cap; i++) {
+    /**
+     * Run (or continue) the bounded agentic loop from {@code run.nextStep} to the step cap. The body
+     * is unchanged from the pre-#2585 single-method loop apart from addressing state through
+     * {@code cfg} / {@code run} and the saiku#2585 confirmation gate on model-chosen outbound MCP
+     * calls; the extraction is what lets {@link #approveMcpToolCall} resume a paused chain.
+     */
+    private AskChain continueChain(ChainConfig cfg, ChainRun run, NlAskStreamListener listener) {
+        final long chainDeadlineNanos = chainDeadlineSeconds() * 1_000_000_000L;
+        for (int i = run.nextStep; i < cfg.cap(); i++) {
             // Streaming consumers (the chained SSE endpoint) need to know which step the following
             // events belong to before the first token of it lands. No-op for a null listener.
             if (listener != null) {
@@ -1012,12 +1176,12 @@ public class AiAskService {
             // keep the AskChain(steps, ...) shape. hitStepLimit stays false (this is a time degrade,
             // not "cap reached still building queries"); the degraded step's reason is the terminal
             // signal, same as the egress-denied and execution-failure exits.
-            if (nanoClock.getAsLong() - chainStartNanos >= chainDeadlineNanos) {
+            if (nanoClock.getAsLong() - run.chainStartNanos >= chainDeadlineNanos) {
                 log.info(
                         "chained ask: wall-clock deadline ({}s) exceeded after {} step(s); stopping cleanly",
                         chainDeadlineSeconds(),
-                        steps.size());
-                steps.add(AskOutcome.degraded(CHAIN_DEADLINE_REASON, lastModel));
+                        run.steps.size());
+                run.steps.add(AskOutcome.degraded(CHAIN_DEADLINE_REASON, run.lastModel));
                 break;
             }
             // Continuation turns (a query already executed this chain) are forced to the report tool
@@ -1025,32 +1189,36 @@ public class AiAskService {
             // provider never uses on that turn. Turn-1 (empty transcript) always uses the caller's ft
             // so it can still emit_query.
             NlAskRequest.ForceTool turnForceTool =
-                    (forceReport && !transcript.isEmpty()) ? NlAskRequest.ForceTool.INSIGHT : ft;
+                    (cfg.forceReport() && !run.transcript.isEmpty())
+                            ? NlAskRequest.ForceTool.INSIGHT
+                            : cfg.ft();
             NlAskRequest req = new NlAskRequest(
-                    ref,
-                    effectiveQuestion,
-                    schemaJson,
-                    requestSchemaJson,
-                    hist,
-                    turnDigest,
+                    cfg.ref(),
+                    cfg.effectiveQuestion(),
+                    cfg.schemaJson(),
+                    cfg.requestSchemaJson(),
+                    cfg.hist(),
+                    run.turnDigest,
                     turnForceTool,
-                    currentQueryJson,
-                    skillsFragment,
+                    cfg.currentQueryJson(),
+                    cfg.skillsFragment(),
                     null,
-                    List.copyOf(transcript),
-                    mcpToolsForChain);
+                    List.copyOf(run.transcript),
+                    cfg.mcpToolsForChain());
             // OPT-3: a rate-limited turn (HTTP 429) is paced + retried in place — the SAME request,
             // since a rate limit isn't the model's fault — up to a bounded retry count. A non-429
             // degrade never enters that loop. Shared with buildDashboard (see askWithPacedRetry).
             PaskedResponse asked = askWithPacedRetry(req, listener);
             NlAskResponse resp = asked.response();
-            providerCalls += asked.providerCalls();
-            inputTokens += tokensOrZero(resp.inputTokens());
-            outputTokens += tokensOrZero(resp.outputTokens());
-            lastModel = resp.model(); // remember for a clean deadline degrade on a later iteration
+            // saiku#1918 (17d): every round-trip here is a real, billed call — the counters are
+            // bumped the moment a response comes back rather than only on the success path.
+            run.providerCalls += asked.providerCalls();
+            run.inputTokens += tokensOrZero(resp.inputTokens());
+            run.outputTokens += tokensOrZero(resp.outputTokens());
+            run.lastModel = resp.model(); // remember for a clean deadline degrade on a later iteration
 
             if (resp.degraded()) {
-                steps.add(AskOutcome.degraded(resp.reason(), resp.model()));
+                run.steps.add(AskOutcome.degraded(resp.reason(), resp.model()));
                 break;
             }
 
@@ -1061,34 +1229,94 @@ public class AiAskService {
                 // different kind of context and doesn't unlock emit_insight/emit_view_change on its
                 // own). The step is recorded either way so the client can render "called X" in the
                 // transcript, matching the transparency a QUERY step gets.
-                McpToolCallSummary summary = dispatchMcpTool(resp);
-                steps.add(AskOutcome.okMcpToolCall(summary, resp.model()));
-                if (i == cap - 1) {
-                    hitStepLimit = true; // cap reached still pulling external context
+                //
+                // saiku#2585: a MODEL-chosen call does not leave the building on the model's say-so.
+                // Resolve the name first: an unknown/stale name is refused locally by the catalogue
+                // (no outbound request) so it keeps the legacy dispatch-and-feed-error path; a call
+                // to a PRE-TRUSTED server executes as before, audited `pre_trusted`; anything else is
+                // PARKED as a pending state and this HTTP turn ends — POST /ai/ask/mcp/{id}/approve
+                // executes the call and resumes the chain, /decline stops it for good.
+                String qualifiedName = resp.mcpToolQualifiedName();
+                McpOutboundToolDescriptor descriptor =
+                        mcpOutbound != null ? mcpOutbound.resolve(qualifiedName).orElse(null) : null;
+                if (descriptor == null) {
+                    McpToolCallSummary summary = dispatchMcpTool(resp);
+                    run.steps.add(AskOutcome.okMcpToolCall(summary, resp.model()));
+                    if (i == cfg.cap() - 1) {
+                        run.hitStepLimit = true; // cap reached still pulling external context
+                        break;
+                    }
+                    String mcpCallId = toolCallId(resp, i);
+                    String fedBack =
+                            summary.error() ? "ERROR: " + summary.resultDigest() : summary.resultDigest();
+                    run.transcript.add(new ToolTurn(mcpCallId, summary.qualifiedName(), resp.payloadJson(), fedBack));
+                    continue;
+                }
+                if (mcpOutbound.isPreTrustedServer(descriptor.serverId())) {
+                    McpToolCallSummary summary = dispatchMcpTool(resp);
+                    auditModelChosenCall(
+                            summary.qualifiedName(),
+                            descriptor.serverId(),
+                            descriptor.toolName(),
+                            i,
+                            AiAuditEntry.APPROVAL_PRE_TRUSTED,
+                            summary.error() ? AiAuditEntry.OUTCOME_ERROR : AiAuditEntry.OUTCOME_SUCCESS,
+                            AiAuditEntry.DECISION_ALLOW,
+                            summary.error() ? "tool_error" : null);
+                    run.steps.add(AskOutcome.okMcpToolCall(summary, resp.model()));
+                    if (i == cfg.cap() - 1) {
+                        run.hitStepLimit = true; // cap reached still pulling external context
+                        break;
+                    }
+                    String mcpCallId = toolCallId(resp, i);
+                    String fedBack =
+                            summary.error() ? "ERROR: " + summary.resultDigest() : summary.resultDigest();
+                    run.transcript.add(new ToolTurn(mcpCallId, summary.qualifiedName(), resp.payloadJson(), fedBack));
+                    continue;
+                }
+                // Not pre-trusted → park. The parked PendingMcpAsk wraps the SAME ChainRun this loop
+                // is using, so the approve endpoint resumes with everything (steps, transcript,
+                // digest, budget) exactly as it stands at the pause.
+                PendingMcpAsk parked = new PendingMcpAsk(
+                        qualifiedName, descriptor.serverId(), descriptor.toolName(), resp.payloadJson(), i);
+                String pendingId = pendingMcpCalls.put(parked);
+                if (pendingId == null) {
+                    // Store full — fail CLOSED: the call is never sent, the chain stops honestly.
+                    run.steps.add(AskOutcome.degraded(
+                            "Too many outbound tool calls are awaiting confirmation — the model's tool "
+                                    + "call was not sent. Approve or decline the pending ones and retry.",
+                            resp.model()));
                     break;
                 }
-                String mcpCallId =
-                        (resp.toolCallId() != null && !resp.toolCallId().isBlank()) ? resp.toolCallId() : "call_" + i;
-                String fedBack = summary.error() ? "ERROR: " + summary.resultDigest() : summary.resultDigest();
-                transcript.add(new ToolTurn(mcpCallId, summary.qualifiedName(), resp.payloadJson(), fedBack));
-                continue;
+                parked.cfg = cfg;
+                parked.run = run;
+                parked.hitStepLimitAfterResume = i == cfg.cap() - 1;
+                parked.model = resp.model();
+                parked.callId = toolCallId(resp, i);
+                run.steps.add(AskOutcome.okMcpToolPending(
+                        new McpPendingToolCall(
+                                pendingId, qualifiedName, descriptor.serverId(), descriptor.toolName(),
+                                resp.payloadJson(), i),
+                        resp.model()));
+                run.nextStep = i + 1;
+                break; // this HTTP turn ends here; approval resumes the chain
             }
 
-            AskOutcome outcome = routeResponse(resp, null, hadCellsetOnScreen);
-            steps.add(outcome);
+            AskOutcome outcome = routeResponse(resp, null, cfg.hadCellsetOnScreen());
+            run.steps.add(outcome);
 
             boolean isQuery = outcome.kind() == AskOutcome.Kind.QUERY && !outcome.degraded();
             if (!isQuery) break; // terminal report / degraded route → done
 
-            if (i == cap - 1) {
-                hitStepLimit = true; // cap reached still building queries
+            if (i == cfg.cap() - 1) {
+                run.hitStepLimit = true; // cap reached still building queries
                 break;
             }
 
             // SEC: never execute or digest when egress is denied — schema-only stops honestly here
             // (also avoids a wasted Mondrian execution).
             if (!permitsCellDataEgress()) {
-                steps.add(AskOutcome.degraded(
+                run.steps.add(AskOutcome.degraded(
                         "Query built. Enable aggregated AI egress (SAIKU_AI_LLM_EGRESS=aggregated) for an "
                                 + "AI report on the results.",
                         resp.model()));
@@ -1103,7 +1331,7 @@ public class AiAskService {
                 cds = thinQueryService.execute(tq);
             } catch (RuntimeException e) {
                 log.warn("chained ask: query execution failed", e);
-                steps.add(AskOutcome.degraded("failed to execute the built query", resp.model()));
+                run.steps.add(AskOutcome.degraded("failed to execute the built query", resp.model()));
                 break;
             }
             // SEC: k-anonymity small-cell suppression on the executed result before it crosses to
@@ -1117,13 +1345,138 @@ public class AiAskService {
             // already refuses a PII axis, so this is the second layer.
             String resultDigest =
                     CellsetDigestBuilder.digest(cds, CHAIN_DIGEST_MAX_ROWS, piiDigestPolicy(parsed, qSchema));
-            String callId =
-                    (resp.toolCallId() != null && !resp.toolCallId().isBlank()) ? resp.toolCallId() : "call_" + i;
-            transcript.add(new ToolTurn(callId, "emit_query", resp.payloadJson(), resultDigest));
-            turnDigest = resultDigest; // feed forward: unlocks emit_insight + supplies the data
+            String callId = toolCallId(resp, i);
+            run.transcript.add(new ToolTurn(callId, "emit_query", resp.payloadJson(), resultDigest));
+            run.turnDigest = resultDigest; // feed forward: unlocks emit_insight + supplies the data
             // else: loop again — the model now has the data and should emit_insight (the report).
         }
-        return new AskChain(List.copyOf(steps), hitStepLimit, providerCalls, inputTokens, outputTokens);
+        return new AskChain(
+                List.copyOf(run.steps), run.hitStepLimit, run.providerCalls, run.inputTokens, run.outputTokens);
+    }
+
+    /** The tool-call id the model supplied, or a stable per-step fallback. */
+    private static String toolCallId(NlAskResponse resp, int stepIndex) {
+        return (resp.toolCallId() != null && !resp.toolCallId().isBlank()) ? resp.toolCallId() : "call_" + stepIndex;
+    }
+
+    /**
+     * saiku#2585: resume a parked model-chosen outbound call — approve executes it through the
+     * catalogue, feeds the result back into the transcript and CONTINUES the chain from the step
+     * after the pause (with a fresh wall-clock budget); decline stops the call for good and returns
+     * the chain so far, honestly terminated. Exactly one of the two ever runs for a pendingId: the
+     * store hands the parked state over once, so approve-after-decline (or a replay) answers
+     * "unknown, expired or already-decided" and never sends anything.
+     */
+    public AskChain approveMcpToolCall(String pendingId) {
+        return resumeMcpToolCall(pendingId, true, null);
+    }
+
+    /** As {@link #approveMcpToolCall(String)} with live token streaming (saiku#1484 contract). */
+    public AskChain approveMcpToolCall(String pendingId, NlAskStreamListener listener) {
+        return resumeMcpToolCall(pendingId, true, listener);
+    }
+
+    /** Refuse a parked model-chosen call: nothing is sent, the chain ends with the decline. */
+    public AskChain declineMcpToolCall(String pendingId) {
+        return resumeMcpToolCall(pendingId, false, null);
+    }
+
+    private AskChain resumeMcpToolCall(String pendingId, boolean approve, NlAskStreamListener listener) {
+        PendingMcpAsk p = pendingMcpCalls.take(pendingId);
+        if (p == null) {
+            return new AskChain(
+                    List.of(AskOutcome.degraded(
+                            "Unknown, expired or already-decided outbound tool call — nothing was executed.",
+                            null)),
+                    false);
+        }
+        if (!approve) {
+            auditModelChosenCall(
+                    p.qualifiedName,
+                    p.serverId,
+                    p.toolName,
+                    p.step,
+                    AiAuditEntry.APPROVAL_DECLINED,
+                    AiAuditEntry.OUTCOME_DENIED,
+                    AiAuditEntry.DECISION_DENY,
+                    null);
+            p.run.steps.add(AskOutcome.degraded(
+                    "Outbound tool call '" + p.qualifiedName + "' declined — not executed.", p.model));
+            return new AskChain(
+                    List.copyOf(p.run.steps),
+                    p.hitStepLimitAfterResume,
+                    p.run.providerCalls,
+                    p.run.inputTokens,
+                    p.run.outputTokens);
+        }
+        McpToolCallSummary summary = dispatchByQualifiedName(p.qualifiedName, p.argumentsJson);
+        auditModelChosenCall(
+                summary.qualifiedName(),
+                p.serverId,
+                p.toolName,
+                p.step,
+                AiAuditEntry.APPROVAL_APPROVED,
+                summary.error() ? AiAuditEntry.OUTCOME_ERROR : AiAuditEntry.OUTCOME_SUCCESS,
+                AiAuditEntry.DECISION_ALLOW,
+                summary.error() ? "tool_error" : null);
+        p.run.steps.add(AskOutcome.okMcpToolCall(summary, p.model));
+        String fedBack = summary.error() ? "ERROR: " + summary.resultDigest() : summary.resultDigest();
+        p.run.transcript.add(new ToolTurn(p.callId, summary.qualifiedName(), p.argumentsJson, fedBack));
+        p.run.chainStartNanos = nanoClock.getAsLong(); // fresh wall-clock budget for the continuation
+        return continueChain(p.cfg, p.run, listener);
+    }
+
+    /**
+     * saiku#2585: write the ONE audit entry a model-chosen outbound call produces, on every path it
+     * can take (approved / declined / pre-trusted). Names the tool, the server and the ask-chain step
+     * that triggered the call, and carries {@code modelChosen=true} so an auditor can tell a
+     * model-chosen call from a direct user action (which audits through {@code McpResource} without
+     * any of these fields). Never throws — an audit write failure must not break the call it
+     * describes. The user is the authenticated principal of the DECIDING request (the original ask
+     * for pre-trusted/parked, the approver for approve/decline).
+     */
+    private void auditModelChosenCall(
+            String qualifiedName,
+            String serverId,
+            String toolName,
+            int step,
+            String approval,
+            String outcome,
+            String decision,
+            String errorToken) {
+        if (auditLog == null || !auditLog.isEnabled()) {
+            return;
+        }
+        try {
+            AiAuditEntry e = new AiAuditEntry();
+            e.endpoint = "/saiku/api/ai/ask/chain";
+            e.tool = qualifiedName;
+            e.mcpServer = serverId;
+            e.chainStep = step;
+            e.modelChosen = true;
+            e.approval = approval;
+            e.user = auditUser();
+            e.outcome = outcome;
+            e.policyDecision = decision;
+            if (errorToken != null) {
+                e.error = errorToken;
+            }
+            auditLog.record(e);
+        } catch (RuntimeException ex) {
+            log.warn("model-chosen MCP audit entry write failed (the tool call itself is unaffected): {}", ex);
+        }
+    }
+
+    /** Authenticated principal for audit entries; "anonymous" when no context is bound (tests). */
+    private static String auditUser() {
+        try {
+            org.springframework.security.core.Authentication a = org.springframework.security.core.context
+                    .SecurityContextHolder.getContext()
+                    .getAuthentication();
+            return (a != null && a.getName() != null && !a.getName().isBlank()) ? a.getName() : "anonymous";
+        } catch (RuntimeException e) {
+            return "anonymous";
+        }
     }
 
     /** Provider-reported token counts use {@code -1} for "not reported"; charge nothing for those. */
@@ -1231,21 +1584,31 @@ public class AiAskService {
      * abort the whole chain.
      */
     private McpToolCallSummary dispatchMcpTool(NlAskResponse resp) {
-        String qualifiedName = resp.mcpToolQualifiedName();
+        return dispatchByQualifiedName(resp.mcpToolQualifiedName(), resp.payloadJson());
+    }
+
+    /**
+     * saiku#2585: dispatch one outbound tool call by qualified name — shared by the chain's legacy
+     * (unknown-name) path and the approve endpoint. Never throws — {@link
+     * McpOutboundToolCatalog#callTool} already converts every transport / validation failure into a
+     * typed {@code CallResult}, so an unreachable server or a stale tool name becomes an honest
+     * failure summary fed back to the model, not an exception that would abort the whole chain.
+     */
+    private McpToolCallSummary dispatchByQualifiedName(String qualifiedName, String argumentsJson) {
         if (mcpOutbound == null || qualifiedName == null || qualifiedName.isBlank()) {
             // Defensive only — the provider can't have advertised an mcp__* tool without a non-empty
             // mcpToolsForChain, which requires mcpOutbound != null. Covers a hypothetical
             // hallucinated tool name reaching here regardless. Never a blank/null qualifiedName in
             // the summary — it feeds ToolTurn.toolName, which rejects blank.
             String label = (qualifiedName == null || qualifiedName.isBlank()) ? "mcp__unknown" : qualifiedName;
-            return new McpToolCallSummary(label, resp.payloadJson(), "outbound MCP is not available", true);
+            return new McpToolCallSummary(label, argumentsJson, "outbound MCP is not available", true);
         }
-        McpOutboundClient.CallResult result = mcpOutbound.callTool(qualifiedName, resp.payloadJson());
+        McpOutboundClient.CallResult result = mcpOutbound.callTool(qualifiedName, argumentsJson);
         if (!result.ok()) {
             log.info("chained ask: outbound MCP tool call failed: {} ({})", qualifiedName, result.error());
-            return new McpToolCallSummary(qualifiedName, resp.payloadJson(), result.error(), true);
+            return new McpToolCallSummary(qualifiedName, argumentsJson, result.error(), true);
         }
-        return new McpToolCallSummary(qualifiedName, resp.payloadJson(), result.resultText(), false);
+        return new McpToolCallSummary(qualifiedName, argumentsJson, result.resultText(), false);
     }
 
     /**

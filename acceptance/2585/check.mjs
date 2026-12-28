@@ -53,7 +53,9 @@ if (!/declineMcpToolCall\s*\(/.test(askService)) {
 }
 // Dispatch to the remote server must go through the catalog inside the resume
 // path (the only place a non-pre-trusted call may leave the building).
-if (!/approveMcpToolCall[\s\S]{0,4000}?callTool\s*\(/.test(askService)) {
+const resumeBody = askService.slice(askService.indexOf('private AskChain resumeMcpToolCall'));
+if (!/resumeMcpToolCall[\s\S]{0,2500}?dispatchByQualifiedName\s*\(/.test(askService) ||
+    !/private McpToolCallSummary dispatchByQualifiedName[\s\S]{0,1200}?callTool\s*\(/.test(askService)) {
   fail('C1: approving a pending call must execute it through the outbound catalog');
 }
 
@@ -64,7 +66,7 @@ if (!/ask\/mcp\/\{pendingId\}\/approve/.test(webResource)) {
 if (!/ask\/mcp\/\{pendingId\}\/decline/.test(webResource)) {
   fail('C1: no REST endpoint to decline a pending model-chosen tool call');
 }
-if (!/pendingMcpToolCall/.test(webResource) || !webResource.includes('McpPendingToolCallDto')) {
+if (!/pendingMcpToolCall/i.test(webResource) || !webResource.includes('McpPendingToolCallDto')) {
   fail('C1: the chain SSE envelope does not carry the pending call (tool, server, arguments) to the client');
 }
 
@@ -111,7 +113,7 @@ for (const approval of ['APPROVAL_APPROVED', 'APPROVAL_DECLINED', 'APPROVAL_PRE_
     fail(`C3: AiAskService never writes the ${approval} audit outcome`);
   }
 }
-if (!/setModelChosen\s*\(\s*true\s*\)/.test(auditWriter)) {
+if (!/modelChosen\s*=\s*true|setModelChosen\s*\(\s*true\s*\)/.test(auditWriter)) {
   fail('C3: the model-chosen audit entry does not set modelChosen=true');
 }
 

@@ -1701,6 +1701,66 @@ public class AiQueryResource {
     }
 
     /**
+     * Approve a model-chosen outbound MCP tool call that the chained-ask loop parked pending
+     * confirmation (saiku#2585). Executes the call the user just approved, feeds the result back to
+     * the model, and streams the RESUMED chain over the same SSE contract as {@code /ask/chain/stream}
+     * — the pending step is already in the returned steps, so the client sees the continuation.
+     *
+     * <p>The call leaves the building HERE and only here: until this endpoint runs, the tool call
+     * exists only as a parked state naming the tool, server and arguments. An unknown, expired or
+     * already-decided pendingId streams a degraded terminal step — nothing is sent, nothing throws.
+     */
+    @POST
+    @Path("/ask/mcp/{pendingId}/approve")
+    @Produces("text/event-stream")
+    public Response approveMcpToolCall(@PathParam("pendingId") String pendingId) {
+        org.saiku.web.security.ratelimit.AiCostBudget.ChainSlot slot = aiCostBudget.tryAcquireChainSlot();
+        if (slot == null) {
+            return askLimitResponse(429, "Too many AI chains in progress on this instance. Please retry shortly.");
+        }
+        return streamChain(
+                (sse, live) -> {
+                    try (slot) {
+                        AiAskService.AskChain chain = askService.approveMcpToolCall(pendingId, live);
+                        // Bill the continuation's provider round-trips exactly like a fresh chain —
+                        // an approved continuation IS more provider calls.
+                        if (chain.providerCalls() > 0) {
+                            aiCostBudget.recordUsage(askBudgetPrincipal(), chain.inputTokens(), chain.outputTokens());
+                            aiCostBudget.recordExtraCalls(askBudgetPrincipal(), chain.providerCalls() - 1);
+                        }
+                        return chain;
+                    }
+                },
+                "AI ask (MCP approve)");
+    }
+
+    /**
+     * Decline a model-chosen outbound MCP tool call parked pending confirmation (saiku#2585). Nothing
+     * is sent; the parked state is consumed so it can never be approved afterwards. JSON (not SSE) —
+     * there is no continuation to stream, just a stop the client acknowledges.
+     */
+    @POST
+    @Path("/ask/mcp/{pendingId}/decline")
+    @Produces(MediaType.APPLICATION_JSON)
+    public Response declineMcpToolCall(@PathParam("pendingId") String pendingId) {
+        AiAskService.AskChain chain = askService.declineMcpToolCall(pendingId);
+        AiAskApi.McpDeclineResponse out = new AiAskApi.McpDeclineResponse();
+        AiAskService.AskOutcome last = chain.steps().get(chain.steps().size() - 1);
+        if (last.degraded() && last.reason() != null && last.reason().contains("declined")) {
+            out.setDeclined(true);
+            out.setReason(last.reason());
+        } else {
+            // Unknown / expired / already-decided id: honest refusal to CLAIM a stop that did not
+            // happen, without making it an HTTP error.
+            out.setDeclined(false);
+            out.setReason(last.degraded() && last.reason() != null
+                    ? last.reason()
+                    : "no pending tool call was stopped");
+        }
+        return Response.ok(out).type(MediaType.APPLICATION_JSON).build();
+    }
+
+    /**
      * AI dashboard-builder (D1, feature-email): from one natural-language request the model authors
      * a MULTI-TILE dashboard spec (N query-tiles) the frontend drops into Saiku's real dashboard
      * model. NON-streaming — a dashboard spec is one provider turn, so there's nothing to progress
@@ -2124,6 +2184,22 @@ public class AiQueryResource {
                     dto.setResultDigest(call.resultDigest());
                     dto.setError(call.error());
                     out.setMcpToolCall(dto);
+                }
+            } else if (step.kind() == AiAskService.AskOutcome.Kind.MCP_TOOL_PENDING) {
+                // saiku#2585: the model chose an outbound tool; the call has NOT been sent. The
+                // client shows the user the tool + server + arguments and posts the pendingId to
+                // /ai/ask/mcp/{pendingId}/approve or /decline. This is the chain's terminal step —
+                // nothing further runs until the user decides.
+                AiAskService.McpPendingToolCall pending = step.pendingMcpTool();
+                if (pending != null) {
+                    AiAskApi.McpPendingToolCallDto dto = new AiAskApi.McpPendingToolCallDto();
+                    dto.setPendingId(pending.pendingId());
+                    dto.setQualifiedName(pending.qualifiedName());
+                    dto.setServerId(pending.serverId());
+                    dto.setToolName(pending.toolName());
+                    dto.setArgumentsJson(pending.argumentsJson());
+                    dto.setStep(pending.step());
+                    out.setPendingMcpToolCall(dto);
                 }
             }
 

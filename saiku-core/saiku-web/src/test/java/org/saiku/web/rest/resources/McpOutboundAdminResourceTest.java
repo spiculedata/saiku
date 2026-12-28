@@ -91,6 +91,25 @@ public class McpOutboundAdminResourceTest {
         assertFalse(registryIsEmpty());
     }
 
+    /** saiku#2585: the preTrusted escape hatch round-trips through the admin PUT and the DTO. */
+    @Test
+    public void preTrustedFlagRoundTripsThroughAdminSaveAndList() {
+        ServerDto d = dto("https://mcp.notion.com/mcp", null);
+        d.preTrusted = true;
+        assertEquals(200, resource.save("notion", d).getStatus());
+
+        ServerDto back = resource.list().get(0);
+        assertTrue(back.preTrusted);
+
+        // And the default stays OFF — omitting the field never pre-trusts anything.
+        assertEquals(200, resource.save("plain", dto("https://mcp.plain.com/mcp", null)).getStatus());
+        assertFalse(resource.list().stream()
+                .filter(s -> s.id.equals("plain"))
+                .findFirst()
+                .orElseThrow()
+                .preTrusted);
+    }
+
     @Test
     public void restrictedAndNonTokenHeaderNamesAreRefused() {
         assertEquals(

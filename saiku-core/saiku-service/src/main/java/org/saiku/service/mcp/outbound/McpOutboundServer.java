@@ -28,6 +28,13 @@ import java.util.Set;
  * one outbound HTTP header; it is never echoed back into an admin API response (see the DTO layer in
  * {@code McpOutboundAdminResource}), never logged, and never influenced by tool-call arguments — the
  * argument JSON the model emits can only populate the JSON-RPC {@code params}, never a header.
+ *
+ * <p><strong>saiku#2585: model-chosen calls need a human.</strong> When the chained-ask loop lets the
+ * MODEL pick one of this server's tools, the call does not leave the building until the user approves
+ * it (a pending/awaiting-approval state in the ask response, resolved via the approve/decline ask
+ * endpoints) — unless the admin flagged this server {@code preTrusted}. Pre-trusting is an explicit
+ * per-server escape hatch for connectors an operator vouches for; it defaults OFF, exactly like
+ * {@code enabledTools}, because widening what the model may fire unattended must be an admin act.
  */
 public record McpOutboundServer(
         String id,
@@ -36,7 +43,20 @@ public record McpOutboundServer(
         String authHeaderName,
         String authHeaderValue,
         Set<String> enabledTools,
+        boolean preTrusted,
         String sourcePath) {
+
+    /** Back-compatible arity (saiku#1425 shape): {@code preTrusted} defaults to false. */
+    public McpOutboundServer(
+            String id,
+            String name,
+            String url,
+            String authHeaderName,
+            String authHeaderValue,
+            Set<String> enabledTools,
+            String sourcePath) {
+        this(id, name, url, authHeaderName, authHeaderValue, enabledTools, false, sourcePath);
+    }
 
     public McpOutboundServer {
         Objects.requireNonNull(id, "id");

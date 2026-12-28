@@ -56,6 +56,7 @@ model as Agent Skills / Agent Spaces) and swaps snapshots atomically.
 | `authHeaderName`  | no       | string     | Header name sent with every outbound call. Set together with the value, or both omitted. |
 | `authHeaderValue` | no       | string     | Encrypted at rest (`v2:` AES-256-GCM prefix, written by the registry).|
 | `enabledTools`    | no       | `string[]` | Explicit allowlist. **Empty (the default) = nothing enabled.**        |
+| `preTrusted`      | no       | `boolean`  | saiku#2585. When `true`, a tool call the **model** chooses on this server executes without user confirmation. **Default `false`** — see *Model-chosen calls need a human* below. |
 
 Unknown top-level keys are **rejected** — a typo surfaces as
 `UNKNOWN_FIELD` rather than being silently dropped, same discipline as
@@ -93,6 +94,71 @@ Agent Spaces.
    reason) is fed back to the model as the next turn's context, exactly
    like a query's result digest — capped at 20,000 characters so a
    misbehaving remote tool can't blow the prompt budget.
+
+## Model-chosen calls need a human (saiku#2585)
+
+There are two very different ways a tool call can happen, and the audit
+trail distinguishes them:
+
+- **A direct user call** — someone (or an agent acting for them) calls a
+  Saiku tool through the inbound MCP endpoint (`/saiku/api/mcp`). The user
+  chose it; `McpResource` already audits it.
+- **A model-chosen call** — the chained-ask loop's LLM decides mid-answer
+  to call an outbound tool. Nobody asked for *that* call by name; the
+  model did. Since saiku#2585, a model-chosen call **does not leave the
+  building on the model's say-so**.
+
+### The confirmation flow
+
+1. The model emits a tool call for `mcp__<server>__<tool>`.
+2. If the server is **not** `preTrusted`, the chain parks the call — tool,
+   server, arguments and chain step — under a pending id and ends the HTTP
+   turn. The ask response's terminal step carries
+   `pendingMcpToolCall` (`MCP_TOOL_PENDING`); nothing has been sent.
+3. The user approves or declines:
+   - `POST /rest/saiku/api/ai/ask/mcp/{pendingId}/approve` executes the
+     call, feeds the result back to the model, and streams the **resumed**
+     chain over the same SSE contract as `/ask/chain/stream` (fresh
+     wall-clock budget for the continuation).
+   - `POST /rest/saiku/api/ai/ask/mcp/{pendingId}/decline` stops the call
+     for good — it is never sent — and answers `{"declined":true}`.
+4. A pending state expires after 15 minutes, holds at most 100 parked
+   calls instance-wide, and can only be decided once. Approving something
+   already declined (or expired) answers "unknown, expired or
+   already-decided" and sends nothing.
+
+A stale or fabricated tool name (one the catalogue cannot resolve) is
+refused locally without a confirmation round-trip — there is nothing to
+approve, and no outbound request was ever possible.
+
+### The escape hatch: `preTrusted`
+
+Some connectors are ones the operator vouches for unconditionally (a
+read-only internal search service, say). An admin can set
+`"preTrusted": true` on the server registration (admin REST `PUT
+/mcp-servers/{id}`, field `preTrusted`) and model-chosen calls to **that
+server** execute immediately, exactly as they did before saiku#2585. The
+flag is **off by default** — every other server's model-chosen calls wait
+for a human — and it is per-server, never per-tool or per-user.
+
+### The audit trail
+
+Every model-chosen call writes ONE entry to the AI audit log
+(`ai-audit.jsonl`), whichever way it ends:
+
+| Field         | Value for a model-chosen call                              |
+|---------------|-------------------------------------------------------------|
+| `endpoint`    | `/saiku/api/ai/ask/chain`                                   |
+| `tool`        | the qualified `mcp__<server>__<tool>` name                  |
+| `mcpServer`   | the server id                                               |
+| `chainStep`   | the zero-based chained-ask step that triggered the call     |
+| `modelChosen` | `true` — **never** set on a direct user call                |
+| `approval`    | `approved` / `declined` / `pre_trusted`                     |
+| `outcome`     | `success`, `error` (approved but failed) or `denied` (declined) |
+
+A direct user tool call audits through `McpResource` exactly as before —
+no `modelChosen`, no `mcpServer`, no `chainStep` — so "the model wanted to
+call this" and "the user called this" stay two different records.
 
 ## Security
 

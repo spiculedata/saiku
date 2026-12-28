@@ -84,6 +84,39 @@ public class McpOutboundToolCatalogTest {
         assertTrue(catalog.hasEnabledTools());
     }
 
+    /** saiku#2585: resolve() names the tool + server behind a qualified name without dispatching;
+     *  isPreTrustedServer() is fail-closed on unknown servers. */
+    @Test
+    public void resolveNamesToolAndServerWithoutDispatchingAndPreTrustedIsFailClosed() throws Exception {
+        McpOutboundServerRegistry registry =
+                new McpOutboundServerRegistry(tmp.newFolder("mcp").toPath(), RESOLVER);
+        registry.save(new McpOutboundServer("srv-a", "A", "https://a.example/mcp", null, null, Set.of("tool1"), "x"));
+        ScriptedHttpClient http =
+                ScriptedHttpClient.of(Resp.ok(INIT_OK), Resp.ok(toolsList("tool1", "tool2")));
+        McpOutboundToolCatalog catalog = new McpOutboundToolCatalog(registry, client(http, TIMEOUT));
+
+        catalog.tools();
+        int requestsAfterDiscovery = http.requests.size();
+
+        java.util.Optional<McpOutboundToolDescriptor> resolved = catalog.resolve("mcp__srv-a__tool1");
+        assertTrue(resolved.isPresent());
+        assertEquals("srv-a", resolved.get().serverId());
+        assertEquals("tool1", resolved.get().toolName());
+        assertEquals("resolve must not dispatch anything", requestsAfterDiscovery, http.requests.size());
+
+        assertFalse(catalog.resolve("mcp__srv-a__tool2").isPresent()); // discovered but not enabled
+        assertFalse(catalog.resolve("mcp__ghost__tool").isPresent());
+        assertFalse(catalog.resolve(null).isPresent());
+
+        // Pre-trusted: true only for the flagged server, false (never a throw) for unknown/blank.
+        assertFalse(catalog.isPreTrustedServer("srv-a"));
+        assertFalse(catalog.isPreTrustedServer("ghost"));
+        assertFalse(catalog.isPreTrustedServer(null));
+        registry.save(new McpOutboundServer(
+                "srv-a", "A", "https://a.example/mcp", null, null, Set.of("tool1"), true, "x"));
+        assertTrue(catalog.isPreTrustedServer("srv-a"));
+    }
+
     @Test
     public void unreachableServerIsIsolatedFromOthers() throws Exception {
         McpOutboundServerRegistry registry =

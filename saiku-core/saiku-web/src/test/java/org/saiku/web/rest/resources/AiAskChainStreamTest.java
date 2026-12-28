@@ -100,9 +100,31 @@ public class AiAskChainStreamTest {
         assertEquals(0, countEvents(frame, "note"));
     }
 
+    /** saiku#2585: a model-chosen outbound call parked pending confirmation carries the full
+     *  pending state (id, tool, server, arguments, step) on the terminal envelope — nothing has
+     *  been dispatched, and the client has everything it needs to ask the user. */
     @Test
-    public void stepLimitChainEmitsNoteAfterFinal() throws Exception {
-        AiAskService.AskChain chain =
+    public void pendingMcpToolStepCarriesPendingStateOnFinal() throws Exception {
+        AiAskService.McpPendingToolCall pending = new AiAskService.McpPendingToolCall(
+                "pid-1", "mcp__srv-a__lookup_ticket", "srv-a", "lookup_ticket", "{\"id\":\"123\"}", 0);
+        AiAskService.AskChain chain = new AiAskService.AskChain(
+                List.of(AiAskService.AskOutcome.okMcpToolPending(pending, "claude-x")), false);
+
+        String frame = stream(chain);
+
+        assertEquals("the pending step is terminal: final, not step", 1, countEvents(frame, "final"));
+        assertEquals(0, countEvents(frame, "step"));
+        assertTrue("final envelope carries the pending call: " + frame,
+                frame.contains("\"pendingMcpToolCall\""));
+        assertTrue(frame.contains("\"pendingId\":\"pid-1\""));
+        assertTrue(frame.contains("mcp__srv-a__lookup_ticket"));
+        assertTrue(frame.contains("\"serverId\":\"srv-a\""));
+        assertTrue("arguments are shown verbatim: " + frame, frame.contains("\"argumentsJson\":\"{\""));
+        assertTrue(frame.contains("\"kind\":\"MCP_TOOL_PENDING\""));
+    }
+
+    @Test
+    public void stepLimitChainEmitsNoteAfterFinal() throws Exception {        AiAskService.AskChain chain =
                 new AiAskService.AskChain(List.of(AiAskService.AskOutcome.ok(queryRequest(), "claude-x")), true);
 
         String frame = stream(chain);
