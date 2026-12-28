@@ -1,0 +1,24 @@
+{
+	"issue": 2429,
+	"title": "saiku-ui records next to the dompurify override that monaco-editor vendors its own DOMPurify which the override cannot reach, with the vendored version and a revisit check on every monaco bump",
+	"kind": "ui",
+	"criteria": [
+		{
+			"id": "C1",
+			"given": "the saiku-ui package.json overrides block",
+			"then": "a comment entry directly above it records that monaco-editor vendors its own inlined DOMPurify (esm/vs/base/browser/dompurify/dompurify.js, imported by domSanitize.js) which the dompurify override and lockfile scanners cannot reach"
+		},
+		{
+			"id": "C2",
+			"given": "the same comment entry",
+			"then": "it states the vendored DOMPurify version monaco-editor 0.58.0 ships (3.4.17, patched for the open 3.4.x advisories) and carries an explicit instruction to re-check DOMPurify.version in the vendored file on every monaco-editor bump"
+		},
+		{
+			"id": "C3",
+			"given": "the saiku-ui lockfile",
+			"then": "monaco-editor is at a release whose vendored DOMPurify is patched (>= 0.58.0, the first release vendoring 3.4.17)"
+		}
+	],
+	"command": ["node", "check.mjs"],
+	"timeoutSeconds": 60
+}
