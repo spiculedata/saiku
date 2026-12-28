@@ -380,7 +380,7 @@ public class OssieShelfSqlTranslatorTest {
     }
 
     @Test
-    public void unnamedRestrictedDatasetReachableThroughRelationshipIsPulledIntoFrom() {
+    public void unnamedRestrictedDatasetReachableThroughRelationshipIsAppliedAsSemiJoin() {
         addRowPredicate(semantic, "customers", "ROLE_APAC", "REGION = 'APAC'");
         relate(semantic, "orders", "customers");
 
@@ -389,14 +389,19 @@ public class OssieShelfSqlTranslatorTest {
         m.setValues(List.of(metric("revenue")));
 
         String sql = translator.translate(m, semantic, Set.of("ROLE_APAC"));
-        // customers is not on the shelf, but its window must still constrain the query —
-        // pulled into FROM so the auto-join rule links it, predicate ANDed into WHERE.
-        assertTrue(sql, sql.contains("FROM \"orders\", \"customers\""));
-        assertTrue(sql, sql.contains("WHERE REGION = 'APAC'"));
+        // customers is not on the shelf, but its window must still constrain the query — applied
+        // as a SEMI-JOIN on the fact's key (saiku#2702 review): the fact's FROM is unchanged, so
+        // its rows keep their multiplicity and SUM/COUNT stay exact.
+        assertTrue(sql, sql.contains("FROM \"orders\""));
+        assertTrue(sql, !sql.contains("FROM \"orders\", \"customers\""));
+        assertTrue(
+                sql,
+                sql.contains(
+                        "\"orders\".\"ORDERSKEY\" IN (SELECT \"CUSTOMERSKEY\" FROM \"customers\" WHERE REGION = 'APAC')"));
     }
 
     @Test
-    public void intermediateDatasetsOnTwoHopPathArePulledIn() {
+    public void twoHopPathIsAppliedAsNestedSemiJoinsWithoutJoiningThePath() {
         OssieModelDto.Dataset lineItems = new OssieModelDto.Dataset();
         lineItems.setName("line_items");
         lineItems.getFields().add(field("amount"));
@@ -410,13 +415,63 @@ public class OssieShelfSqlTranslatorTest {
         m.setValues(List.of(metric("revenue")));
 
         String sql = translator.translate(m, semantic, Set.of("ROLE_APAC"));
-        // The full path is named so the auto-join rule can chain the two hops (order within the
-        // FROM list follows discovery, not the path's direction).
-        assertTrue(sql, sql.contains("\"orders\""));
-        assertTrue(sql, sql.contains("\"line_items\""));
-        assertTrue(sql, sql.contains("\"customers\""));
-        assertTrue(sql, sql.startsWith("SELECT SUM(\"orders\".\"amount\") AS \"revenue\" FROM \"orders\", "));
-        assertTrue(sql, sql.contains("WHERE REGION = 'APAC'"));
+        // saiku#2702 review: the restriction is a nested semi-join over the path — the fact's
+        // FROM stays exactly the shelf's datasets (a plain join of line_items/customers would
+        // multiply SUM/COUNT across the one-to-many hops).
+        assertTrue(sql, sql.startsWith("SELECT SUM(\"orders\".\"amount\") AS \"revenue\" FROM \"orders\" WHERE "));
+        assertTrue(sql, !sql.contains("\"orders\", \"line_items\""));
+        assertTrue(
+                sql,
+                sql.contains(
+                        "\"orders\".\"ORDERSKEY\" IN (SELECT \"LINE_ITEMSKEY\" FROM \"line_items\" WHERE \"LINE_ITEMSKEY\""
+                                + " IN (SELECT \"CUSTOMERSKEY\" FROM \"customers\" WHERE REGION = 'APAC'))"));
+    }
+
+    @Test
+    public void oneToManySemiJoinFiltersTheFactsWithoutChangingTheirMultiplicity() {
+        // saiku#2702 review: the fan-out regression test. orders —(one-to-many)— line_items
+        // —(one-to-many)— customers: joining the path would return every order once per matching
+        // line item and once per matching customer, inflating SUM by the product of the
+        // multiplicities. The semi-join must keep FROM at the shelf's datasets so the aggregate
+        // stays the correctly filtered value (value pinned over the live warehouse by
+        // OssieFuzzIT.restrictedCallerAcrossOneToManyPathKeepsTheAggregateExact).
+        OssieModelDto.Dataset lineItems = new OssieModelDto.Dataset();
+        lineItems.setName("line_items");
+        lineItems.getFields().add(field("amount"));
+        semantic.getDatasets().add(lineItems);
+        addRowPredicate(semantic, "customers", "ROLE_APAC", "REGION = 'APAC'");
+        relate(semantic, "orders", "line_items");
+        relate(semantic, "line_items", "customers");
+
+        OssieQueryModel m = new OssieQueryModel();
+        m.setFactDataset("orders");
+        m.setValues(List.of(metric("revenue")));
+
+        String sql = translator.translate(m, semantic, Set.of("ROLE_APAC"));
+        assertTrue(sql, sql.contains("FROM \"orders\""));
+        assertTrue(sql, !sql.contains("JOIN"));
+        assertTrue(sql, !sql.contains("FROM \"orders\", \"line_items\""));
+        assertTrue(sql, !sql.contains(", \"customers\""));
+        assertTrue(sql, sql.contains(" IN (SELECT "));
+    }
+
+    @Test
+    public void caseInsensitiveShelfNameDoesNotDuplicateTheRestrictedTable() {
+        // saiku#2702 review: the shelf may name a dataset in a different case than the model
+        // declares it (rowPredicatesFor/findDataset are case-insensitive) — the old exact-match
+        // check pulled the same table into FROM twice and self-joined it. The semi-join path
+        // normalises names, so a differently-cased shelf name is treated as already named.
+        addRowPredicate(semantic, "customers", "ROLE_APAC", "REGION = 'APAC'");
+
+        OssieQueryModel m = new OssieQueryModel();
+        m.setFactDataset("orders");
+        m.setRows(List.of(fieldRef("Customers", "region")));
+        m.setValues(List.of(metric("revenue")));
+
+        String sql = translator.translate(m, semantic, Set.of("ROLE_APAC"));
+        assertTrue(sql, sql.contains("FROM \"orders\", \"Customers\""));
+        assertTrue(sql, !sql.contains("\"customers\""));
+        assertTrue(sql, sql.contains("REGION = 'APAC'"));
     }
 
     @Test
@@ -429,8 +484,13 @@ public class OssieShelfSqlTranslatorTest {
         m.setValues(List.of(metric("revenue")));
 
         String sql = translator.translate(m, semantic, Set.of("ROLE_APAC"));
-        assertTrue(sql, sql.contains("FROM \"orders\", \"customers\""));
-        assertTrue(sql, sql.contains("WHERE REGION = 'APAC'"));
+        // The relationship's declared direction (from the restricted side here) must not matter:
+        // the hop's column pair is read back in either direction.
+        assertTrue(sql, !sql.contains("FROM \"orders\", \"customers\""));
+        assertTrue(
+                sql,
+                sql.contains(
+                        "\"orders\".\"ORDERSKEY\" IN (SELECT \"CUSTOMERSKEY\" FROM \"customers\" WHERE REGION = 'APAC')"));
     }
 
     @Test
