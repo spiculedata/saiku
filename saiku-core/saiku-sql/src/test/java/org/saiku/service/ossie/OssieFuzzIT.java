@@ -562,10 +562,9 @@ public class OssieFuzzIT {
      * saiku#1393 follow-up (issue #2702, PR #2710). Quarantined here, not deleted, so PR #2710
      * can move and re-enable them against the implementation that makes them true.
      */
-    @Ignore(
-            "Requires restricted join paths (row predicates propagated through relationships), "
-                    + "the production semantics change split out of this CI/IT PR — saiku#1393 "
-                    + "follow-up, issue #2702 / PR #2710")
+    @Ignore("Requires restricted join paths (row predicates propagated through relationships), "
+            + "the production semantics change split out of this CI/IT PR — saiku#1393 "
+            + "follow-up, issue #2702 / PR #2710")
     @Test
     public void roleRestrictedWindowsAcrossRelationships() throws Exception {
         List<RestrictedCase> cases = defineJoinPathRestrictedCases();
