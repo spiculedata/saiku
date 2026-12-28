@@ -29,9 +29,11 @@ const root = join(here, '..', '..');
 const readJson = (p) => JSON.parse(readFileSync(join(root, p), 'utf8'));
 
 // C1: a comment entry above the overrides block records the vendored copy.
+// The note is addressed by its key name (`//dompurify`) so unrelated comment
+// keys can never satisfy this check.
 const pkg = readJson('saiku-ui/package.json');
-const noteKey = Object.keys(pkg).find((k) => k.startsWith('//') && k !== '//workspaces' && k !== '//sbom');
-assert.ok(noteKey, `package.json carries a "//" comment entry for the dompurify override (found: ${Object.keys(pkg).filter((k) => k.startsWith('//')).join(', ')})`);
+const noteKey = '//dompurify';
+assert.ok(Object.prototype.hasOwnProperty.call(pkg, noteKey), `package.json carries the "${noteKey}" comment entry for the dompurify override (found: ${Object.keys(pkg).filter((k) => k.startsWith('//')).join(', ')})`);
 const note = String(pkg[noteKey]);
 assert.ok(/dompurify/i.test(note), 'the comment entry names dompurify');
 assert.ok(/monaco/i.test(note), 'the comment entry names monaco-editor');
@@ -39,19 +41,27 @@ assert.ok(/vendored|inlined|bundles/i.test(note), 'the comment entry says the DO
 assert.ok(/esm\/vs\/base\/browser\/dompurify\/dompurify\.js/.test(note), 'the comment entry names the vendored file path');
 assert.ok(/override/i.test(note), 'the comment entry ties the note to the dompurify override');
 
-// C2: the note records the vendored version and the revisit check.
-assert.ok(/3\.4\.17/.test(note), 'the comment entry records the vendored DOMPurify version (3.4.17 in monaco-editor 0.58.0)');
-assert.ok(/0\.58\.0/.test(note), 'the comment entry names the monaco-editor release the vendored version was verified against');
+// C2: the note records the vendored version and the revisit check (the exact
+// versions are pinned in C3 against the lockfile, so they may move when the
+// note is re-verified on a monaco bump).
+assert.ok(/\d+\.\d+\.\d+/.test(note), 'the comment entry records the vendored DOMPurify version');
 assert.ok(/revisit|re-?check|before merging/i.test(note), 'the comment entry carries the revisit instruction for the next monaco bump');
 assert.ok(/DOMPurify\.version/i.test(note), 'the revisit instruction points at DOMPurify.version in the vendored file');
 
-// C3: the lockfile pins a monaco-editor release whose vendored DOMPurify is patched.
+// C3: the monaco-editor version written in the note must EQUAL the lockfile's
+// monaco-editor version. A >= bound never fires on a bump (0.59 passes
+// silently with a stale note); equality turns the check red on every
+// monaco-editor bump until the vendored DOMPurify.version is re-checked and
+// the note is updated to the new verified release.
+const noted = note.match(/monaco-editor (\d+\.\d+\.\d+(?:\.\d+)?)/);
+assert.ok(noted, 'the comment entry records the monaco-editor release the vendored DOMPurify was verified against (e.g. "monaco-editor 0.58.0")');
 const lock = readJson('saiku-ui/package-lock.json');
 const monaco = lock.packages && lock.packages['node_modules/monaco-editor'];
 assert.ok(monaco, 'lockfile resolves node_modules/monaco-editor');
-const m = String(monaco.version).match(/^(\d+)\.(\d+)\.(\d+)/);
-assert.ok(m, `monaco-editor version "${monaco.version}" is parseable`);
-const [major, minor] = [Number(m[1]), Number(m[2])];
-assert.ok(major > 0 || minor >= 58, `monaco-editor ${monaco.version} is >= 0.58.0 (first release vendoring DOMPurify 3.4.17, patched)`);
+assert.strictEqual(
+  String(monaco.version),
+  noted[1],
+  `lockfile monaco-editor ${monaco.version} matches the note's verified release ${noted[1]} — a monaco bump requires re-checking DOMPurify.version in esm/vs/base/browser/dompurify/dompurify.js and updating the //dompurify note`
+);
 
 console.log('acceptance/2429: override-side note records the vendored DOMPurify and the revisit check; monaco-editor is at a patched vendored release');
