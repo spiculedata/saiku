@@ -5,9 +5,44 @@ All notable changes to Saiku are documented here. This project follows
 
 ## Unreleased
 
+## 4.11.0 — 2026-12-28
+
+A security and workbench release. It closes the remaining gaps from the November security review (SQL workbench datasource security, file-engine confinement, AI named-set injection, credential leaks in logs), makes the daily AI cost budget actually enforce, adds per-role feature toggles, and ships the Model IDE's branch preview. Every fix ships with an acceptance spec.
+
 ### Upgrade notes (read before upgrading)
 
 - **The SQL workbench needs an explicit per-datasource grant for non-admins (saiku#2583).** Mondrian cube and member restrictions don't apply to raw SQL, so a `security.mapping` entry alone no longer admits a non-admin to the workbench on a `lookup` datasource. After upgrading, non-admin users lose workbench access to every existing `lookup` datasource. It drops out of their picker, and queries against it return `UNKNOWN_DATASOURCE`. To restore access, an administrator adds `security.sqlGrant=true` to the datasource's properties (Datasources admin view, advanced properties). Pair the grant with a read-only, restricted warehouse principal. Admins keep access to every datasource. See `docs/SQL-WORKBENCH-API.md`, "Lookup datasources and Mondrian role restrictions".
+- **The SQL workbench refuses `one2one`, `passthrough` and unrecognised `security.type` datasources (saiku#2532).** The workbench opens a raw JDBC connection, so it can't reproduce the role decision the OLAP path makes for these modes. They drop out of the workbench picker and return `UNKNOWN_DATASOURCE`. OLAP queries against them are unchanged.
+- **DuckDB URLs can't override the confinement options (saiku#2320).** A datasource URL, property or `jdbc.`-forwarded key that sets `enable_external_access`, `allowed_directories`, `allowed_paths`, `allowed_configs` or `lock_configuration` to anything other than the confined default is refused when the datasource is validated. SQLite, Derby and HSQLDB file paths are confined the same way, and `http(s)` catalog URLs are refused. Check file-engine datasources after upgrading.
+- **The daily AI cost budget now enforces (saiku#2529).** It used to be rebuilt on every request, so its per-user and per-instance ceilings never tripped. It is now one shared budget, and it also covers `/ai/explain`, `/ai/describe-query`, `/ai/ossie/ask` and `/ai/narrate-dashboard`. Heavy AI users may start hitting the configured daily limits, so review them.
+- **The Admin › Schemas upload modal is gone (saiku#1428).** Edit schemas in the Model IDE instead. The Schemas list, Edit links and Delete stay.
+
+### Security
+
+- **SQL workbench datasource security matches the OLAP path (saiku#2532, saiku#2583).** The picker and the query path apply the same role decision, before a JDBC connection opens. Refusals look like an unknown datasource, never "exists but denied".
+- **File-engine confinement gaps closed (saiku#2320).** `openConnection(String, Properties)`, used by the workbench, schema generator and M3→M4 converter, is now confined like the other overload. The DuckDB rewrite can no longer be skipped by URL text, Mondrian `Jdbc=` wrappers are rewritten with Mondrian's own parser, and H2 prefixes follow H2 2.x grammar.
+- **AI query named sets are validated (saiku#2541 follow-up).** A `namedSets[].expression` can no longer close the set and inject its own calculated member. Comments, statement keywords and unbalanced delimiters are refused, every reference must resolve, and PII-annotated levels inside a named set are refused like the same level on rows.
+- **Datasource credentials are redacted from connection-failure logs and admin API errors (saiku#2547).** On a pass-through datasource that was the signed-in user's plaintext password.
+- **Supply chain:** CI fails any pull-request job that builds PR content while the package credential is readable (saiku#2459). The Chainguard base image is pulled with GitHub OIDC, with no stored token. The agent guard parses push refspecs and compound commands.
+- **Dependency advisories:** es-toolkit 1.54.0 and postcss-selector-parser 7.2.1 in saiku-ui, and the MCP agent sample's Anthropic SDK 0.91.1.
+
+### Added
+
+- **Per-role feature toggles (saiku#2618).** A new Admin › Features tab can restrict Dashboards, Apps, Notebooks and the SQL workbench to chosen roles. Denials are enforced on the server (`403 FEATURE_DISABLED`), so a direct link doesn't get around them, and every change is audited. An untouched install behaves as before.
+- **Model IDE branch preview and side-by-side diff (saiku#1428).** Before saving, the IDE shows new, removed and changed cubes and every saved query, dashboard and app the change would break. Compare shows the saved and edited copies side by side.
+- **SQL workbench datasource info and table list (saiku#2599).** It shows the selected datasource's database, driver, catalog, schema and redacted JDBC URL, and lists its tables. Clicking a table inserts a `SELECT`.
+- **Default measure in the Cube Designer (saiku#2302),** set on the `<Cube>` properties panel.
+
+### Fixed
+
+- **SQL syntax errors are reported as syntax errors (saiku#2598).** A typo like `select * from 'account'` now returns `SQL_SYNTAX_ERROR` with the line, column and a hint, not "Only read-only queries are allowed here". Real writes are still refused as before.
+- **`<saiku-chart>`, `<saiku-embed>` and `<saiku-dashboard>` load again on Svelte 5.61 and later.**
+- **Embedded plugin tiles no longer re-run their query in a loop (saiku#2665).**
+- **Flaky Model IDE deep-link test fixed (saiku#2632).**
+
+### Dependencies
+
+Jetty 12.1.15, Jackson 2.23.0, Arrow 20.0.0, H2 2.5.252, Caffeine 3.3.1, Batik 1.20, xmlgraphics-commons 2.12, Rhino 1.9.2, Svelte 5.61, PostgreSQL JDBC 42.7.15 (tests), and a refreshed Wolfi base image.
 
 ## 4.10.0 — 2026-11-25
 
