@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { base } from '$app/paths';
+	import { base } from '$lib/paths';
 	const pillars = ['The Web', 'Reveal', 'The Deck', 'Ask', 'Signals', 'Borderlines', 'Cases'];
 	const routes: Record<string, string> = {
 		'The Deck': '/deck',
