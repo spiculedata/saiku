@@ -162,20 +162,23 @@ Which kinds work from another origin:
 | `dashboard` | yes | yes | yes |
 | `app` | yes | yes | yes |
 | `ai` | yes (POSTs `X-Saiku-Embed-Token` + `Content-Type`) | yes | yes |
-| `creator` (`authoring`) | **no** — write surface, keep it off the CORS recipe | **no** — do not proxy `/embed/authoring/` | yes |
+| `creator` (`authoring`) | **no** — write surface, keep it off the CORS recipe | yes — proxy `/rest/saiku/api/embed/authoring/` (and the bundle script) under your own origin, with the cookie headers dropped both ways | yes |
 
 Creator Mode is the one embed kind that writes, so it is deliberately **not
-supported cross-origin**: don't add it to the CORS allowlist and don't proxy its
-path through your site. Serve the host page from the Saiku origin itself if you
-need it (see [`creator-mode.md`](creator-mode.md) for the threat model).
+supported cross-origin**: never add `/rest/saiku/api/embed/authoring/` to a CORS
+allowlist (Option B). It does work when the host proxies Saiku under its own
+origin — include the authoring prefix in the scoped proxy (Option A), exactly
+like the read prefixes — or when the host page is served from the Saiku origin
+itself. See [`creator-mode.md`](creator-mode.md) for the threat model.
 
 **Option A, preferred: make it same-origin — but scope the proxy.** Proxy
 *exactly* these paths on your own site to the Saiku server, and nothing else:
 
 - the embed endpoints for the kinds you actually embed, and only those:
   `/rest/saiku/api/embed/query/`, `/rest/saiku/api/embed/dashboard/`,
-  `/rest/saiku/api/embed/app/`, `/rest/saiku/api/embed/ai/` (drop the ones you
-  don't use);
+  `/rest/saiku/api/embed/app/`, `/rest/saiku/api/embed/ai/`,
+  `/rest/saiku/api/embed/authoring/` (only if you embed Creator Mode; drop the
+  ones you don't use);
 - the embed bundle script(s) your page loads, e.g. `/ui/saiku-embed.js` (or
   skip this by npm-bundling the component).
 
