@@ -1,0 +1,19 @@
+{
+  "issue": 2653,
+  "title": "A focused unit test pins the guest share-tile query request contract: no session cookies on the guest call and the token stays in X-Saiku-Share-Token, never in the URL",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "saiku-ui/src/lib/api/aiQuery.share.test.ts with a mocked fetch around runSharedTileQuery",
+      "then": "it asserts the request is a POST whose URL encodes the tile ID, uses credentials 'omit' so no session cookie is attached, carries the guest token in the X-Saiku-Share-Token header, and never puts the token in the URL"
+    },
+    {
+      "id": "C2",
+      "given": "the mocked responses in the same file",
+      "then": "the test asserts a parseable success envelope is returned and that empty or malformed response bodies reject with the existing error contract"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 30
+}
