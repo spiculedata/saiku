@@ -1,6 +1,6 @@
 {
   "issue": 2421,
-  "title": "design-system.yml: the privileged publish job keeps ${{ out of its run scripts, pins setup-node at v7.1.0, and refuses any tarball that is not exactly one @concepttocloud/saiku-design-system package matching the build's version",
+  "title": "design-system.yml: the privileged publish job keeps ${{ out of its run scripts, pins setup-node to a full SHA at v7.1.0 or later, and refuses any tarball that is not exactly one @concepttocloud/saiku-design-system package matching the build's version",
   "kind": "ui",
   "criteria": [
     {
@@ -16,7 +16,7 @@
     {
       "id": "C3",
       "given": "the publish job's setup-node step",
-      "then": "it is pinned at the v7.1.0 commit SHA (949feb2413d6458794dcd2491c4babbbce0c15c1), the same pin the build job and the rest of the repository use since #2399"
+      "then": "it is pinned to a full commit SHA at v7.1.0 or later (the #2399 floor), the same SHA the build job uses"
     },
     {
       "id": "C4",

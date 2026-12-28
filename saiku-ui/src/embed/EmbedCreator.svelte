@@ -273,7 +273,11 @@
 					<div class="pick">
 						<label>
 							<span class="sr">{`Level ${i + 1}`}</span>
+							<!-- aria-label: Chromium folds the embedded select's option text into
+								the wrapping label's accessible name, so label text alone is not an
+								exact name for the control. -->
 							<select
+								aria-label={`Level ${i + 1}`}
 								class="control"
 								value={pick.level}
 								onchange={(e) => {
@@ -291,6 +295,7 @@
 						<label>
 							<span class="sr">{`Member filter for level ${i + 1}`}</span>
 							<select
+								aria-label={`Member filter for level ${i + 1}`}
 								class="control"
 								value={pick.members[0] ?? ''}
 								onchange={(e) => setMember(i, e.currentTarget.value)}
@@ -307,6 +312,7 @@
 				<label>
 					<span class="sr">Add a level</span>
 					<select
+						aria-label="Add a level"
 						class="control"
 						value=""
 						onchange={(e) => {

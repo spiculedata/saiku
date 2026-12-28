@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
-	import { base } from '$app/paths';
+	import { base } from '$lib/paths';
 	import type { SearchResult } from '$lib/types';
 
 	const MIN_QUERY_LENGTH = 2;
