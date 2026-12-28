@@ -1,0 +1,29 @@
+{
+  "issue": 2702,
+  "title": "OssieShelfSqlTranslator enforces row-level security for restricted datasets reachable via relationships, and denies when the restriction cannot be enforced",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a caller whose roles match row_predicates on a dataset the shelf never names, where that dataset reaches the query's datasets through the model's relationships",
+      "then": "translate() pulls the restricted dataset — and the intermediate datasets on the connecting path — into the FROM set so the auto-join rule links it, and its predicate is ANDed into the WHERE clause; leaving the restricted dataset off the shelf no longer aggregates the unrestricted warehouse"
+    },
+    {
+      "id": "C2",
+      "given": "a caller whose roles match row_predicates on a dataset with no relationship path to the query's datasets (or a model with no relationships at all)",
+      "then": "the translator refuses the query with SaikuAccessDeniedException — a restriction that cannot be enforced is a denial, never a silent drop of the predicate (fail-closed)"
+    },
+    {
+      "id": "C3",
+      "given": "a caller whose roles match no row_predicates on any dataset, over a model that declares restricted datasets and relationships",
+      "then": "the emitted SQL and the aggregate results (SUM/COUNT) are unchanged — no extra FROM datasets, no injected predicates — pinning that the join-path extension never over-restricts or fan-out-inflates an unrestricted caller"
+    },
+    {
+      "id": "C4",
+      "given": "the OssieFuzzIT role-restricted pass over shelves that never reference the restricted geography dataset",
+      "then": "the leak check pins the new contract — those shelves are now constrained through the fact-to-geography relationship (strict subset, no leaked region) — and the old byte-identical expectation for unrelated datasets is deliberately replaced, not dropped"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}
