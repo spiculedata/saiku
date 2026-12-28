@@ -86,7 +86,7 @@ it was rebuilt as a modern Semantic Layer on top of:
   programmatic consumer share a zero-copy result envelope.
 - **Jetty 12 EE10 + Jersey 3.1 + Spring 6 + Spring Security 6.5** in a
   single-JAR Picocli launcher.
-- **SvelteKit 5 + Vite** for the SPA (built independently from the
+- **SvelteKit 3 + Svelte 5 + Vite** for the SPA (built independently from the
   `saiku-ui/` directory in this repository, served from inside the same
   JAR at `/ui/`).
 
@@ -242,7 +242,9 @@ CI, the merge queue, images, previews and the demo deployment fit together, see
 
 ## Build from source
 
-JDK 21 + Maven 3.9+ required.
+JDK 22 + Maven 3.9+ required for the full reactor (main artifacts still
+compile at `release 21`, so the shipped runtime runs on JRE 21+ — see
+[`TESTING.md`](TESTING.md)).
 
 **Set up GitHub Packages auth first, or the build fails before it compiles.** Saiku's Mondrian fork, olap4j,
 saiku-query and Ossie artifacts are published to GitHub Packages, which requires an authenticated token **even

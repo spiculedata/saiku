@@ -48,7 +48,7 @@ SAIKU_ALLOW_DEFAULT_ADMIN=true java -jar saiku-launcher/target/saiku-<version>.j
 #        SAIKU_DEMO=true, or a real SAIKU_ADMIN_PASSWORD is set (saiku#1153)
 ```
 
-For the SvelteKit UI (`saiku-ui/`, version-tracked independently as 3.17.0):
+For the SvelteKit UI (`saiku-ui/`, version-tracked independently as 3.21.0):
 
 ```bash
 cd saiku-ui && npm install && npm run dev     # vite dev server
@@ -96,7 +96,7 @@ The PAT must be a **classic** token with the `read:packages` scope — [GitHub o
 - `saiku-webapp` — packages the Servlet web app (`packaging=war`). Spring 6 wiring lives in `src/main/webapp/WEB-INF/applicationContext*.xml` + `spring-rest.xml` + `spring-servlet.xml`. Auth is Spring Security 6.5 (memory-backed for the embedded build via `applicationContext-spring-security-memory.xml`; `users.properties` seeds admin/admin).
 - `saiku-launcher` — runnable distribution. Picocli CLI (`SaikuLauncher.ServeCommand`) + embedded **Jetty 12 EE10** WebApp serving the saiku-webapp WAR. Shade-plugin produces `saiku-<version>.jar` containing the WAR under `webapp/saiku.war`, the H2 FoodMart seed SQL, and the Mondrian schema template `seed/foodmart.sds.template`. On first run it materialises `saiku-home/` (data, repository, sessions, logs, plugins) next to the JAR. Sessions persist via Jetty `FileSessionDataStore`.
 
-`saiku-ui` (SvelteKit 2 + Svelte 5 + Vite 6 + monaco + ECharts + apache-arrow) is built independently and served as static assets at `/ui/` — the launcher serves the Maven-built `dist/` from inside the JAR.
+`saiku-ui` (SvelteKit 3 + Svelte 5 + Vite 8 + monaco + ECharts + apache-arrow) is built independently and served as static assets at `/ui/` — the launcher serves the Maven-built `dist/` from inside the JAR.
 
 **Mondrian backend chain** (see `docs/mondrian-fork.md`): Saiku uses the Spicule fork `pentaho:mondrian:4.8.1.x` which ships a Calcite-based SQL planner alongside the original SqlQuery builder. **Calcite is the default**; force legacy with `-Dmondrian.backend=legacy`. Dialect coverage in `mondrian.calcite.CalciteDialectMap` is **tiered**, and the tiers are not equivalent: hand-curated entries (H2, HSQLDB, PostgreSQL, DuckDB, Redshift, Hive, Trino, Exasol, Spark, Phoenix, LucidDB, BigQuery) keep their product dialect; everything else Calcite recognises — **including MySQL/MariaDB, Oracle and MSSQL** — resolves via `SqlDialectFactoryImpl` and is then rebuilt by `forceQuoting()` into a bare ANSI `SqlDialect`, so its backtick/bracket quoting and product-specific unparse are lost and MySQL rejects the emitted SQL (saiku#1886, fork-side). Only products Calcite does not know fall through to legacy with a one-shot WARN. Do not describe Tier-2 databases as "natively mapped" — see `docs/mondrian-fork.md` for the full table and the MySQL workaround. Un-excluding Calcite from `saiku-webapp/pom.xml` pulls in `calcite-core:1.41`, `avatica-core:1.27`, `guava:33.4.8-jre` (pinned — Calcite needs a newer API than Mondrian's historical 18.0), `protobuf-java:3.25.8` (pinned — beats the 2.4.1 transitive from `serenity-bdd → operadriver`).
 

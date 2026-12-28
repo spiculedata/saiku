@@ -306,6 +306,12 @@ jobs:
           cache-dependency-path: saiku-ui/package-lock.json
       - name: Install deps
         run: npm ci
+      # saiku#2634: a mocked e2e spec importing `test` from bare `@playwright/test`
+      # still runs but never records its page execution in `coverage:browser` —
+      # only the `page` fixture re-exported by `e2e/fixtures/coverage.ts` writes the
+      # raw V8 reports. Live specs (*.live.spec.ts) intentionally stay exempt.
+      - name: e2e coverage-fixture guard
+        run: node --test scripts/e2e-fixture-guard.test.mjs
       - name: svelte-check + tsc
         run: npm run check
       # Flake policy for vitest (docs/ci-flakes.md): attempt 1, then ONE re-run of only
