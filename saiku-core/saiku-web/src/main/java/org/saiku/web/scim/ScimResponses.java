@@ -20,6 +20,15 @@ public final class ScimResponses {
     public static final String SCIM_JSON = "application/scim+json;charset=UTF-8";
 
     /**
+     * The SCIM resources accept this variant too: RFC 7644 §3.1 says a server MUST accept
+     * {@code application/scim+json} and SHOULD return it, but real IdPs (Okta, Entra) commonly
+     * send {@code Accept: application/json}. Listing both in {@code @Produces} keeps the SCIM
+     * media type as the default response while a plain-JSON {@code Accept} gets JSON instead
+     * of a 406 Not Acceptable.
+     */
+    public static final String PLAIN_JSON = jakarta.ws.rs.core.MediaType.APPLICATION_JSON;
+
+    /**
      * Defence in depth behind {@link ScimAuthFilter}: the filter already 401s an absent or
      * unknown bearer, so reaching a resource method without a SCIM principal means the filter
      * chain was misrouted. Fail closed rather than serving a user directory to it.
