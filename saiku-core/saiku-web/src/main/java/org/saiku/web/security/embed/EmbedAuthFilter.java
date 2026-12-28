@@ -10,7 +10,6 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
-import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -539,17 +538,19 @@ public class EmbedAuthFilter extends OncePerRequestFilter {
         if (rest.isEmpty()) {
             return null;
         }
-        // The embed resource path is URL-encoded in the URI; decode for
-        // comparison against the stored canonical path.
-        String decoded = URLDecoder.decode(rest, StandardCharsets.UTF_8);
+        // saiku#2435: RequestPaths has already percent-decoded the path exactly
+        // once, so {@code rest} is the literal resource name (a {@code +} in a
+        // file name stays a {@code +}); do NOT decode again — a second decode
+        // turns {@code +} into a space and false-denies names like
+        // "Sales + Margin.saiku".
         // Stored resource paths follow the repository convention of a leading
         // "/" (mirrors ShareToken.dashboardPath); the URI segment after
         // "/embed/query/" or "/embed/dashboard/" doesn't have one, so prepend
         // it to normalize the comparison.
-        if (!decoded.startsWith("/")) {
-            decoded = "/" + decoded;
+        if (!rest.startsWith("/")) {
+            rest = "/" + rest;
         }
-        return new ResourceTarget(kind, decoded);
+        return new ResourceTarget(kind, rest);
     }
 
     /**
@@ -564,8 +565,8 @@ public class EmbedAuthFilter extends OncePerRequestFilter {
      *     to the Spring chain, which has no author rule for a nameless target
      */
     private static ResourceTarget parseAuthoringTarget(String rest) {
-        String decoded = URLDecoder.decode(rest, StandardCharsets.UTF_8);
-        String[] segments = decoded.split("/");
+        // saiku#2435: already decoded once by RequestPaths; see parseTarget.
+        String[] segments = rest.split("/");
         if (segments.length < CUBE_REF_SEGMENTS) {
             return null;
         }
