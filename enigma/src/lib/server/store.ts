@@ -1,4 +1,5 @@
-import { env } from '$env/dynamic/private';
+// Server-only: SvelteKit 3 removed $env/dynamic/private; adapter-node exposes the process env.
+const env = process.env;
 import pg from 'pg';
 import { CASE_STATUSES, CASE_PRIORITIES, type CaseStatus, type CasePriority } from '$lib/caseTypes';
 

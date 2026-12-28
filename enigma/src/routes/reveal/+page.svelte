@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { base } from '$app/paths';
+	import { base } from '$lib/paths';
 	import { riskBand, jurisdictionFlag } from '$lib/format';
 	import GraphExplorer from '$lib/components/GraphExplorer.svelte';
 	import type { PageData } from './$types';

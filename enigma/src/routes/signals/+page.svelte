@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { base } from '$app/paths';
+	import { base } from '$lib/paths';
 	import DeckChart from '$lib/components/DeckChart.svelte';
 	import type { PageData } from './$types';
 
