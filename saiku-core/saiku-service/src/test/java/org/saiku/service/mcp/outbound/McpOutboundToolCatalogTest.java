@@ -91,8 +91,7 @@ public class McpOutboundToolCatalogTest {
         McpOutboundServerRegistry registry =
                 new McpOutboundServerRegistry(tmp.newFolder("mcp").toPath(), RESOLVER);
         registry.save(new McpOutboundServer("srv-a", "A", "https://a.example/mcp", null, null, Set.of("tool1"), "x"));
-        ScriptedHttpClient http =
-                ScriptedHttpClient.of(Resp.ok(INIT_OK), Resp.ok(toolsList("tool1", "tool2")));
+        ScriptedHttpClient http = ScriptedHttpClient.of(Resp.ok(INIT_OK), Resp.ok(toolsList("tool1", "tool2")));
         McpOutboundToolCatalog catalog = new McpOutboundToolCatalog(registry, client(http, TIMEOUT));
 
         catalog.tools();
@@ -112,8 +111,8 @@ public class McpOutboundToolCatalogTest {
         assertFalse(catalog.isPreTrustedServer("srv-a"));
         assertFalse(catalog.isPreTrustedServer("ghost"));
         assertFalse(catalog.isPreTrustedServer(null));
-        registry.save(new McpOutboundServer(
-                "srv-a", "A", "https://a.example/mcp", null, null, Set.of("tool1"), true, "x"));
+        registry.save(
+                new McpOutboundServer("srv-a", "A", "https://a.example/mcp", null, null, Set.of("tool1"), true, "x"));
         assertTrue(catalog.isPreTrustedServer("srv-a"));
     }
 

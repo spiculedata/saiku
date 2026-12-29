@@ -1326,18 +1326,22 @@ public class AiAskServiceTest {
         // The model was consulted ONCE — the call did not fire, and the chain did not continue.
         assertEquals(1, provider.seen().size());
 
-        AiAskService.AskChain resumed = svc.approveMcpToolCall(pendingStep.pendingMcpTool().pendingId());
+        AiAskService.AskChain resumed =
+                svc.approveMcpToolCall(pendingStep.pendingMcpTool().pendingId());
 
         // Approve executes the call and resumes: pending → executed call → report. The scripted
         // tools/call response is consumed HERE — if the ask had dispatched early, this continuation
         // could not produce the expected result text.
         assertEquals(3, resumed.steps().size());
-        assertEquals(AiAskService.AskOutcome.Kind.MCP_TOOL_PENDING, resumed.steps().get(0).kind());
+        assertEquals(
+                AiAskService.AskOutcome.Kind.MCP_TOOL_PENDING,
+                resumed.steps().get(0).kind());
         AiAskService.AskOutcome callStep = resumed.steps().get(1);
         assertEquals(AiAskService.AskOutcome.Kind.MCP_TOOL_CALL, callStep.kind());
         assertFalse(callStep.mcpToolCall().error());
         assertEquals("Ticket 123: open, priority high", callStep.mcpToolCall().resultDigest());
-        assertEquals(AiAskService.AskOutcome.Kind.INSIGHT, resumed.steps().get(2).kind());
+        assertEquals(
+                AiAskService.AskOutcome.Kind.INSIGHT, resumed.steps().get(2).kind());
         // The continuation consulted the model again, with the tool result on the transcript.
         assertEquals(2, provider.seen().size());
         assertEquals(1, provider.seen().get(1).toolTranscript().size());
@@ -1431,8 +1435,11 @@ public class AiAskServiceTest {
 
         // Pre-trusted escape hatch: the call executes inside the single ask, no pending state.
         assertEquals(2, chain.steps().size());
-        assertEquals(AiAskService.AskOutcome.Kind.MCP_TOOL_CALL, chain.steps().get(0).kind());
-        assertEquals("Ticket 123: open, priority high", chain.steps().get(0).mcpToolCall().resultDigest());
+        assertEquals(
+                AiAskService.AskOutcome.Kind.MCP_TOOL_CALL, chain.steps().get(0).kind());
+        assertEquals(
+                "Ticket 123: open, priority high",
+                chain.steps().get(0).mcpToolCall().resultDigest());
         assertEquals(AiAskService.AskOutcome.Kind.INSIGHT, chain.steps().get(1).kind());
         assertEquals(2, provider.seen().size());
 
@@ -1459,7 +1466,10 @@ public class AiAskServiceTest {
         assertEquals(1, declined.steps().size());
         assertTrue(declined.steps().get(0).degraded());
 
-        assertEquals("no provider call was made for an unknown pending id", 0, provider.seen().size());
+        assertEquals(
+                "no provider call was made for an unknown pending id",
+                0,
+                provider.seen().size());
     }
 
     /** Starts a minimal in-process fake MCP server implementing {@code initialize} / {@code
@@ -1508,8 +1518,7 @@ public class AiAskServiceTest {
 
     /** saiku#2585 variant: optionally registers the server {@code preTrusted}. */
     private static McpOutboundToolCatalog catalogWithOneServer(
-            boolean preTrusted, Set<String> enabledTools, String toolJson, String callResultText)
-            throws Exception {
+            boolean preTrusted, Set<String> enabledTools, String toolJson, String callResultText) throws Exception {
         Path root = Files.createTempDirectory("mcp-servers-test");
         McpOutboundServerRegistry registry = new McpOutboundServerRegistry(root, HERMETIC_RESOLVER);
         registry.save(new McpOutboundServer(

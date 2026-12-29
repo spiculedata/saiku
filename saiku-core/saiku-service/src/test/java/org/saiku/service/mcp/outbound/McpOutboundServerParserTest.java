@@ -68,11 +68,12 @@ public class McpOutboundServerParserTest {
         assertTrue(McpOutboundServerParser.parse("a.json", explicit, RESOLVER).preTrusted());
 
         String explicitFalse = "{\"id\":\"a\",\"name\":\"A\",\"url\":\"https://e.com/mcp\",\"preTrusted\":false}";
-        assertFalse(McpOutboundServerParser.parse("a.json", explicitFalse, RESOLVER).preTrusted());
+        assertFalse(
+                McpOutboundServerParser.parse("a.json", explicitFalse, RESOLVER).preTrusted());
 
         // Back-compat constructor arity (no preTrusted argument) = confirmation required.
-        assertFalse(new McpOutboundServer("a", "A", "https://e.com/mcp", null, null, java.util.Set.of(), "x")
-                .preTrusted());
+        assertFalse(
+                new McpOutboundServer("a", "A", "https://e.com/mcp", null, null, java.util.Set.of(), "x").preTrusted());
     }
 
     /** saiku#2542: the outbound gate is https-only and refuses internal addresses, like the alert

@@ -202,13 +202,13 @@ public final class AiAskApi {
          */
         private McpToolCallDto mcpToolCall;
 
-    /**
-     * saiku#2585: the model-chosen outbound MCP tool call awaiting user confirmation. Present only
-     * on a {@code MCP_TOOL_PENDING} step of a chain response — the tool, server and arguments are
-     * named so the user can decide; the call has NOT been sent. {@code pendingId} rides back on
-     * {@code POST /ai/ask/mcp/{pendingId}/approve} / {@code .../decline}.
-     */
-    private McpPendingToolCallDto pendingMcpToolCall;
+        /**
+         * saiku#2585: the model-chosen outbound MCP tool call awaiting user confirmation. Present only
+         * on a {@code MCP_TOOL_PENDING} step of a chain response — the tool, server and arguments are
+         * named so the user can decide; the call has NOT been sent. {@code pendingId} rides back on
+         * {@code POST /ai/ask/mcp/{pendingId}/approve} / {@code .../decline}.
+         */
+        private McpPendingToolCallDto pendingMcpToolCall;
 
         public boolean isDegraded() {
             return degraded;

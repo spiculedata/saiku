@@ -127,6 +127,12 @@ public final class LiveEvalAskAdapter implements EvalAskAdapter {
             case MCP_TOOL_CALL ->
                 EvalAskResult.forDegraded(
                         outcome.model(), "mcp-tool-call intent not yet supported by the eval harness");
+            // saiku#2585: a model-chosen outbound call parked for user approval. The eval
+            // harness has no human in the loop to approve it, so the chain cannot reach a
+            // terminal step; report it as degraded rather than silently mis-scoring.
+            case MCP_TOOL_PENDING ->
+                EvalAskResult.forDegraded(
+                        outcome.model(), "mcp-tool-call awaiting approval; not supported by the eval harness");
         };
     }
 

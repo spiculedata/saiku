@@ -78,6 +78,7 @@ public class AiAuditEntry {
 
     /** Approval values for a model-chosen outbound MCP call (saiku#2585). */
     public static final String APPROVAL_APPROVED = "approved";
+
     public static final String APPROVAL_DECLINED = "declined";
     public static final String APPROVAL_PRE_TRUSTED = "pre_trusted";
 

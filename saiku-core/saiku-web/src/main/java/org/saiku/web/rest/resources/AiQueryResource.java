@@ -1753,9 +1753,8 @@ public class AiQueryResource {
             // Unknown / expired / already-decided id: honest refusal to CLAIM a stop that did not
             // happen, without making it an HTTP error.
             out.setDeclined(false);
-            out.setReason(last.degraded() && last.reason() != null
-                    ? last.reason()
-                    : "no pending tool call was stopped");
+            out.setReason(
+                    last.degraded() && last.reason() != null ? last.reason() : "no pending tool call was stopped");
         }
         return Response.ok(out).type(MediaType.APPLICATION_JSON).build();
     }

@@ -613,12 +613,7 @@ public class AiAskService {
      * a pending state (an unresolvable name is refused locally without a confirmation round-trip).
      */
     public record McpPendingToolCall(
-            String pendingId,
-            String qualifiedName,
-            String serverId,
-            String toolName,
-            String argumentsJson,
-            int step) {}
+            String pendingId, String qualifiedName, String serverId, String toolName, String argumentsJson, int step) {}
 
     /**
      * saiku#2585: the parked continuation state behind a {@link McpPendingToolCall} — everything the
@@ -1189,9 +1184,7 @@ public class AiAskService {
             // provider never uses on that turn. Turn-1 (empty transcript) always uses the caller's ft
             // so it can still emit_query.
             NlAskRequest.ForceTool turnForceTool =
-                    (cfg.forceReport() && !run.transcript.isEmpty())
-                            ? NlAskRequest.ForceTool.INSIGHT
-                            : cfg.ft();
+                    (cfg.forceReport() && !run.transcript.isEmpty()) ? NlAskRequest.ForceTool.INSIGHT : cfg.ft();
             NlAskRequest req = new NlAskRequest(
                     cfg.ref(),
                     cfg.effectiveQuestion(),
@@ -1247,8 +1240,7 @@ public class AiAskService {
                         break;
                     }
                     String mcpCallId = toolCallId(resp, i);
-                    String fedBack =
-                            summary.error() ? "ERROR: " + summary.resultDigest() : summary.resultDigest();
+                    String fedBack = summary.error() ? "ERROR: " + summary.resultDigest() : summary.resultDigest();
                     run.transcript.add(new ToolTurn(mcpCallId, summary.qualifiedName(), resp.payloadJson(), fedBack));
                     continue;
                 }
@@ -1269,8 +1261,7 @@ public class AiAskService {
                         break;
                     }
                     String mcpCallId = toolCallId(resp, i);
-                    String fedBack =
-                            summary.error() ? "ERROR: " + summary.resultDigest() : summary.resultDigest();
+                    String fedBack = summary.error() ? "ERROR: " + summary.resultDigest() : summary.resultDigest();
                     run.transcript.add(new ToolTurn(mcpCallId, summary.qualifiedName(), resp.payloadJson(), fedBack));
                     continue;
                 }
@@ -1295,8 +1286,12 @@ public class AiAskService {
                 parked.callId = toolCallId(resp, i);
                 run.steps.add(AskOutcome.okMcpToolPending(
                         new McpPendingToolCall(
-                                pendingId, qualifiedName, descriptor.serverId(), descriptor.toolName(),
-                                resp.payloadJson(), i),
+                                pendingId,
+                                qualifiedName,
+                                descriptor.serverId(),
+                                descriptor.toolName(),
+                                resp.payloadJson(),
+                                i),
                         resp.model()));
                 run.nextStep = i + 1;
                 break; // this HTTP turn ends here; approval resumes the chain
@@ -1386,8 +1381,7 @@ public class AiAskService {
         if (p == null) {
             return new AskChain(
                     List.of(AskOutcome.degraded(
-                            "Unknown, expired or already-decided outbound tool call — nothing was executed.",
-                            null)),
+                            "Unknown, expired or already-decided outbound tool call — nothing was executed.", null)),
                     false);
         }
         if (!approve) {
@@ -1470,9 +1464,9 @@ public class AiAskService {
     /** Authenticated principal for audit entries; "anonymous" when no context is bound (tests). */
     private static String auditUser() {
         try {
-            org.springframework.security.core.Authentication a = org.springframework.security.core.context
-                    .SecurityContextHolder.getContext()
-                    .getAuthentication();
+            org.springframework.security.core.Authentication a =
+                    org.springframework.security.core.context.SecurityContextHolder.getContext()
+                            .getAuthentication();
             return (a != null && a.getName() != null && !a.getName().isBlank()) ? a.getName() : "anonymous";
         } catch (RuntimeException e) {
             return "anonymous";

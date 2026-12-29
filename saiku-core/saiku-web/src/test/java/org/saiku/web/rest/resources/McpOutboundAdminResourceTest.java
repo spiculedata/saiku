@@ -102,7 +102,9 @@ public class McpOutboundAdminResourceTest {
         assertTrue(back.preTrusted);
 
         // And the default stays OFF — omitting the field never pre-trusts anything.
-        assertEquals(200, resource.save("plain", dto("https://mcp.plain.com/mcp", null)).getStatus());
+        assertEquals(
+                200,
+                resource.save("plain", dto("https://mcp.plain.com/mcp", null)).getStatus());
         assertFalse(resource.list().stream()
                 .filter(s -> s.id.equals("plain"))
                 .findFirst()
