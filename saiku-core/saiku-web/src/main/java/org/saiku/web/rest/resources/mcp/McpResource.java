@@ -671,19 +671,43 @@ public class McpResource {
         // doesn't know about it (it's a query-string param on the REST API).
         ObjectNode copy = args.isObject() ? ((ObjectNode) args).deepCopy() : MAPPER.createObjectNode();
         copy.remove("format");
-        // saiku#2325: omitted -> default; 0/negative/huge -> server maximum. "No cap" is never
+        // saiku#2325: omitted -> default; huge -> clamped to the server maximum. "No cap" is never
         // reachable from an MCP caller (an agent can be steered into sending limit:0).
+        // saiku#2425: an invalid limit no longer resolves to the MAXIMUM — that silently handed an
+        // agent sending garbage a 10 000-row answer. Zero or negative falls back to the default;
+        // a non-numeric limit is a malformed argument and is rejected, consistent with how this
+        // resource parses every other integer argument (optionalInt).
         if (!copy.hasNonNull("limit")) {
             copy.put("limit", RUN_QUERY_DEFAULT_LIMIT);
         } else {
-            int requested = copy.get("limit").asInt(0);
-            copy.put("limit", requested <= 0 ? RUN_QUERY_MAX_LIMIT : Math.min(requested, RUN_QUERY_MAX_LIMIT));
+            copy.put("limit", resolveRunQueryLimit(copy.get("limit")));
         }
         try {
             return MAPPER.treeToValue(copy, AiQueryRequest.class);
         } catch (JsonProcessingException e) {
             throw new InvalidArgsException("invalid query arguments: " + e.getMessage());
         }
+    }
+
+    /**
+     * saiku#2425: resolve a caller-supplied {@code limit} for run_query/preview_query. Zero or a
+     * negative value falls back to {@link #RUN_QUERY_DEFAULT_LIMIT} (never to the maximum); a value
+     * above {@link #RUN_QUERY_MAX_LIMIT} is clamped to it; a non-numeric value is rejected as a
+     * malformed argument.
+     */
+    private static int resolveRunQueryLimit(JsonNode node) {
+        int requested;
+        if (node.isNumber()) {
+            requested = node.intValue();
+        } else {
+            try {
+                requested = Integer.parseInt(node.asText().trim());
+            } catch (NumberFormatException e) {
+                throw new InvalidArgsException("Argument 'limit' must be an integer");
+            }
+        }
+        if (requested <= 0) return RUN_QUERY_DEFAULT_LIMIT;
+        return Math.min(requested, RUN_QUERY_MAX_LIMIT);
     }
 
     /* ------------------------------ tools/list ----------------------------- */
@@ -745,8 +769,8 @@ public class McpResource {
             + "\"order\":{\"type\":\"array\"},"
             + "\"limit\":{\"type\":\"integer\",\"default\":" + RUN_QUERY_DEFAULT_LIMIT + ","
             + "\"description\":\"Max rows. Defaults to " + RUN_QUERY_DEFAULT_LIMIT
-            + " when omitted; values above " + RUN_QUERY_MAX_LIMIT + " (and 0) are clamped to " + RUN_QUERY_MAX_LIMIT
-            + ".\"},"
+            + " when omitted; 0 or a negative value also becomes the default; values above "
+            + RUN_QUERY_MAX_LIMIT + " are clamped to " + RUN_QUERY_MAX_LIMIT + ".\"},"
             + "\"visualTotals\":{\"type\":\"boolean\"},"
             + "\"nonEmpty\":{\"type\":\"boolean\"},"
             + NAMED_SETS_SCHEMA + ","

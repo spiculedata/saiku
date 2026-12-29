@@ -169,11 +169,12 @@ public class McpOutboundAdminResource {
         }
 
         Set<String> enabledTools = body.enabledTools == null ? Set.of() : new LinkedHashSet<>(body.enabledTools);
+        boolean preTrusted = body.preTrusted;
 
         McpOutboundServer server;
         try {
             server = new McpOutboundServer(
-                    id, body.name, body.url, authHeaderName, authHeaderValue, enabledTools, id + ".json");
+                    id, body.name, body.url, authHeaderName, authHeaderValue, enabledTools, preTrusted, id + ".json");
             registry.save(server);
             if (catalog != null) {
                 catalog.forceRefresh();
@@ -248,6 +249,7 @@ public class McpOutboundAdminResource {
         d.hasAuthHeader = s.hasAuthHeader();
         d.authHeaderName = s.hasAuthHeader() ? s.authHeaderName() : null;
         d.enabledTools = new ArrayList<>(s.enabledTools());
+        d.preTrusted = s.preTrusted();
         return d;
     }
 
@@ -264,5 +266,10 @@ public class McpOutboundAdminResource {
         public String authHeaderValue;
         public boolean hasAuthHeader;
         public List<String> enabledTools;
+        /**
+         * saiku#2585: when true, model-chosen calls to this server skip user confirmation. Defaults
+         * to false — confirmation is the default posture for every tool the MODEL picks.
+         */
+        public boolean preTrusted;
     }
 }

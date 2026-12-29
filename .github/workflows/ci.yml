@@ -110,28 +110,22 @@ jobs:
           distribution: temurin
           java-version: "22"
           cache: maven
-      # The Spicule deps live across three GH Packages registries (mondrian-saiku,
-      # olap4j, olap4j-xmlaserver). setup-java only wires one <server>, so we
-      # write the full settings.xml ourselves. One PAT (read:packages) covers
-      # all three. GH_PACKAGES_TOKEN is a repo secret — the auto-issued
-      # GITHUB_TOKEN can't read packages across orgs.
-      - name: Configure Maven settings.xml
+      # The Spicule deps live across five GH Packages registries (mondrian-saiku,
+      # olap4j, olap4j-xmlaserver, saiku-query, ossie); the auto-issued
+      # GITHUB_TOKEN can't read packages across orgs, so GH_PACKAGES_TOKEN (a
+      # repo secret) is needed. saiku#2492 (design on #2459): the credential is
+      # confined to THIS staging step — it parses the coordinates from the
+      # reactor poms as plain XML and runs dependency:get from a neutral temp
+      # directory, so no Maven/npm lifecycle code ever executes over PR
+      # content while the credential is on disk. The staged settings file is
+      # removed on exit; the mvn verify step below runs with no package
+      # credential in the environment and resolves the cross-org artifacts
+      # from ~/.m2 and everything else from Central.
+      - name: Stage GitHub Packages artifacts
         env:
           GH_PACKAGES_USER: ${{ github.actor }}
           GH_PACKAGES_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
-        run: |
-          mkdir -p ~/.m2
-          cat > ~/.m2/settings.xml <<EOF
-          <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
-            <servers>
-              <server><id>github-mondrian-saiku</id><username>${GH_PACKAGES_USER}</username><password>${GH_PACKAGES_TOKEN}</password></server>
-              <server><id>github-olap4j</id><username>${GH_PACKAGES_USER}</username><password>${GH_PACKAGES_TOKEN}</password></server>
-              <server><id>github-olap4j-xmlaserver</id><username>${GH_PACKAGES_USER}</username><password>${GH_PACKAGES_TOKEN}</password></server>
-              <server><id>github-saiku-query</id><username>${GH_PACKAGES_USER}</username><password>${GH_PACKAGES_TOKEN}</password></server>
-              <server><id>github-ossie</id><username>${GH_PACKAGES_USER}</username><password>${GH_PACKAGES_TOKEN}</password></server>
-            </servers>
-          </settings>
-          EOF
+        run: ./scripts/stage-packages-artifacts.sh
       - name: Check licence headers
         # Presence-check only: the tree carries Spicule, OSBI, Stoellberger and
         # Pentaho EPL headers that must not be homogenised, which is why Spotless's
@@ -214,14 +208,51 @@ jobs:
               fail=1
               continue
             fi
-            total=$(grep -hoE 'tests="[0-9]+"' "${reports}"/TEST-*.xml \
+            # saiku#2197 review: subtract skipped= so an all-skipped suite can never pass the floor
+            tests=$(grep -hoE 'tests="[0-9]+"' "${reports}"/TEST-*.xml \
                       | grep -oE '[0-9]+' | awk '{s+=$1} END {print s+0}')
+            skipped=$(grep -hoE 'skipped="[0-9]+"' "${reports}"/TEST-*.xml \
+                      | grep -oE '[0-9]+' | awk '{s+=$1} END {print s+0}')
+            total=$((tests - skipped))
             echo "  ${module}: ${total} tests (floor ${floor})"
             if (( total < floor )); then
               echo "::error::${module} test count ${total} below floor ${floor} — did you delete a test?"
               fail=1
             fi
           done < <(jq -r '.modules | to_entries[] | "\(.key)\t\(.value)"' "$FLOORS")
+          exit "$fail"
+
+      - name: Verify integration test floors (saiku#2197)
+        # Same ratchet against Failsafe reports: fails if any module's
+        # integration-test total drops below its floor in
+        # .github/test-floors.json (key: itModules). Catches a dropped
+        # Failsafe binding or a config change that silently skips the whole
+        # IT suite — e.g. the SQL module's *IT classes, which Surefire's
+        # default includes never select. CI's mvn verify runs with
+        # -DskipITs=false, so these reports exist on every gate run.
+        run: |
+          set -euo pipefail
+          FLOORS=.github/test-floors.json
+          fail=0
+          while IFS=$'\t' read -r module floor; do
+            reports="${module}/target/failsafe-reports"
+            if [[ ! -d "$reports" ]]; then
+              echo "::error::No failsafe-reports for ${module} — integration tests did not run (dropped Failsafe binding? -DskipITs?)"
+              fail=1
+              continue
+            fi
+            # saiku#2197 review: subtract skipped= so an all-skipped suite can never pass the floor
+            tests=$(grep -hoE 'tests="[0-9]+"' "${reports}"/TEST-*.xml \
+                      | grep -oE '[0-9]+' | awk '{s+=$1} END {print s+0}')
+            skipped=$(grep -hoE 'skipped="[0-9]+"' "${reports}"/TEST-*.xml \
+                      | grep -oE '[0-9]+' | awk '{s+=$1} END {print s+0}')
+            total=$((tests - skipped))
+            echo "  ${module}: ${total} ITs (floor ${floor})"
+            if (( total < floor )); then
+              echo "::error::${module} integration test count ${total} below floor ${floor} — did the IT suite get skipped?"
+              fail=1
+            fi
+          done < <(jq -r '.itModules | to_entries[] | "\(.key)\t\(.value)"' "$FLOORS")
           exit "$fail"
 
       - name: Verify coverage floors (saiku#2011)
@@ -476,23 +507,17 @@ jobs:
           distribution: temurin
           java-version: "22"
           cache: maven
-      - name: Configure Maven settings.xml
+      # Credentialed staging only (saiku#2492, design on #2459): the script
+      # parses coordinates from the poms and runs dependency:get from a
+      # neutral temp directory — no Maven/npm lifecycle code runs over PR
+      # content while the credential is on disk, and the staged settings file
+      # is removed on exit. The package/version steps below run with no
+      # package credential in the environment.
+      - name: Stage GitHub Packages artifacts
         env:
           GH_PACKAGES_USER: ${{ github.actor }}
           GH_PACKAGES_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
-        run: |
-          mkdir -p ~/.m2
-          cat > ~/.m2/settings.xml <<EOF
-          <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
-            <servers>
-              <server><id>github-mondrian-saiku</id><username>${GH_PACKAGES_USER}</username><password>${GH_PACKAGES_TOKEN}</password></server>
-              <server><id>github-olap4j</id><username>${GH_PACKAGES_USER}</username><password>${GH_PACKAGES_TOKEN}</password></server>
-              <server><id>github-olap4j-xmlaserver</id><username>${GH_PACKAGES_USER}</username><password>${GH_PACKAGES_TOKEN}</password></server>
-              <server><id>github-saiku-query</id><username>${GH_PACKAGES_USER}</username><password>${GH_PACKAGES_TOKEN}</password></server>
-              <server><id>github-ossie</id><username>${GH_PACKAGES_USER}</username><password>${GH_PACKAGES_TOKEN}</password></server>
-            </servers>
-          </settings>
-          EOF
+        run: ./scripts/stage-packages-artifacts.sh
       - name: Resolve project version
         id: ver
         run: |

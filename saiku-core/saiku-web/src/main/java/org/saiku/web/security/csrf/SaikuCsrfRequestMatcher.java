@@ -32,9 +32,10 @@ import org.springframework.security.web.util.matcher.RequestMatcher;
  *       ambient cookie there is nothing for CSRF to protect, exactly like the
  *       Authorization case; the token IS the sole auth carrier and a custom header can't
  *       be added to a cross-site request without a CORS preflight Saiku never grants.
- *       These guest tile-query POSTs would otherwise 403 in the CsrfFilter (which runs
+ *       These guest POSTs (tile queries and the kind="ai" ask, saiku#2419) would
+ *       otherwise 403 in the CsrfFilter (which runs
  *       BEFORE embedAuthFilter, so the token is never even inspected). Gated on the
- *       token header AND scoped to the read prefixes so the session-authenticated mint /
+ *       token header AND scoped to the guest prefixes so the session-authenticated mint /
  *       public / revoke surfaces ({@code /embed/tokens}, {@code /embed/public},
  *       {@code /share/**}) still enforce CSRF.</li>
  * </ul>
@@ -56,8 +57,11 @@ public class SaikuCsrfRequestMatcher implements RequestMatcher {
     /** {@code EmbedAuthFilter.TOKEN_HEADER} — the sole credential on the embed guest surface. */
     private static final String EMBED_TOKEN_HEADER = "X-Saiku-Embed-Token";
 
-    /** Embed guest READ prefixes only (query/dashboard/app) — NOT the mint/public surfaces. */
-    private static final Pattern EMBED_READ_PREFIX = Pattern.compile("^/rest/saiku/api/embed/(query|dashboard|app)/.*");
+    /** Embed guest prefixes (query/dashboard/app reads + the ai ask POST, saiku#2419) — NOT
+     *  the mint/public surfaces. Every prefix here is bearer-token only (credentials:"omit",
+     *  no ambient cookie), which is what makes the CSRF exemption safe. */
+    private static final Pattern EMBED_READ_PREFIX =
+            Pattern.compile("^/rest/saiku/api/embed/(query|dashboard|app|ai)/.*");
 
     /** {@code ShareTokenAuthFilter.TOKEN_HEADER} — the sole credential on the share-view surface. */
     private static final String SHARE_TOKEN_HEADER = "X-Saiku-Share-Token";

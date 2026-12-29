@@ -1,0 +1,19 @@
+{
+  "issue": 2197,
+  "title": "The saiku-sql integration suite runs in Maven verify and CI fails when it silently runs zero tests",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "saiku-core/saiku-sql/pom.xml",
+      "then": "maven-failsafe-plugin is bound with the integration-test and verify goals, selects **/*IT.java, drives skipping through the ${skipITs} property (CI's -DskipITs=false and the integration profile flip it on) and keeps the JaCoCo @{argLine} convention, matching saiku-launcher"
+    },
+    {
+      "id": "C2",
+      "given": ".github/test-floors.json and the Maven CI job in .github/workflows/ci.yml",
+      "then": "an itModules floor exists for saiku-core/saiku-sql and the CI step reads the module's failsafe-reports, failing when the integration suite silently did not run or dropped below its floor — with the six *IT classes still carrying at least the floored number of @Test methods"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}

@@ -6,7 +6,7 @@
     <parent>
         <groupId>org.saikuanalytics</groupId>
         <artifactId>saiku-core</artifactId>
-        <version>4.11.1</version>
+        <version>4.12.0</version>
     </parent>
 
     <artifactId>saiku-sql</artifactId>
@@ -19,6 +19,11 @@
 
     <properties>
         <maven.compiler.release>21</maven.compiler.release>
+        <!-- Default: skip this module's ITs so a bare local `mvn verify` stays fast.
+             CI passes `-DskipITs=false` to flip them on; the `integration` profile
+             (mirroring saiku-launcher) also flips them for local runs. Same
+             convention as saiku-launcher/pom.xml. -->
+        <skipITs>true</skipITs>
     </properties>
 
     <dependencies>
@@ -135,6 +140,61 @@
                     <encoding>UTF-8</encoding>
                 </configuration>
             </plugin>
+            <plugin>
+                <!-- saiku#2197: the module's six *IT classes (PG wire protocol,
+                     SQL server, query pushdown, end-to-end) only run under
+                     Failsafe — Surefire's default includes select *Test.java
+                     and never picked them up, so CI's `-DskipITs=false verify`
+                     silently skipped the whole SQL integration suite. Bind
+                     integration-test + verify with the same skipITs property
+                     and JaCoCo @{argLine} convention as saiku-launcher. -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+                <version>3.6.0</version>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>integration-test</goal>
+                            <goal>verify</goal>
+                        </goals>
+                    </execution>
+                </executions>
+                <configuration>
+                    <includes>
+                        <include>**/*IT.java</include>
+                    </includes>
+                    <!-- Skip driven by the ${skipITs} property (default true in
+                         <properties>). CI's `-DskipITs=false` and the
+                         `integration` profile both flip it on. A literal `true`
+                         here would beat the CLI flag — hence the property
+                         indirection, as in saiku-launcher. -->
+                    <skipITs>${skipITs}</skipITs>
+                    <!-- @{argLine} is the JaCoCo prepare-agent property (empty
+                         default in the root pom, so it resolves even with
+                         -Djacoco.skip). The add-opens matches saiku-launcher:
+                         Arrow/nio reflective access on Java 21+. -->
+                    <argLine>@{argLine} --add-opens=java.base/java.nio=ALL-UNNAMED</argLine>
+                </configuration>
+            </plugin>
         </plugins>
     </build>
+
+    <profiles>
+        <!-- Activate with `mvn verify -P integration` to run this module's SQL
+             integration tests locally, mirroring saiku-launcher's profile. -->
+        <profile>
+            <id>integration</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-failsafe-plugin</artifactId>
+                        <configuration>
+                            <skipITs>false</skipITs>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
 </project>

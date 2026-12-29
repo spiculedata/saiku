@@ -38,7 +38,8 @@ import org.saiku.service.schedule.alert.WebhookUrlValidator;
  *
  * <p>{@code authHeaderName} / {@code authHeaderValue} are optional together — a server with no
  * credential (an open internal endpoint) omits both. {@code enabledTools} defaults to empty
- * (nothing enabled — see {@link McpOutboundServer}).
+ * (nothing enabled — see {@link McpOutboundServer}). {@code preTrusted} (saiku#2585) defaults to
+ * false: model-chosen calls to the server wait for user confirmation unless an admin says otherwise.
  *
  * <p>saiku#2542: {@code url} gets the SAME gate as the alert webhooks (https only, no credentials
  * in the authority, no loopback / link-local / private / otherwise-internal address — resolved
@@ -111,6 +112,9 @@ public final class McpOutboundServerParser {
         }
 
         Set<String> enabledTools = readStringSet(root, "enabledTools", source);
+        // saiku#2585: default OFF — absent/false both parse to false, so an existing registration
+        // file keeps its confirmation-required behaviour after upgrade.
+        boolean preTrusted = root.path("preTrusted").asBoolean(false);
 
         java.util.Iterator<String> fields = root.fieldNames();
         while (fields.hasNext()) {
@@ -122,16 +126,18 @@ public final class McpOutboundServerParser {
                 case "authHeaderName":
                 case "authHeaderValue":
                 case "enabledTools":
+                case "preTrusted":
                     break;
                 default:
                     throw new ParseException(
                             "UNKNOWN_FIELD",
                             source,
                             "unknown field '" + f
-                                    + "' — allowed: id, name, url, authHeaderName, authHeaderValue, enabledTools");
+                                    + "' — allowed: id, name, url, authHeaderName, authHeaderValue, "
+                                    + "enabledTools, preTrusted");
             }
         }
-        return new McpOutboundServer(id, name, url, authHeaderName, authHeaderValue, enabledTools, source);
+        return new McpOutboundServer(id, name, url, authHeaderName, authHeaderValue, enabledTools, preTrusted, source);
     }
 
     /**

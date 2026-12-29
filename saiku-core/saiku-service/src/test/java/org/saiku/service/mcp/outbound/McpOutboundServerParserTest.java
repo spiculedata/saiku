@@ -58,6 +58,24 @@ public class McpOutboundServerParserTest {
         assertTrue(server.enabledTools().isEmpty());
     }
 
+    /** saiku#2585: preTrusted parses, defaults OFF, and the back-compat arity defaults it too. */
+    @Test
+    public void preTrustedDefaultsOffAndParsesExplicitTrue() throws Exception {
+        String absent = "{\"id\":\"a\",\"name\":\"A\",\"url\":\"https://e.com/mcp\"}";
+        assertFalse(McpOutboundServerParser.parse("a.json", absent, RESOLVER).preTrusted());
+
+        String explicit = "{\"id\":\"a\",\"name\":\"A\",\"url\":\"https://e.com/mcp\",\"preTrusted\":true}";
+        assertTrue(McpOutboundServerParser.parse("a.json", explicit, RESOLVER).preTrusted());
+
+        String explicitFalse = "{\"id\":\"a\",\"name\":\"A\",\"url\":\"https://e.com/mcp\",\"preTrusted\":false}";
+        assertFalse(
+                McpOutboundServerParser.parse("a.json", explicitFalse, RESOLVER).preTrusted());
+
+        // Back-compat constructor arity (no preTrusted argument) = confirmation required.
+        assertFalse(
+                new McpOutboundServer("a", "A", "https://e.com/mcp", null, null, java.util.Set.of(), "x").preTrusted());
+    }
+
     /** saiku#2542: the outbound gate is https-only and refuses internal addresses, like the alert
      * webhooks — a credential header must never travel over plaintext or to an internal host. */
     @Test

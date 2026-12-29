@@ -97,6 +97,14 @@
          - create-session="stateless": no HttpSession is minted per SCIM call. The bearer is
            re-validated from disk on every request, so revoking a token takes effect on the
            very next call and there is no session to invalidate or hijack.
+         - the scimAuthFilter runs AFTER the SecurityContextHolderFilter, not at FIRST
+           (saiku#2449): on Spring Security 6 the holder's doFilter unconditionally calls
+           setDeferredContext(...), which REPLACES whatever context the thread-local held —
+           running before it meant the PreAuthenticatedAuthenticationToken the filter had
+           just installed was wiped before Jersey was reached, and every bearer call 401'd
+           at ScimResponses.requireScimPrincipal(). after="SECURITY_CONTEXT_FILTER" puts it
+           immediately after the holder (and still ahead of CSRF/anonymous/URL rules), so
+           the principal it installs survives to the resource.
          - permitAll at the URL layer is intentional — the scimAuthFilter IS the authentication
            boundary here and answers 401 itself, in SCIM's own error body, before Jersey is
            reached. Letting the main chain answer instead produces a bodyless 401 that
@@ -109,7 +117,7 @@
                    create-session="stateless" entry-point-ref="basicAuth401NoChallenge">
       <security:csrf disabled="true"/>
       <security:intercept-url pattern="/**" access="permitAll" />
-      <security:custom-filter ref="scimAuthFilter" before="FIRST"/>
+      <security:custom-filter ref="scimAuthFilter" after="SECURITY_CONTEXT_FILTER"/>
       <security:anonymous/>
     </security:http>
 
@@ -117,7 +125,7 @@
                    create-session="stateless" entry-point-ref="basicAuth401NoChallenge">
       <security:csrf disabled="true"/>
       <security:intercept-url pattern="/**" access="permitAll" />
-      <security:custom-filter ref="scimAuthFilter" before="FIRST"/>
+      <security:custom-filter ref="scimAuthFilter" after="SECURITY_CONTEXT_FILTER"/>
       <security:anonymous/>
     </security:http>
 
@@ -348,22 +356,27 @@
 	    <security:intercept-url pattern="/rest/saiku/share/view/**" access="hasRole('SHARE_GUEST') or (isFullyAuthenticated() and !hasRole('TOKEN_PRINCIPAL'))" />
 	    <security:intercept-url pattern="/rest/saiku/share/**" access="isFullyAuthenticated() and !hasRole('TOKEN_PRINCIPAL')" />
 	    <!-- <saiku-embed/> Web Component surface. The READ prefixes (query +
-	         dashboard) admit ROLE_EMBED_GUEST (established by embedAuthFilter on
-	         a valid token OR a matching public-grant) OR a logged-in user
-	         previewing the embed. That role unlocks ONLY these prefixes —
-	         everything else requires a real user ("isFullyAuthenticated() and
-	         !hasRole('TOKEN_PRINCIPAL')", saiku#2343), so an embed guest can never
-	         reach /ai/query directly, drillthrough, other resources, the
-	         repository, or the mint endpoints. An embed token of kind "ai" has no
-	         rule of its own and is therefore denied at /embed/ai/** by the
-	         /embed/** fallback; add an explicit rule if a resource is ever mounted.
-	         The mint + public-grant surfaces (/embed/tokens, /embed/public)
-	         stay full-auth — only logged-in users with GRANT on the resource
-	         may mint or make public. Order matters: read prefixes BEFORE
-	         /embed/** so the more specific rule wins. -->
+	         dashboard) plus the kind="ai" ask POST admit ROLE_EMBED_GUEST
+	         (established by embedAuthFilter on a valid token OR a matching
+	         public-grant) OR a logged-in user previewing the embed. That role
+	         unlocks ONLY these prefixes — everything else requires a real user
+	         ("isFullyAuthenticated() and !hasRole('TOKEN_PRINCIPAL')", saiku#2343),
+	         so an embed guest can never reach /ai/query directly, drillthrough,
+	         other resources, the repository, or the mint endpoints. saiku#2419:
+	         EmbedViewResource.aiAsk IS mounted at POST /embed/ai/{cube}/ask and the
+	         bundle calls it (kind="ai"), so the ai prefix gets an explicit rule of
+	         its own — before #2419 it fell through to the /embed/** fallback and an
+	         ai embed was denied at the URL layer. The endpoint itself re-asserts the
+	         pinned cube and the kind="ai" token, and the CSRF matcher exempts the
+	         same prefixes (token header required, no ambient cookie). The mint +
+	         public-grant surfaces (/embed/tokens, /embed/public) stay full-auth —
+	         only logged-in users with GRANT on the resource may mint or make public.
+	         Order matters: guest prefixes BEFORE /embed/** so the more specific
+	         rule wins. -->
 	    <security:intercept-url pattern="/rest/saiku/api/embed/query/**" access="hasRole('EMBED_GUEST') or (isFullyAuthenticated() and !hasRole('TOKEN_PRINCIPAL'))" />
 	    <security:intercept-url pattern="/rest/saiku/api/embed/dashboard/**" access="hasRole('EMBED_GUEST') or (isFullyAuthenticated() and !hasRole('TOKEN_PRINCIPAL'))" />
 	    <security:intercept-url pattern="/rest/saiku/api/embed/app/**" access="hasRole('EMBED_GUEST') or (isFullyAuthenticated() and !hasRole('TOKEN_PRINCIPAL'))" />
+	    <security:intercept-url pattern="/rest/saiku/api/embed/ai/**" access="hasRole('EMBED_GUEST') or (isFullyAuthenticated() and !hasRole('TOKEN_PRINCIPAL'))" />
 	    <!-- saiku#1435 Creator Mode. The ONLY writing surface an embed identity
 	         can reach, and it demands the second role (ROLE_EMBED_AUTHOR) that
 	         embedAuthFilter grants ONLY for a valid resourceKind=authoring token

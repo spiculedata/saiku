@@ -122,6 +122,20 @@ public class McpOutboundServerRegistryTest {
         assertEquals(Set.of("search_docs"), back.enabledTools());
     }
 
+    /** saiku#2585: the preTrusted escape hatch survives a save/load round-trip. */
+    @Test
+    public void saveRoundTripsPreTrustedFlag() throws Exception {
+        Path root = tmp.newFolder("mcp-servers").toPath();
+        McpOutboundServerRegistry reg = new McpOutboundServerRegistry(root, RESOLVER);
+        reg.save(new McpOutboundServer(
+                "trusted", "Trusted", "https://e.com/mcp", null, null, Set.of("read"), true, "trusted.json"));
+        reg.save(new McpOutboundServer(
+                "default", "Default", "https://e.com/mcp", null, null, Set.of("read"), false, "default.json"));
+
+        assertTrue(reg.get("trusted").orElseThrow().preTrusted());
+        assertFalse(reg.get("default").orElseThrow().preTrusted());
+    }
+
     @Test
     public void savePersistsCredentialEncryptedAtRest() throws Exception {
         Path root = tmp.newFolder("mcp-servers").toPath();

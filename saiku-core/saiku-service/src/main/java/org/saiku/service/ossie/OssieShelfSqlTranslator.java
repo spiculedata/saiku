@@ -4,9 +4,13 @@
  */
 package org.saiku.service.ossie;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.saiku.olap.query2.OssieQueryModel;
 import org.saiku.service.util.exception.SaikuAccessDeniedException;
@@ -61,6 +65,13 @@ public final class OssieShelfSqlTranslator {
      *       its physical column instead.
      *   <li>Injects each referenced dataset's role-matched row predicates as extra WHERE
      *       conjunctions, ORed together per dataset and ANDed with the shelf's own filters.
+     *   <li>Extends row-level security across relationships (saiku#2702): a dataset that carries
+     *       caller-matched row predicates constrains the query even when the shelf never names it,
+     *       applied as a semi-join — {@code <fk> IN (SELECT <key> FROM <restricted> WHERE
+     *       <window>)}, nested along the relationship path — so fact rows are filtered without
+     *       their multiplicity changing (a plain join would multiply SUM/COUNT across one-to-many
+     *       hops). A restricted dataset with no relationship path to the query denies the query
+     *       rather than letting the restriction silently lapse.
      * </ol>
      */
     public String translate(OssieQueryModel model, OssieModelDto semantic, Set<String> callerRoles) {
@@ -99,6 +110,18 @@ public final class OssieShelfSqlTranslator {
         for (OssieQueryModel.SortRef s : model.getSorts()) {
             if (s.getDataset() != null) datasets.add(s.getDataset());
         }
+
+        // saiku#2702 — row-level security holds even when the shelf never names the restricted
+        // dataset: a caller could otherwise aggregate the unrestricted warehouse by simply leaving
+        // the restricted dataset off the shelf. The restriction is applied as a SEMI-JOIN: the
+        // query's dataset that anchors the relationship path gets
+        // `<fk> IN (SELECT <key> FROM <restricted> WHERE <window>)` as an extra WHERE
+        // conjunction (nested for multi-hop paths), so the restricted rows filter the facts
+        // WITHOUT changing their multiplicity — a plain join would multiply SUM/COUNT across
+        // one-to-many hops (saiku#2702 review). A restricted dataset with no relationship path
+        // to the query cannot constrain the rows it would have filtered: that is a denial (fail-
+        // closed), never a silent drop of the restriction.
+        List<String> semiJoins = restrictedSemiJoins(datasets, semantic, roleContext);
 
         // --- SELECT ---
         List<String> selectCols = new ArrayList<>();
@@ -152,10 +175,10 @@ public final class OssieShelfSqlTranslator {
         for (String ds : datasets) {
             List<String> rowPredicates = roleContext.rowPredicatesFor(ds);
             if (rowPredicates.isEmpty()) continue;
-            String combined =
-                    rowPredicates.size() == 1 ? rowPredicates.get(0) : "(" + String.join(" OR ", rowPredicates) + ")";
-            whereClauses.add(combined);
+            whereClauses.add(combinedRowPredicates(rowPredicates));
         }
+        // saiku#2702 — the semi-join windows for restricted datasets the shelf never names.
+        whereClauses.addAll(semiJoins);
         if (!whereClauses.isEmpty()) {
             sql.append(" WHERE ").append(String.join(" AND ", whereClauses));
         }
@@ -188,6 +211,197 @@ public final class OssieShelfSqlTranslator {
         }
 
         return sql.toString();
+    }
+
+    /** Datasets match case-insensitively everywhere ({@code rowPredicatesFor}/{@code findDataset} are
+     *  equalsIgnoreCase), so relationship and shelf lookups normalise through this — a shelf naming
+     *  {@code Geography} against {@code geography} must not add the table twice (saiku#2702 review). */
+    private static String norm(String name) {
+        return name == null ? "" : name.toLowerCase(java.util.Locale.ROOT);
+    }
+
+    /** OR-combined role predicates for one dataset, or the empty string when the caller has none. */
+    private static String combinedRowPredicates(List<String> rowPredicates) {
+        if (rowPredicates.isEmpty()) return "";
+        return rowPredicates.size() == 1 ? rowPredicates.get(0) : "(" + String.join(" OR ", rowPredicates) + ")";
+    }
+
+    /**
+     * Builds the semi-join WHERE conjunctions that extend row-level security to restricted
+     * datasets the shelf never names (saiku#2702). For each such dataset a relationship path to
+     * the query's datasets is found (BFS over the model's relationships), and the restriction is
+     * applied as <b>semi-joins</b> — {@code <fk> IN (SELECT <key> FROM <restricted> WHERE
+     * <window>)}, nested along the path for multi-hop reach — NOT as extra FROM tables: a plain
+     * join multiplies fact rows across one-to-many hops and silently inflates SUM/COUNT for the
+     * restricted caller, while a semi-join filters the fact rows without changing their
+     * multiplicity (saiku#2702 review). Restricted datasets already named on the shelf are left
+     * to the normal predicate loop. A caller-matched restricted dataset with no relationship path
+     * to the query cannot constrain the rows it would have filtered, so the query is refused with
+     * {@link SaikuAccessDeniedException} — for row-level security an unenforceable restriction
+     * denies rather than silently applying to nothing.
+     *
+     * @return one WHERE conjunction per unshelfed restricted dataset (empty when none apply)
+     */
+    private List<String> restrictedSemiJoins(
+            Set<String> datasets, OssieModelDto semantic, OssieRoleContext roleContext) {
+        List<String> semiJoins = new ArrayList<>();
+        List<OssieModelDto.Dataset> modelDatasets = semantic.getDatasets();
+        if (modelDatasets == null) return semiJoins;
+        List<OssieModelDto.Relationship> relationships = semantic.getRelationships();
+        // Undirected adjacency over normalised names; each entry keeps the declaring relationship
+        // so the hop's column pair can be read back in either direction.
+        Map<String, List<OssieModelDto.Relationship>> adjacency = new HashMap<>();
+        if (relationships != null) {
+            for (OssieModelDto.Relationship r : relationships) {
+                if (r.getFrom() == null || r.getTo() == null) continue;
+                adjacency
+                        .computeIfAbsent(norm(r.getFrom()), k -> new ArrayList<>())
+                        .add(r);
+                adjacency
+                        .computeIfAbsent(norm(r.getTo()), k -> new ArrayList<>())
+                        .add(r);
+            }
+        }
+        // The shelf's datasets, normalised → as written on the shelf (the spelling the main
+        // query's FROM/aliases use).
+        Map<String, String> shelfByNorm = new HashMap<>();
+        for (String ds : datasets) {
+            if (ds != null) shelfByNorm.putIfAbsent(norm(ds), ds);
+        }
+        // Canonical spelling of every declared dataset, by normalised name.
+        Map<String, String> canonicalByNorm = new HashMap<>();
+        for (OssieModelDto.Dataset ds : modelDatasets) {
+            if (ds.getName() != null) canonicalByNorm.putIfAbsent(norm(ds.getName()), ds.getName());
+        }
+        for (OssieModelDto.Dataset ds : modelDatasets) {
+            if (ds.getName() == null || shelfByNorm.containsKey(norm(ds.getName()))) continue;
+            if (roleContext.rowPredicatesFor(ds.getName()).isEmpty()) continue;
+            semiJoins.add(semiJoinFor(ds.getName(), shelfByNorm, canonicalByNorm, adjacency, roleContext, semantic));
+        }
+        return semiJoins;
+    }
+
+    /**
+     * Builds one semi-join conjunction for the restricted dataset {@code restrictedName} along
+     * the (BFS) relationship path from the shelf's datasets. Denies when no path exists.
+     */
+    private String semiJoinFor(
+            String restrictedName,
+            Map<String, String> shelfByNorm,
+            Map<String, String> canonicalByNorm,
+            Map<String, List<OssieModelDto.Relationship>> adjacency,
+            OssieRoleContext roleContext,
+            OssieModelDto semantic) {
+        // BFS from the shelf's datasets over the (undirected, normalised) relationship graph,
+        // recording parents so the full path to the restricted dataset can be walked back.
+        Map<String, String> parents = new HashMap<>();
+        Deque<String> queue = new ArrayDeque<>();
+        for (String start : shelfByNorm.keySet()) {
+            parents.put(start, null);
+            queue.add(start);
+        }
+        String target = norm(restrictedName);
+        String found = null;
+        while (!queue.isEmpty() && found == null) {
+            String current = queue.poll();
+            for (OssieModelDto.Relationship r : adjacency.getOrDefault(current, List.of())) {
+                String other = norm(r.getFrom()).equals(current) ? norm(r.getTo()) : norm(r.getFrom());
+                if (parents.containsKey(other)) continue;
+                parents.put(other, current);
+                if (other.equals(target)) {
+                    found = other;
+                    break;
+                }
+                queue.add(other);
+            }
+        }
+        if (found == null) {
+            throw new SaikuAccessDeniedException("Access denied: row-level security for dataset '"
+                    + restrictedName
+                    + "' cannot be enforced because it has no relationship path to the queried"
+                    + " datasets of model '"
+                    + (semantic.getName() == null ? "?" : semantic.getName())
+                    + "'");
+        }
+        // Walk the path root → … → restricted and record each hop's column pair (outer side /
+        // inner side) and each node's canonical spelling.
+        List<String> path = new ArrayList<>();
+        for (String n = found; n != null; n = parents.get(n)) path.add(0, n);
+        String[] spelling = new String[path.size()];
+        List<List<String>> colUp = new ArrayList<>(); // node's column(s) toward the root
+        List<List<String>> colDown = new ArrayList<>(); // node's column(s) toward the restricted side
+        for (int i = 0; i < path.size(); i++) {
+            spelling[i] = i == 0 ? shelfByNorm.get(path.get(i)) : canonicalByNorm.get(path.get(i));
+            colUp.add(null);
+            colDown.add(null);
+        }
+        for (int i = 1; i < path.size(); i++) {
+            OssieModelDto.Relationship r = relationshipBetween(path.get(i - 1), path.get(i), adjacency);
+            List<String> outerCols;
+            List<String> innerCols;
+            if (norm(r.getFrom()).equals(path.get(i - 1))) {
+                outerCols = r.getFromColumns();
+                innerCols = r.getToColumns();
+            } else {
+                outerCols = r.getToColumns();
+                innerCols = r.getFromColumns();
+            }
+            colDown.set(i - 1, outerCols == null ? List.of() : outerCols);
+            colUp.set(i, innerCols == null ? List.of() : innerCols);
+        }
+        // Compose outward from the restricted dataset: the innermost subquery selects the
+        // restricted side's key and carries its window; each intermediate hop adds its own row
+        // predicates (if any) ANDed with a nested IN over the inner subquery. Multi-column keys
+        // compose as tuple INs.
+        int k = path.size() - 1;
+        String sub = "SELECT " + columnList(colUp.get(k))
+                + " FROM " + quoteRef(spelling[k])
+                + whereOf(roleContext, spelling[k]);
+        for (int i = k - 1; i >= 1; i--) {
+            String inClause = tupleIn(colDown.get(i), sub);
+            String preds = combinedRowPredicates(roleContext.rowPredicatesFor(spelling[i]));
+            String where = preds.isEmpty() ? inClause : preds + " AND " + inClause;
+            sub = "SELECT " + columnList(colUp.get(i)) + " FROM " + quoteRef(spelling[i]) + " WHERE " + where;
+        }
+        // The outermost predicate constrains the shelf-named dataset the path enters through —
+        // the fact rows, qualified by the spelling the main query's FROM uses.
+        String qualified = colDown.get(0).stream()
+                .map(c -> quoteRef(spelling[0]) + "." + quoteRef(c))
+                .collect(java.util.stream.Collectors.joining(", "));
+        String lhs = colDown.get(0).size() == 1 ? qualified : "(" + qualified + ")";
+        return lhs + " IN (" + sub + ")";
+    }
+
+    /** The WHERE clause carrying a dataset's own role predicates (empty when none). */
+    private String whereOf(OssieRoleContext roleContext, String canonicalName) {
+        String preds = combinedRowPredicates(roleContext.rowPredicatesFor(canonicalName));
+        return preds.isEmpty() ? "" : " WHERE " + preds;
+    }
+
+    /**
+     * Comma-joined quoted column list for a semi-join subquery's SELECT. Never parenthesised:
+     * {@code SELECT (a, b)} selects one row-valued column, which would not match the tuple
+     * left-hand side of {@code (x, y) IN (SELECT a, b …)}.
+     */
+    private String columnList(List<String> columns) {
+        return String.join(", ", columns.stream().map(this::quoteRef).toList());
+    }
+
+    /** {@code <outerCols> IN (<subquery>)}, as a tuple IN when the key has more than one column. */
+    private String tupleIn(List<String> outerCols, String subquery) {
+        String joined = String.join(", ", outerCols.stream().map(this::quoteRef).toList());
+        String lhs = outerCols.size() == 1 ? joined : "(" + joined + ")";
+        return lhs + " IN (" + subquery + ")";
+    }
+
+    /** The relationship directly connecting two normalised dataset names, or null. */
+    private OssieModelDto.Relationship relationshipBetween(
+            String a, String b, Map<String, List<OssieModelDto.Relationship>> adjacency) {
+        for (OssieModelDto.Relationship r : adjacency.getOrDefault(a, List.of())) {
+            String other = norm(r.getFrom()).equals(a) ? norm(r.getTo()) : norm(r.getFrom());
+            if (other.equals(b)) return r;
+        }
+        return null;
     }
 
     /** The aggregation function names the workbench UI's picker exposes. */

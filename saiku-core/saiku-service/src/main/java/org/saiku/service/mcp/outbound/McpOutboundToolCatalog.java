@@ -70,6 +70,31 @@ public final class McpOutboundToolCatalog {
         return !tools().isEmpty();
     }
 
+    /**
+     * saiku#2585: the catalogue entry behind a qualified {@code mcp__<server>__<tool>} name, so the
+     * ask layer can name the tool AND the server in a pending-confirmation state and in the audit
+     * trail — without dispatching anything. Resolved against the current (refresh-cached) catalogue;
+     * empty for an unknown, stale or no-longer-enabled name, mirroring {@link #callTool}.
+     */
+    public java.util.Optional<McpOutboundToolDescriptor> resolve(String qualifiedName) {
+        if (qualifiedName == null || qualifiedName.isBlank()) {
+            return java.util.Optional.empty();
+        }
+        return java.util.Optional.ofNullable(refresh().byQualifiedName.get(qualifiedName));
+    }
+
+    /**
+     * saiku#2585: whether {@code serverId} is admin-flagged pre-trusted — the documented escape hatch
+     * that lets a model-chosen call to THIS server execute without user confirmation. An unknown
+     * server is never pre-trusted (fail-closed).
+     */
+    public boolean isPreTrustedServer(String serverId) {
+        if (serverId == null || serverId.isBlank()) {
+            return false;
+        }
+        return registry.get(serverId).map(McpOutboundServer::preTrusted).orElse(false);
+    }
+
     /** Force a rescan of every registered server on the next {@link #tools()} call. */
     public void forceRefresh() {
         cache.set(null);

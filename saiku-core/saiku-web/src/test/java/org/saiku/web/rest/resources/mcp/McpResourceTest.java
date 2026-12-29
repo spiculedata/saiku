@@ -386,6 +386,12 @@ public class McpResourceTest {
         assertEquals("aggregated", e.policy);
         assertNotNull(e.latencyMs);
         assertNull("no error on success", e.error);
+        // saiku#2585: a DIRECT user tool call carries no model-chosen attribution — those fields are
+        // reserved for calls the ask flow's model chose, so the audit trail keeps the two apart.
+        assertNull("a direct user call is never modelChosen", e.modelChosen);
+        assertNull(e.mcpServer);
+        assertNull(e.chainStep);
+        assertNull(e.approval);
     }
 
     /** saiku#2540: a policy denial must be audited as DENIED — the MCP envelope
@@ -665,15 +671,30 @@ public class McpResourceTest {
     }
 
     @Test
-    public void runQueryZeroLimitResolvesToServerMaximum() throws Exception {
+    public void runQueryZeroLimitResolvesToDefault() throws Exception {
+        // saiku#2425: an invalid limit must not become the maximum.
         callTool("run_query", runQueryArgs().put("limit", 0));
-        assertEquals(10_000, stubAi.executeRequest.get().getLimit());
+        assertEquals(100, stubAi.executeRequest.get().getLimit());
     }
 
     @Test
-    public void runQueryNegativeLimitResolvesToServerMaximum() throws Exception {
+    public void runQueryNegativeLimitResolvesToDefault() throws Exception {
+        // saiku#2425: an invalid limit must not become the maximum.
         callTool("run_query", runQueryArgs().put("limit", -3));
-        assertEquals(10_000, stubAi.executeRequest.get().getLimit());
+        assertEquals(100, stubAi.executeRequest.get().getLimit());
+    }
+
+    @Test
+    public void runQueryNonNumericLimitIsRejectedAsInvalidParams() throws Exception {
+        // saiku#2425: a non-numeric limit is a malformed argument (consistent with how this
+        // resource parses every other integer argument), not a silent fallback to the maximum.
+        String sid = initSession();
+        ObjectNode params = MAPPER.createObjectNode();
+        params.put("name", "run_query");
+        params.set("arguments", runQueryArgs().put("limit", "banana"));
+        Response response = resource.handle(rpc("tools/call", 60, params), sid);
+        JsonNode body = MAPPER.valueToTree(response.getEntity());
+        assertEquals(-32602, body.path("error").path("code").asInt());
     }
 
     @Test

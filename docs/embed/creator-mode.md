@@ -72,6 +72,14 @@ anonymous write scope has no tenant to attribute it to.
 
 ## 2. Drop the creator into your page
 
+The host page must be served from the Saiku origin itself, or from your own
+origin with `/ui/saiku-embed.js` and `/rest/saiku/api/embed/authoring/`
+proxied under it (scoped-proxy recipe in the
+[quickstart](quickstart.md#cross-origin-setup-cors); point `server` at your
+proxied prefix in that case, not at the Saiku host). A host page on a plain
+cross-origin — no proxy — does not work for Creator Mode: it is a write
+surface and is deliberately kept off every CORS recipe.
+
 ```html
 <script src="https://YOUR-SAIKU.example.com/ui/saiku-embed.js"></script>
 
@@ -86,6 +94,19 @@ anonymous write scope has no tenant to attribute it to.
 
 In React (`@concepttocloud/saiku-embed-react`), `kind` and `cube` are typed
 props, and `mintEmbedToken` takes `tenantId` for `resourceKind: "authoring"`.
+
+**Never cross-origin; same-origin by proxy is supported.** Creator Mode is the
+one embed kind that writes, so it is deliberately not supported from a host
+page on another origin without a proxy: don't add the `/embed/authoring/`
+prefix to a CORS allowlist (the
+[quickstart CORS recipe](quickstart.md#cross-origin-setup-cors) covers the
+guest read + ask prefixes only). What **is** supported is the host proxying
+Saiku under its own origin: include `/rest/saiku/api/embed/authoring/` in the
+scoped proxy list, with the cookie headers dropped both ways, exactly like the
+read prefixes — the write surface then rides your origin, where your own
+application's authentication already guards it. Or serve the host page from
+the Saiku origin itself. The table in the
+[quickstart](quickstart.md#cross-origin-setup-cors) summarises every kind.
 
 What the visitor gets: the pinned cube's dimensions, levels, members and
 measures; a rows picker; a measures picker; a table or bar/line/pie chart; a
