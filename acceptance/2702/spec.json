@@ -1,12 +1,12 @@
 {
   "issue": 2702,
-  "title": "OssieShelfSqlTranslator enforces row-level security for restricted datasets reachable via relationships, and denies when the restriction cannot be enforced",
+  "title": "OssieShelfSqlTranslator enforces row-level security for restricted datasets reachable via relationships, without fan-out, and denies when the restriction cannot be enforced",
   "kind": "ui",
   "criteria": [
     {
       "id": "C1",
-      "given": "a caller whose roles match row_predicates on a dataset the shelf never names, where that dataset reaches the query's datasets through the model's relationships",
-      "then": "translate() pulls the restricted dataset — and the intermediate datasets on the connecting path — into the FROM set so the auto-join rule links it, and its predicate is ANDed into the WHERE clause; leaving the restricted dataset off the shelf no longer aggregates the unrestricted warehouse"
+      "given": "a caller whose roles match row_predicates on a dataset the shelf never names, where that dataset reaches the query's datasets through the model's relationships (directly or through intermediate datasets, declared in either direction, named in any case)",
+      "then": "translate() applies the restricted dataset's window as a semi-join on the shelf dataset the relationship path enters through — `<key> IN (SELECT <key> FROM <restricted> WHERE <window>)`, nested along multi-hop paths with each intermediate dataset's own window ANDed in, as tuple INs for composite keys; leaving the restricted dataset off the shelf no longer aggregates the unrestricted warehouse"
     },
     {
       "id": "C2",
@@ -16,12 +16,17 @@
     {
       "id": "C3",
       "given": "a caller whose roles match no row_predicates on any dataset, over a model that declares restricted datasets and relationships",
-      "then": "the emitted SQL and the aggregate results (SUM/COUNT) are unchanged — no extra FROM datasets, no injected predicates — pinning that the join-path extension never over-restricts or fan-out-inflates an unrestricted caller"
+      "then": "the emitted SQL and the aggregate results (SUM/COUNT) are unchanged — no extra FROM datasets, no injected predicates — pinning that the relationship extension never over-restricts an unrestricted caller"
     },
     {
       "id": "C4",
       "given": "the OssieFuzzIT role-restricted pass over shelves that never reference the restricted geography dataset",
       "then": "the leak check pins the new contract — those shelves are now constrained through the fact-to-geography relationship (strict subset, no leaked region) — and the old byte-identical expectation for unrelated datasets is deliberately replaced, not dropped"
+    },
+    {
+      "id": "C5",
+      "given": "a RESTRICTED caller whose window reaches the fact through a one-to-many relationship path (each fact row matches several rows of the intermediate dataset)",
+      "then": "the FROM clause stays exactly the shelf's datasets (the restricted and intermediate datasets are never joined in), so SUM/COUNT return the filtered totals, not totals multiplied by the fan-out — pinned in SQL by a unit test and in values by OssieFuzzIT's hand-computed one-to-many bridge chain"
     }
   ],
   "command": ["node", "check.mjs"],
