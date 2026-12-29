@@ -11,6 +11,10 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import bi.saiku.ossie.model.CustomExtension;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.TextNode;
+import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import java.util.List;
 import java.util.Set;
 import org.junit.Test;
@@ -205,6 +209,94 @@ public class SaikuWellKnownExtensionsTest {
                 List.of(saiku("SAIKU", "{\"display\":{\"caption\":\"X\"},\"future_extension\":42}")));
         assertNotNull(w.display());
         assertEquals("X", w.display().caption());
+    }
+
+    // ---- saiku#2728: both extension forms --------------------------------------------------
+
+    private static final String BLOB =
+            "{\"display\":{\"caption\":\"Net Revenue\"},\"roles\":{\"allow\":[\"ROLE_ADMIN\"]},\"pii\":true}";
+
+    private static JsonNode yaml(String text) throws Exception {
+        return new ObjectMapper(new YAMLFactory()).readTree(text);
+    }
+
+    @Test
+    public void readFromNodeReadsLegacyCustomExtensionsWithStringData() throws Exception {
+        JsonNode field = yaml("name: revenue\ncustom_extensions:\n- vendor_name: SAIKU\n  data: '" + BLOB + "'\n");
+
+        SaikuWellKnownExtensions.Parsed fromNode = SaikuWellKnownExtensions.readFromNode(field);
+
+        assertEquals(SaikuWellKnownExtensions.read(List.of(saiku("SAIKU", BLOB))), fromNode);
+        assertEquals("Net Revenue", fromNode.display().caption());
+        assertEquals(SaikuWellKnownExtensions.PiiLevel.REDACT, fromNode.pii());
+    }
+
+    @Test
+    public void readFromNodeReadsNonportableExtensionsWithObjectData() throws Exception {
+        JsonNode field = yaml("name: revenue\nnonportable_extensions:\n- vendor_name: OTHER\n  data: {x: 1}\n"
+                + "- vendor_name: SAIKU\n  data: " + BLOB + "\n");
+
+        SaikuWellKnownExtensions.Parsed w = SaikuWellKnownExtensions.readFromNode(field);
+
+        assertEquals(SaikuWellKnownExtensions.read(List.of(saiku("SAIKU", BLOB))), w);
+        assertTrue(w.roles().permits(Set.of("ROLE_ADMIN")));
+        assertFalse(w.roles().permits(Set.of("ROLE_USER")));
+    }
+
+    @Test
+    public void readFromNodePrefersNonportableExtensionsWhenBothKeysCarrySaiku() throws Exception {
+        JsonNode field = yaml("name: revenue\n"
+                + "custom_extensions:\n- vendor_name: SAIKU\n  data: '{\"display\":{\"caption\":\"Legacy\"}}'\n"
+                + "nonportable_extensions:\n- vendor_name: SAIKU\n  data: {display: {caption: Current}}\n");
+
+        assertEquals(
+                "Current",
+                SaikuWellKnownExtensions.readFromNode(field).display().caption());
+    }
+
+    @Test
+    public void readFromNodeReturnsEmptyForMalformedPayloads() throws Exception {
+        for (String body : List.of(
+                "nonportable_extensions:\n- vendor_name: SAIKU\n  data: [1, 2]\n",
+                "custom_extensions:\n- vendor_name: SAIKU\n  data: 'not json'\n",
+                "custom_extensions:\n- vendor_name: SAIKU\n  data: '[1]'\n",
+                "nonportable_extensions: {vendor_name: SAIKU, data: {display: {caption: X}}}\n",
+                "nonportable_extensions:\n- just a string\n",
+                "name: no extensions at all\n")) {
+            assertTrue(body, SaikuWellKnownExtensions.readFromNode(yaml(body)).isEmpty());
+        }
+        assertTrue(SaikuWellKnownExtensions.readFromNode(null).isEmpty());
+    }
+
+    @Test
+    public void readFromNodeSkipsUnusableEntriesAndFallsBackToTheLegacyKey() throws Exception {
+        JsonNode field = yaml("nonportable_extensions:\n"
+                + "- vendor_name: SAIKU\n  data: null\n"
+                + "- vendor_name: [SAIKU]\n  data: {display: {caption: WrongVendorShape}}\n"
+                + "- vendor_name: SAIKU\n  data: [1]\n"
+                + "custom_extensions:\n- vendor_name: SAIKU\n  data: 'not json'\n"
+                + "- vendor_name: SAIKU\n  data: '{\"display\":{\"caption\":\"Fallback\"}}'\n");
+
+        assertEquals(
+                "Fallback",
+                SaikuWellKnownExtensions.readFromNode(field).display().caption());
+        assertTrue(SaikuWellKnownExtensions.readFromNode(yaml("[1, 2]")).isEmpty());
+        assertTrue(SaikuWellKnownExtensions.readFromNode(yaml("just text")).isEmpty());
+    }
+
+    @Test
+    public void readFromDtosAcceptsLegacyStringData() {
+        CustomExtensionDto legacy = new CustomExtensionDto();
+        legacy.setVendorName("SAIKU");
+        legacy.setData(TextNode.valueOf(BLOB));
+        CustomExtensionDto notAnObject = new CustomExtensionDto();
+        notAnObject.setVendorName("SAIKU");
+        notAnObject.setData(TextNode.valueOf("not json"));
+
+        assertEquals(
+                SaikuWellKnownExtensions.read(List.of(saiku("SAIKU", BLOB))),
+                SaikuWellKnownExtensions.readFromDtos(List.of(legacy)));
+        assertTrue(SaikuWellKnownExtensions.readFromDtos(List.of(notAnObject)).isEmpty());
     }
 
     private static CustomExtension saiku(String vendor, String data) {

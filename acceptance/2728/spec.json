@@ -1,0 +1,29 @@
+{
+  "issue": 2728,
+  "title": "SaikuWellKnownExtensions reads the SAIKU blob from custom_extensions (string data) and nonportable_extensions (object data)",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a document node whose custom_extensions carries a SAIKU entry with string data",
+      "then": "SaikuWellKnownExtensions.readFromNode(node) returns the same display / roles / pii as read(...) returns for that string"
+    },
+    {
+      "id": "C2",
+      "given": "a document node whose nonportable_extensions carries a SAIKU entry with object data (and, separately, one carrying both keys or a malformed payload)",
+      "then": "readFromNode(node) returns the parsed blob, prefers the nonportable_extensions entry when both keys carry one, and returns Parsed.EMPTY without throwing for malformed or non-object payloads"
+    },
+    {
+      "id": "C3",
+      "given": "a CustomExtensionDto whose data is a JSON string holding an object (the legacy form)",
+      "then": "readFromDtos(...) parses it exactly as it parses object data"
+    },
+    {
+      "id": "C4",
+      "given": "docs/ossie-yaml.md",
+      "then": "it documents both forms (custom_extensions with string data, nonportable_extensions with object data) and which form Saiku writes"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}
