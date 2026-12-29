@@ -456,6 +456,58 @@ public class OssieShelfSqlTranslatorTest {
     }
 
     @Test
+    public void multiColumnKeyIsAppliedAsATupleInOverAPlainSelectList() {
+        // A composite key must compose as `(a, b) IN (SELECT x, y FROM …)`. Parenthesising the
+        // subquery's select list (`SELECT (x, y)`) would select ONE row-valued column, which does
+        // not match the two-column left-hand side.
+        addRowPredicate(semantic, "customers", "ROLE_APAC", "REGION = 'APAC'");
+        OssieModelDto.Relationship r = new OssieModelDto.Relationship();
+        r.setName("orders_to_customers");
+        r.setFrom("orders");
+        r.setTo("customers");
+        r.setFromColumns(List.of("CUST_ID", "TENANT_ID"));
+        r.setToColumns(List.of("ID", "TENANT_ID"));
+        semantic.getRelationships().add(r);
+
+        OssieQueryModel m = new OssieQueryModel();
+        m.setFactDataset("orders");
+        m.setValues(List.of(metric("revenue")));
+
+        String sql = translator.translate(m, semantic, Set.of("ROLE_APAC"));
+        assertTrue(
+                sql,
+                sql.contains("(\"orders\".\"CUST_ID\", \"orders\".\"TENANT_ID\") IN (SELECT \"ID\", \"TENANT_ID\""
+                        + " FROM \"customers\" WHERE REGION = 'APAC')"));
+    }
+
+    @Test
+    public void intermediateDatasetRowPredicatesAreAndedIntoTheNestedSemiJoin() {
+        // An intermediate hop that carries its own caller-matched window must apply it inside the
+        // nested SELECT — the restricted caller sees only rows permitted on EVERY dataset on the
+        // path, not just the far end.
+        OssieModelDto.Dataset lineItems = new OssieModelDto.Dataset();
+        lineItems.setName("line_items");
+        lineItems.getFields().add(field("amount"));
+        semantic.getDatasets().add(lineItems);
+        addRowPredicate(semantic, "line_items", "ROLE_APAC", "CHANNEL = 'WEB'");
+        addRowPredicate(semantic, "customers", "ROLE_APAC", "REGION = 'APAC'");
+        relate(semantic, "orders", "line_items");
+        relate(semantic, "line_items", "customers");
+
+        OssieQueryModel m = new OssieQueryModel();
+        m.setFactDataset("orders");
+        m.setValues(List.of(metric("revenue")));
+
+        String sql = translator.translate(m, semantic, Set.of("ROLE_APAC"));
+        assertTrue(
+                sql,
+                sql.contains("\"orders\".\"ORDERSKEY\" IN (SELECT \"LINE_ITEMSKEY\" FROM \"line_items\" WHERE"
+                        + " CHANNEL = 'WEB' AND \"LINE_ITEMSKEY\" IN (SELECT \"CUSTOMERSKEY\" FROM \"customers\""
+                        + " WHERE REGION = 'APAC'))"));
+        assertTrue(sql, sql.startsWith("SELECT SUM(\"orders\".\"amount\") AS \"revenue\" FROM \"orders\" WHERE "));
+    }
+
+    @Test
     public void caseInsensitiveShelfNameDoesNotDuplicateTheRestrictedTable() {
         // saiku#2702 review: the shelf may name a dataset in a different case than the model
         // declares it (rowPredicatesFor/findDataset are case-insensitive) — the old exact-match

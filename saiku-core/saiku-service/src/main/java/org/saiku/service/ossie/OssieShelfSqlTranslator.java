@@ -378,10 +378,13 @@ public final class OssieShelfSqlTranslator {
         return preds.isEmpty() ? "" : " WHERE " + preds;
     }
 
-    /** Comma-joined quoted column list; wrapped in parentheses when it has more than one column. */
+    /**
+     * Comma-joined quoted column list for a semi-join subquery's SELECT. Never parenthesised:
+     * {@code SELECT (a, b)} selects one row-valued column, which would not match the tuple
+     * left-hand side of {@code (x, y) IN (SELECT a, b …)}.
+     */
     private String columnList(List<String> columns) {
-        String joined = String.join(", ", columns.stream().map(this::quoteRef).toList());
-        return columns.size() == 1 ? joined : "(" + joined + ")";
+        return String.join(", ", columns.stream().map(this::quoteRef).toList());
     }
 
     /** {@code <outerCols> IN (<subquery>)}, as a tuple IN when the key has more than one column. */
