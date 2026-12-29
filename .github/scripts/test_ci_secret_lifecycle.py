@@ -383,17 +383,23 @@ def repository_findings() -> dict[str, list[str]]:
     return all_findings
 
 
-# Each entry links the remediation issue that will remove it (#2492, accepted
-# design on #2459): stage the GitHub Packages artifacts in a credentialed step
-# that never runs lifecycle code on PR content, then build PR content with no
-# package credential. The list may only shrink.
+# Each entry links the remediation issue (#2492, accepted design on #2459):
+# stage the GitHub Packages artifacts in a credentialed step that never runs
+# lifecycle code on PR content, then build PR content with no package
+# credential. The list may only shrink.
+#
+# saiku#2492 landed for the four same-repo jobs (ci.yml build/dist,
+# docker.yml build, release-prep.yml verify): each now stages the artifacts
+# via scripts/stage-packages-artifacts.sh and builds with no credential.
+# The two reusable-workflow callers below still hand BUILD_TOKEN to the
+# external spiculedata/acceptance-spec run-specs.yml / base-check.yml, whose
+# only surface for building is a build-command run with the secret in the
+# environment — removing these entries needs that repo to grow a
+# credentialed-staging / uncredentialed-build split, so they stay here until
+# then.
 ALLOWED: dict[str, str] = {
-    "ci.yml:build": "remediation issue #2492",
-    "ci.yml:dist": "remediation issue #2492",
-    "ci.yml:run-specs": "remediation issue #2492",
-    "ci.yml:spec-first": "remediation issue #2492",
-    "docker.yml:build": "remediation issue #2492",
-    "release-prep.yml:verify": "remediation issue #2492",
+    "ci.yml:run-specs": "remediation issue #2492 — needs a staging/build split in spiculedata/acceptance-spec",
+    "ci.yml:spec-first": "remediation issue #2492 — needs a staging/build split in spiculedata/acceptance-spec",
 }
 
 
@@ -1030,8 +1036,10 @@ jobs:
 
 
 class CurrentCallersTest(unittest.TestCase):
-    """The six allow-listed callers are exactly today's findings; each links
-    the remediation issue. When #2492 lands, the list shrinks to zero."""
+    """The remaining allow-listed callers are exactly today's findings; each
+    links the remediation issue. #2492 removed the four same-repo entries;
+    the two acceptance-spec callers shrink when spiculedata/acceptance-spec
+    can build without the credential in the environment."""
 
     def test_the_current_callers_are_the_only_findings_and_are_allow_listed(self):
         findings = repository_findings()
@@ -1041,12 +1049,8 @@ class CurrentCallersTest(unittest.TestCase):
             "the flagged set changed — update ALLOWED (only ever shrink it, #2492)",
         )
         for key in (
-            "ci.yml:build",
-            "ci.yml:dist",
             "ci.yml:run-specs",
             "ci.yml:spec-first",
-            "docker.yml:build",
-            "release-prep.yml:verify",
         ):
             self.assertIn(key, findings, f"{key} dropped off the findings; shrink ALLOWED")
 

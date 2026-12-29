@@ -26,6 +26,12 @@ import java.util.concurrent.ConcurrentMap;
  * {@code create} finds it full it drops idle sessions, then the least-recently-active one; idle
  * sessions are also swept periodically from {@code touch} so they cannot accumulate unseen.
  *
+ * <p>saiku#2425: the cap is per-principal first. A caller who finds the store full sheds their OWN
+ * least-recently-active sessions, so on a shared node one principal's churn can never push out
+ * another user's live sessions. Only a caller with no session of their own to shed falls through
+ * to the global least-recently-active eviction, which remains as the backstop that keeps the
+ * store bounded.
+ *
  * <p>saiku#2542: every session is bound to the principal that created it. {@code touch} and
  * {@code drop} only ever act on a session whose stored principal matches the caller's — a
  * session id presented by a different user reads as unknown (null), so it can neither use nor
@@ -42,7 +48,10 @@ public final class McpSessionStore {
 
     private final long idleTimeoutMs;
     private final int maxSessions;
-    private volatile long lastSweepMs = System.currentTimeMillis();
+    /** Injectable so tests can advance time deterministically instead of sleeping (saiku#2425). */
+    private final java.util.function.LongSupplier clock;
+
+    private volatile long lastSweepMs;
 
     public McpSessionStore() {
         this(parseTimeout(), parseMaxSessions());
@@ -53,8 +62,19 @@ public final class McpSessionStore {
     }
 
     McpSessionStore(long idleTimeoutMs, int maxSessions) {
+        this(idleTimeoutMs, maxSessions, System::currentTimeMillis);
+    }
+
+    /** Test hook: inject the clock so timing tests do not depend on wall-clock margins (saiku#2425). */
+    McpSessionStore(long idleTimeoutMs, int maxSessions, java.util.function.LongSupplier clock) {
         this.idleTimeoutMs = idleTimeoutMs;
         this.maxSessions = Math.max(1, maxSessions);
+        this.clock = clock;
+        this.lastSweepMs = clock.getAsLong();
+    }
+
+    private long now() {
+        return clock.getAsLong();
     }
 
     private static int parseMaxSessions() {
@@ -80,14 +100,21 @@ public final class McpSessionStore {
 
     /** Mint a new session owned by {@code principal} and return its id. Called from {@code initialize}. */
     public synchronized String create(String protocolVersion, String principal) {
+        long now = now();
         if (sessions.size() >= maxSessions) {
-            sweepIdle(System.currentTimeMillis());
-            while (sessions.size() >= maxSessions && evictLeastRecentlyActive()) {
-                // keep evicting until there is room for the new session
+            sweepIdle(now);
+            // saiku#2425: shed the caller's OWN sessions first so one principal's churn cannot
+            // evict another user's live sessions; the global least-recently-active pass below is
+            // only a backstop for a caller with nothing of their own to shed.
+            while (sessions.size() >= maxSessions && evictLeastRecentlyActive(principal)) {
+                // keep evicting the caller's own least-recently-active sessions
+            }
+            while (sessions.size() >= maxSessions && evictLeastRecentlyActive(null)) {
+                // global backstop: caller has no own sessions left to shed
             }
         }
         String id = UUID.randomUUID().toString().replace("-", "");
-        sessions.put(id, new McpSession(protocolVersion, principal, System.currentTimeMillis()));
+        sessions.put(id, new McpSession(protocolVersion, principal, now));
         return id;
     }
 
@@ -96,8 +123,13 @@ public final class McpSessionStore {
         sessions.entrySet().removeIf(e -> now - e.getValue().lastActivityMs() > idleTimeoutMs);
     }
 
-    private boolean evictLeastRecentlyActive() {
+    /**
+     * Evict the least-recently-active session. With a {@code principal}, only that principal's own
+     * sessions are candidates (saiku#2425); with {@code null}, any session is (the global backstop).
+     */
+    private boolean evictLeastRecentlyActive(String principal) {
         return sessions.entrySet().stream()
+                .filter(e -> principal == null || samePrincipal(e.getValue().principal(), principal))
                 .min(java.util.Comparator.comparingLong(e -> e.getValue().lastActivityMs()))
                 .map(e -> sessions.remove(e.getKey()) != null)
                 .orElse(false);
@@ -112,7 +144,7 @@ public final class McpSessionStore {
      */
     public McpSession touch(String id, String principal) {
         if (id == null || id.isBlank()) return null;
-        long now = System.currentTimeMillis();
+        long now = now();
         if (now - lastSweepMs > idleTimeoutMs / 2) sweepIdle(now);
         McpSession s = sessions.get(id);
         if (s == null) return null;

@@ -48,8 +48,10 @@ import org.springframework.security.core.context.SecurityContextHolder;
  *       intercept-url rule will 401).</li>
  *   <li>The SecurityContext is cleared on the way out — no guest identity
  *       leaks into a downstream filter / the session.</li>
- *   <li>Path parsing decodes URL-encoded resource paths so the comparison
- *       against the stored canonical path is byte-faithful.</li>
+ *   <li>The path arrives already percent-decoded once by {@link
+ *       org.saiku.web.security.RequestPaths}; the filter must not decode again
+ *       (saiku#2435), so the comparison against the stored canonical path is
+ *       byte-faithful — including names containing {@code +}.</li>
  * </ul>
  */
 public class EmbedAuthFilterTest {
@@ -331,11 +333,57 @@ public class EmbedAuthFilterTest {
     @Test
     public void url_encoded_path_decodes_for_token_match() throws Exception {
         // The stored path is the canonical "homes/admin/My Sales.saiku".
-        // The URL sent by the client encodes the space — the filter must
-        // decode before comparing, or every space-containing path 401s.
+        // RequestPaths decodes the percent-escapes once before this filter
+        // sees the path, so the comparison is against the literal name;
+        // a second decode here would corrupt names (saiku#2435).
         EmbedToken t = tokenStore.create("query", "/homes/admin/My Sales.saiku", "admin", List.of(), 60_000L, null);
         MockHttpServletRequest req =
                 new MockHttpServletRequest("GET", "/rest/saiku/api/embed/query/homes/admin/My%20Sales.saiku");
+        req.addHeader(EmbedAuthFilter.TOKEN_HEADER, t.token);
+        MockHttpServletResponse resp = new MockHttpServletResponse();
+        TrackingChain chain = new TrackingChain();
+
+        filter.doFilter(req, resp, chain);
+
+        assertEquals(200, resp.getStatus());
+        assertTrue(chain.called);
+    }
+
+    @Test
+    public void plus_in_name_survives_single_decode() throws Exception {
+        // saiku#2435: the embed client sends "Sales + Margin.saiku" as
+        // "Sales%20%2B%20Margin.saiku" (encodeURIComponent). RequestPaths
+        // decodes that once to the literal name; a second URLDecoder.decode
+        // used to turn the "+" into a space and false-denied with
+        // EMBED_INVALID. The pinned name must match byte-for-byte.
+        EmbedToken t =
+                tokenStore.create("query", "/homes/admin/Sales + Margin.saiku", "admin", List.of(), 60_000L, null);
+        MockHttpServletRequest req =
+                new MockHttpServletRequest("GET", "/rest/saiku/api/embed/query/homes/admin/Sales%20%2B%20Margin.saiku");
+        req.addHeader(EmbedAuthFilter.TOKEN_HEADER, t.token);
+        MockHttpServletResponse resp = new MockHttpServletResponse();
+        TrackingChain chain = new TrackingChain();
+
+        filter.doFilter(req, resp, chain);
+
+        assertEquals(200, resp.getStatus());
+        assertTrue(chain.called);
+    }
+
+    @Test
+    public void plus_in_authoring_cube_ref_survives_single_decode() throws Exception {
+        // saiku#2435: same double-decode bug on the authoring cube ref.
+        EmbedToken t = tokenStore.create(
+                "authoring",
+                "/foodmart/foodmart/foodmart/Sales + Margin",
+                "admin",
+                List.of("ROLE_ADMIN"),
+                3600_000L,
+                "creator",
+                null,
+                "acme");
+        MockHttpServletRequest req = new MockHttpServletRequest(
+                "GET", "/rest/saiku/api/embed/authoring/foodmart/foodmart/foodmart/Sales%20%2B%20Margin/query");
         req.addHeader(EmbedAuthFilter.TOKEN_HEADER, t.token);
         MockHttpServletResponse resp = new MockHttpServletResponse();
         TrackingChain chain = new TrackingChain();
