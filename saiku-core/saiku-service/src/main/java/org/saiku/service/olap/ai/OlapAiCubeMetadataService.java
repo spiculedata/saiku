@@ -268,12 +268,6 @@ public class OlapAiCubeMetadataService implements AiCubeMetadataService {
         }
     }
 
-    /**
-     * Member search for a level. Resolves dimension/hierarchy/level by name
-     * (canonical or display alias) against the cached schema, then delegates
-     * to {@link OlapDiscoverService#getLevelMembers}. Returns up to {@code limit}
-     * hits (default 20 when {@code limit <= 0}).
-     */
     /** Server-side ceiling for member search (saiku#2325); matches the MCP schema maximum. */
     public static final int MAX_SEARCH_LIMIT = 500;
 
@@ -285,6 +279,12 @@ public class OlapAiCubeMetadataService implements AiCubeMetadataService {
         return Math.min(limit, MAX_SEARCH_LIMIT);
     }
 
+    /**
+     * Member search for a level. Resolves dimension/hierarchy/level by name
+     * (canonical or display alias) against the cached schema, then delegates
+     * to {@link OlapDiscoverService#getLevelMembers}. Returns up to {@code limit}
+     * hits (default 20 when {@code limit <= 0}).
+     */
     public List<SimpleCubeElement> searchMembers(
             AiCubeRef ref, String dimensionName, String hierarchyName, String levelName, String q, int limit) {
         limit = clampSearchLimit(limit);

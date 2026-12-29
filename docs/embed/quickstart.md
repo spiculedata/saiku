@@ -154,11 +154,49 @@ saiku-embed {
 
 If the host page is not served from the Saiku origin you have two safe options.
 
-**Option A, preferred: make it same-origin.** Proxy a path on your own site to
-Saiku (for example `https://wiki.example.com/saiku/` to the Saiku server) and
-point `server` at that path. No CORS is needed and nothing below applies.
+Which kinds work from another origin:
 
-**Option B: scoped CORS on the guest embed prefixes only.** The embed read
+| Kind (`kind=`) | Cross-origin (Option B) | Same-origin via a scoped proxy (Option A) | Host page on the Saiku origin itself |
+|---|---|---|---|
+| `query` | yes | yes | yes |
+| `dashboard` | yes | yes | yes |
+| `app` | yes | yes | yes |
+| `ai` | yes (POSTs `X-Saiku-Embed-Token` + `Content-Type`) | yes | yes |
+| `creator` (`authoring`) | **no** — write surface, keep it off the CORS recipe | yes — proxy `/rest/saiku/api/embed/authoring/` (and the bundle script) under your own origin, with the cookie headers dropped both ways | yes |
+
+Creator Mode is the one embed kind that writes, so it is deliberately **not
+supported cross-origin**: never add `/rest/saiku/api/embed/authoring/` to a CORS
+allowlist (Option B). It does work when the host proxies Saiku under its own
+origin — include the authoring prefix in the scoped proxy (Option A), exactly
+like the read prefixes — or when the host page is served from the Saiku origin
+itself. See [`creator-mode.md`](creator-mode.md) for the threat model.
+
+**Option A, preferred: make it same-origin — but scope the proxy.** Proxy
+*exactly* these paths on your own site to the Saiku server, and nothing else:
+
+- the embed endpoints for the kinds you actually embed, and only those:
+  `/rest/saiku/api/embed/query/`, `/rest/saiku/api/embed/dashboard/`,
+  `/rest/saiku/api/embed/app/`, `/rest/saiku/api/embed/ai/`,
+  `/rest/saiku/api/embed/authoring/` (only if you embed Creator Mode; drop the
+  ones you don't use);
+- the embed bundle script(s) your page loads, e.g. `/ui/saiku-embed.js` (or
+  skip this by npm-bundling the component).
+
+Point `server` at the proxied path prefix. No CORS is needed for these paths and
+Option B below does not apply to them.
+
+**Do not map a path to the whole Saiku server.** A bare `proxy_pass` of
+`https://wiki.example.com/saiku/` → `/` on the Saiku host puts Saiku's login,
+session cookie and the full REST API on your site's origin — any script on that
+origin (including an XSS in your own app) could then act as a user who signs in
+to Saiku there, and read the deliberately non-`HttpOnly` `XSRF-TOKEN` cookie.
+Never proxy: the Saiku UI (`/ui/` beyond the bundle files you load), the login /
+session endpoints, or any other `/rest/**` path. On the proxied embed paths,
+drop cookie headers both ways (`proxy_set_header Cookie "";` and
+`proxy_hide_header Set-Cookie;`) — embeds authenticate with the token header
+only, so a session cookie has no reason to ride along.
+
+**Option B: scoped CORS on the guest embed prefixes only.** The embed guest
 endpoints are bearer-token endpoints, so they can be made cross-origin readable
 without exposing anything cookie-authenticated. Apply CORS to these paths and
 nothing else:
@@ -166,6 +204,9 @@ nothing else:
 - `/rest/saiku/api/embed/query/`
 - `/rest/saiku/api/embed/dashboard/`
 - `/rest/saiku/api/embed/app/`
+- `/rest/saiku/api/embed/ai/`
+
+and never the `authoring/` prefix (see the kind table above).
 
 with this response policy (never enable `Access-Control-Allow-Credentials`):
 
@@ -186,7 +227,7 @@ map $http_origin $saiku_embed_origin {
     "https://wiki.example.com"   $http_origin;
 }
 
-location ~ ^/rest/saiku/api/embed/(query|dashboard|app)/ {
+location ~ ^/rest/saiku/api/embed/(query|dashboard|app|ai)/ {
     add_header Access-Control-Allow-Origin  $saiku_embed_origin always;
     add_header Access-Control-Allow-Headers "X-Saiku-Embed-Token, Content-Type" always;
     add_header Access-Control-Allow-Methods "GET, POST, OPTIONS" always;
@@ -195,6 +236,11 @@ location ~ ^/rest/saiku/api/embed/(query|dashboard|app)/ {
     proxy_pass http://saiku;
 }
 ```
+
+> **nginx gotcha:** a `location` block that declares any `add_header` stops
+> inheriting `add_header` directives from the enclosing `server`/`http` blocks.
+> If you set HSTS or other security headers at the server level, re-declare them
+> inside this `location` or they silently disappear on the embed paths.
 
 > **Warning: do not reflect the request `Origin` and enable credentials on
 > `/rest/**`.** The copy-paste CORS recipe (`Access-Control-Allow-Origin:

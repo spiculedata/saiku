@@ -56,16 +56,56 @@ public class McpSessionStoreTest {
     }
 
     @Test
-    public void untouchedIdleSessionsAreSweptOnTouchOfAnotherId() throws Exception {
-        McpSessionStore store = new McpSessionStore(20L, 100);
+    public void untouchedIdleSessionsAreSweptOnTouchOfAnotherId() {
+        // saiku#2425: injected clock — this test used to depend on < 20 ms elapsing around a
+        // Thread.sleep(5) and flaked on loaded CI runners (docs/ci-flakes.md).
+        long[] now = {0L};
+        McpSessionStore store = new McpSessionStore(20L, 100, () -> now[0]);
         store.create("v", "admin"); // A, never touched again
-        Thread.sleep(40L);
+        now[0] = 40L; // well past A's idle timeout
         String b = store.create("v", "admin");
-        Thread.sleep(5L);
+        now[0] = 45L;
 
         store.touch(b, "admin");
 
         assertEquals("idle session A must be swept", 1, store.size());
+    }
+
+    /* ------------------ saiku#2425: per-principal cap scope ------------------ */
+
+    @Test
+    public void aCallerAtTheCapShedsTheirOwnSessionsFirst() {
+        long[] now = {1L};
+        McpSessionStore store = new McpSessionStore(60_000L, 3, () -> now[0]);
+        String a1 = store.create("v", "alice");
+        now[0]++;
+        String a2 = store.create("v", "alice");
+        now[0]++;
+        String b1 = store.create("v", "bob");
+        now[0]++;
+
+        store.create("v", "bob"); // bob hits the shared cap — only his own session is a candidate
+
+        assertNotNull("alice's session must survive bob's churn", store.touch(a1, "alice"));
+        assertNotNull("alice's session must survive bob's churn", store.touch(a2, "alice"));
+        assertNull("bob's own least-recently-active session is the one evicted", store.touch(b1, "bob"));
+    }
+
+    @Test
+    public void globalCapStillBackstopsACallerWithNoOwnSessions() {
+        long[] now = {1L};
+        McpSessionStore store = new McpSessionStore(60_000L, 2, () -> now[0]);
+        String a1 = store.create("v", "alice");
+        now[0]++;
+        String a2 = store.create("v", "alice");
+        now[0]++;
+
+        String b1 = store.create("v", "bob"); // bob has no own session to shed — global backstop
+
+        assertEquals("the store stays bounded", 2, store.size());
+        assertNull("the global least-recently-active session went", store.touch(a1, "alice"));
+        assertNotNull(store.touch(a2, "alice"));
+        assertNotNull(store.touch(b1, "bob"));
     }
 
     /* --------------------- saiku#2542: principal binding --------------------- */
