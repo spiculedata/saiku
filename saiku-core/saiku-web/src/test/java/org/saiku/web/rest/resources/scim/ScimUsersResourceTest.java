@@ -58,9 +58,7 @@ public class ScimUsersResourceTest {
     @Test
     public void directoryAcceptsScimAndPlainJsonMediaTypes() {
         Produces produces = ScimUsersResource.class.getAnnotation(Produces.class);
-        assertArrayEquals(
-                new String[] { ScimResponses.SCIM_JSON, ScimResponses.PLAIN_JSON },
-                produces.value());
+        assertArrayEquals(new String[] {ScimResponses.SCIM_JSON, ScimResponses.PLAIN_JSON}, produces.value());
     }
 
     @Test
