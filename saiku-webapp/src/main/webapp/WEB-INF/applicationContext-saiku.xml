@@ -97,6 +97,14 @@
          - create-session="stateless": no HttpSession is minted per SCIM call. The bearer is
            re-validated from disk on every request, so revoking a token takes effect on the
            very next call and there is no session to invalidate or hijack.
+         - the scimAuthFilter runs AFTER the SecurityContextHolderFilter, not at FIRST
+           (saiku#2449): on Spring Security 6 the holder's doFilter unconditionally calls
+           setDeferredContext(...), which REPLACES whatever context the thread-local held —
+           running before it meant the PreAuthenticatedAuthenticationToken the filter had
+           just installed was wiped before Jersey was reached, and every bearer call 401'd
+           at ScimResponses.requireScimPrincipal(). after="SECURITY_CONTEXT_FILTER" puts it
+           immediately after the holder (and still ahead of CSRF/anonymous/URL rules), so
+           the principal it installs survives to the resource.
          - permitAll at the URL layer is intentional — the scimAuthFilter IS the authentication
            boundary here and answers 401 itself, in SCIM's own error body, before Jersey is
            reached. Letting the main chain answer instead produces a bodyless 401 that
@@ -109,7 +117,7 @@
                    create-session="stateless" entry-point-ref="basicAuth401NoChallenge">
       <security:csrf disabled="true"/>
       <security:intercept-url pattern="/**" access="permitAll" />
-      <security:custom-filter ref="scimAuthFilter" before="FIRST"/>
+      <security:custom-filter ref="scimAuthFilter" after="SECURITY_CONTEXT_FILTER"/>
       <security:anonymous/>
     </security:http>
 
@@ -117,7 +125,7 @@
                    create-session="stateless" entry-point-ref="basicAuth401NoChallenge">
       <security:csrf disabled="true"/>
       <security:intercept-url pattern="/**" access="permitAll" />
-      <security:custom-filter ref="scimAuthFilter" before="FIRST"/>
+      <security:custom-filter ref="scimAuthFilter" after="SECURITY_CONTEXT_FILTER"/>
       <security:anonymous/>
     </security:http>
 

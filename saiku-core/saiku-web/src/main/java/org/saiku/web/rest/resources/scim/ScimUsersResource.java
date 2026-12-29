@@ -36,7 +36,7 @@ import org.saiku.web.scim.ScimUser;
  * re-check the principal so a misrouted request fails closed.
  */
 @Path(ScimSchemas.BASE_PATH + "/Users")
-@Produces(ScimResponses.SCIM_JSON)
+@Produces({ScimResponses.SCIM_JSON, ScimResponses.PLAIN_JSON})
 // Connectors overwhelmingly send application/scim+json, but several send plain
 // application/json; both are accepted so a well-formed call is never a 415.
 @Consumes({ScimResponses.SCIM_JSON, jakarta.ws.rs.core.MediaType.APPLICATION_JSON})
