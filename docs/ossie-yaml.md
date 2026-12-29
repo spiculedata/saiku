@@ -22,7 +22,8 @@ custom_extensions:
 
 Apache Ossie `0.3.0.dev0` renamed `custom_extensions` to
 `nonportable_extensions` and made `data` a JSON object instead of a
-string holding JSON. Saiku reads the SAIKU blob from either form:
+string holding JSON. Saiku can parse the SAIKU blob in either form
+(see the limitation below for which code paths apply it today):
 
 ```yaml
 # Legacy documents (version 0.1.0, 0.1.1, 0.2.0.dev0): data is a string
@@ -37,14 +38,24 @@ nonportable_extensions:
     display: {caption: Net Revenue}
 ```
 
-`SaikuWellKnownExtensions.read(...)` works on the ossie-core model, so
-it sees whatever ossie-core read from either key.
 `SaikuWellKnownExtensions.readFromNode(node)` reads a raw YAML/JSON node
 (model, dataset, field, metric or relationship). It tries
 `nonportable_extensions` first, then `custom_extensions`, and accepts
-`data` as an object or as a string holding a JSON object. When both
-keys carry a SAIKU entry, the `nonportable_extensions` one wins.
-Malformed payloads are skipped, never fatal.
+`data` as an object or as a string holding a JSON object. The first
+SAIKU entry with a usable object wins, so a `nonportable_extensions`
+entry beats a `custom_extensions` one, and an unusable entry (null,
+malformed or non-object `data`) is skipped rather than being fatal.
+
+> **Limitation until the ossie-core pin moves.** The discover service,
+> the role/PII enforcement path and `SaikuWellKnownExtensions.read(...)`
+> work on the ossie-core model. The ossie-core version Saiku pins today
+> (0.1.0) does not know `nonportable_extensions`, and its reader ignores
+> unknown keys. So a SAIKU blob authored only under
+> `nonportable_extensions` is **not** applied there yet: its `roles` and
+> `pii` are not enforced. Author SAIKU blobs under `custom_extensions`
+> until Saiku moves to an ossie-core release with 0.3.0.dev0 support
+> (spiculedata/ossie#7). From that release on, `read(...)` sees both
+> keys, because ossie-core maps both onto the same list.
 
 **What Saiku writes.** Saiku writes whatever ossie-core's writer
 produces for the document's `version`. Documents Saiku builds itself

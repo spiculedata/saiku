@@ -269,6 +269,22 @@ public class SaikuWellKnownExtensionsTest {
     }
 
     @Test
+    public void readFromNodeSkipsUnusableEntriesAndFallsBackToTheLegacyKey() throws Exception {
+        JsonNode field = yaml("nonportable_extensions:\n"
+                + "- vendor_name: SAIKU\n  data: null\n"
+                + "- vendor_name: [SAIKU]\n  data: {display: {caption: WrongVendorShape}}\n"
+                + "- vendor_name: SAIKU\n  data: [1]\n"
+                + "custom_extensions:\n- vendor_name: SAIKU\n  data: 'not json'\n"
+                + "- vendor_name: SAIKU\n  data: '{\"display\":{\"caption\":\"Fallback\"}}'\n");
+
+        assertEquals(
+                "Fallback",
+                SaikuWellKnownExtensions.readFromNode(field).display().caption());
+        assertTrue(SaikuWellKnownExtensions.readFromNode(yaml("[1, 2]")).isEmpty());
+        assertTrue(SaikuWellKnownExtensions.readFromNode(yaml("just text")).isEmpty());
+    }
+
+    @Test
     public void readFromDtosAcceptsLegacyStringData() {
         CustomExtensionDto legacy = new CustomExtensionDto();
         legacy.setVendorName("SAIKU");

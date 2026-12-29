@@ -93,7 +93,8 @@ public final class SaikuWellKnownExtensions {
         for (CustomExtensionDto dto : dtos) {
             if (dto == null || !VENDOR_SAIKU.equals(dto.getVendorName())) continue;
             JsonNode data = dto.getData();
-            // Legacy documents carry the blob as a JSON string, 0.3.0.dev0 ones as an object.
+            // Legacy documents carry the blob as a JSON string, 0.3.0.dev0 ones as an object. Note
+            // read(List) never sees a doubly encoded string as an object; this DTO path unwraps it.
             JsonNode blob = data != null && data.isTextual() ? parseObject(data.asText()) : data;
             if (blob == null || !blob.isObject()) continue;
             return parse(blob);
