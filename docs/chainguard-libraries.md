@@ -35,27 +35,35 @@ images (see the Dockerfile).
 
 ## Credentials
 
-Pull tokens are **per ecosystem**, and are not interchangeable with the container pull token
-(`CHAINGUARD_IDENTITY_ID` / `CHAINGUARD_TOKEN`, created with `--repository=oci`): each token gets
-one role binding per repository type. Four repository secrets:
+The **weekly coverage workflow signs in with GitHub OIDC**, so it holds no long-lived Chainguard
+credential. `.github/actions/chainguard-libraries-token` signs in as the `saiku-ci-oidc` identity
+and mints a short-lived `libraries.cgr.dev` token with `chainctl auth token --audience
+libraries.cgr.dev`. That token lasts about an hour, and its Basic-auth username is `_token`. The
+identity holds `registry.pull`, `libraries.java.pull` and `libraries.javascript.pull`. If the
+coverage run fails with a 401, check those role bindings first:
+
+```bash
+chainctl iam role-bindings list --parent=concepttocloud.com | grep -A3 saiku-ci-oidc
+```
+
+**The release `jar` job still uses a Java pull token**, because that job runs the Maven build, and
+release build jobs deliberately get no `id-token` (saiku#1992). Pull tokens are per ecosystem and
+are not interchangeable with the container token:
 
 | Secret | Value |
 | --- | --- |
-| `CHAINGUARD_JAVA_IDENTITY_ID` / `CHAINGUARD_JAVA_TOKEN` | Username / password of a `java` pull token |
-| `CHAINGUARD_JS_IDENTITY_ID` / `CHAINGUARD_JS_TOKEN` | Username / password of a `javascript` pull token |
+| `CHAINGUARD_JAVA_IDENTITY_ID` / `CHAINGUARD_JAVA_TOKEN` | Username / password of a `java` pull token (release `jar` job) |
 
-Create them (needs the `libraries.<ecosystem>.pull_token_creator` or `owner` role):
+Create it (needs the `libraries.java.pull_token_creator` or `owner` role):
 
 ```bash
-chainctl auth pull-token create --repository=java       --parent=concepttocloud.com --ttl=720h --name=saiku-release-java
-chainctl auth pull-token create --repository=javascript --parent=concepttocloud.com --ttl=720h --name=saiku-release-js
+chainctl auth pull-token create --repository=java --parent=concepttocloud.com --ttl=720h --name=saiku-release-java
 ```
 
-`Username` is the identity id, `Password` is the token. Starter tokens last at most 30 days, so
-**rotate monthly**: re-run the commands and update the four secrets. An expired token shows up as
-a 401 in the weekly coverage run (it fails with an auth error rather than a gap list), which is
-the early warning before a release trips on it. `chainctl auth pull-token list --repository=java`
-shows expiry.
+`Username` is the identity id and `Password` is the token. Starter tokens last at most 30 days, so
+**rotate monthly**. An expired token does **not** fail the release: Maven falls back to Central on
+the client side, and the release log shows `Downloaded from central:` where it would have shown
+`chainguard-java`. `chainctl auth pull-token list --repository=java` shows the expiry.
 
 ## Fallback policy and how to read a release log
 

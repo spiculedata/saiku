@@ -8,7 +8,7 @@ name: chainguard-coverage
 # A REPORT, not a gate - same posture as quality-report.yml. Coverage gaps (an artifact Chainguard
 # has not built, or one still inside the fixed 7-day cooldown) land in the job summary and the run
 # stays green. The run fails (exit 2) only for authentication / entitlement / configuration
-# errors: an expired pull token, a missing secret, a 401/403 from libraries.cgr.dev, or a failure
+# errors: a failed OIDC sign-in, a missing role on saiku-ci-oidc, a 401/403 from libraries.cgr.dev, or a failure
 # that cannot be attributed to a missing artifact. Those need a human.
 #
 # No Central or npmjs fallback anywhere in this workflow. (Whether Chainguard itself proxies a
@@ -38,10 +38,15 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
+      id-token: write # Chainguard OIDC sign-in (saiku-ci-oidc); no build code runs in this job
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Chainguard Libraries token (OIDC, short-lived)
+        id: cg
+        uses: ./.github/actions/chainguard-libraries-token
 
       - name: Set up JDK 22
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -55,8 +60,8 @@ jobs:
         env:
           GH_PACKAGES_USER: ${{ github.actor }}
           GH_PACKAGES_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
-          CHAINGUARD_JAVA_IDENTITY_ID: ${{ secrets.CHAINGUARD_JAVA_IDENTITY_ID }}
-          CHAINGUARD_JAVA_TOKEN: ${{ secrets.CHAINGUARD_JAVA_TOKEN }}
+          CHAINGUARD_JAVA_IDENTITY_ID: ${{ steps.cg.outputs.username }}
+          CHAINGUARD_JAVA_TOKEN: ${{ steps.cg.outputs.token }}
           CHAINGUARD_ONLY: "true" # mirror central to Chainguard: NO fallback, so gaps are visible
         run: bash scripts/chainguard/write-maven-settings.sh
 
@@ -85,10 +90,15 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      id-token: write # Chainguard OIDC sign-in (saiku-ci-oidc); npm ci runs with --ignore-scripts
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Chainguard Libraries token (OIDC, short-lived)
+        id: cg
+        uses: ./.github/actions/chainguard-libraries-token
 
       - name: Set up Node 24
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -99,8 +109,8 @@ jobs:
       - name: Point npm at Chainguard (temporary .npmrc + lockfile hashes)
         uses: ./.github/actions/chainguard-npm
         with:
-          identity-id: ${{ secrets.CHAINGUARD_JS_IDENTITY_ID }}
-          token: ${{ secrets.CHAINGUARD_JS_TOKEN }}
+          identity-id: ${{ steps.cg.outputs.username }}
+          token: ${{ steps.cg.outputs.token }}
 
       - name: npm ci --ignore-scripts (empty cache)
         id: install
