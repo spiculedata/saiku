@@ -64,7 +64,14 @@ assert.match(cov, /^ {2}schedule:/m, 'C4: scheduled');
 assert.match(cov, /^ {2}workflow_dispatch:/m, 'C4: dispatchable');
 assert.ok(!/pull_request/.test(cov), 'C4: no PR trigger');
 assert.match(cov, /^permissions:\n {2}contents: read\s*$/m, 'C4: contents: read only at top level');
-assert.ok(!/(?:contents|packages|id-token|pull-requests|issues): write/.test(cov), 'C4: no write permissions');
+assert.ok(!/(?:contents|packages|pull-requests|issues|actions|checks|statuses|deployments|security-events): write/.test(cov), 'C4: no repository write permissions');
+// id-token: write is not a repository write: it lets the job mint a GitHub OIDC token, which the
+// coverage jobs exchange for a short-lived Chainguard Libraries token (the Starter plan caps pull
+// tokens at 30 days, and the expired ones broke this workflow with 401s). Allow it only for that.
+if (/id-token: write/.test(cov)) {
+  assert.match(cov, /uses: \.\/\.github\/actions\/chainguard-libraries-token/, 'C4: id-token: write is only for the Chainguard OIDC sign-in');
+  assert.ok(!/secrets\.CHAINGUARD_(JAVA|JS)_TOKEN/.test(cov), 'C4: with OIDC sign-in, no long-lived Chainguard pull token is used');
+}
 assert.match(cov, /npm ci[^\n]*--ignore-scripts/, 'C4: npm ci --ignore-scripts');
 assert.match(cov, /CHAINGUARD_ONLY: "true"/, 'C4: maven coverage has no fallback');
 assert.match(cov, /chainguard-npm/, 'C4: npm coverage uses the composite');
