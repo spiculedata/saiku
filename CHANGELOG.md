@@ -5,6 +5,40 @@ All notable changes to Saiku are documented here. This project follows
 
 ## Unreleased
 
+## 4.12.0 — 2026-12-29
+
+A security release. Model-chosen outbound MCP tool calls now wait for the user to confirm them, Ossie row-level security holds across relationships, SCIM works over HTTP again, and several embed and MCP gaps from the November review are closed. Every fix ships with an acceptance spec.
+
+### Upgrade notes (read before upgrading)
+
+- **Model-chosen outbound MCP tool calls now wait for user confirmation (saiku#2585).** The 4.11.0 notes listed this change, but it didn't ship until this release. When the chained-ask loop's model picks an outbound tool, the ask response ends in a pending state naming the tool, server and arguments. The call is sent only after `POST /ai/ask/mcp/{pendingId}/approve`, and never after `/decline`.
+  - Only the user who started the ask can approve or decline its pending call. Anyone else gets the same "unknown or expired" answer as for a missing id.
+  - Pending calls expire after 15 minutes. Each user can have at most 10 waiting, and the whole server at most 100. A park over either limit is refused and the call is never sent.
+  - To keep the old execute-immediately behaviour for a connector you trust, set `"preTrusted": true` on its server registration. It's off by default.
+  - Every model-chosen call writes an `ai-audit.jsonl` entry with `modelChosen: true`, the server, the chain step and the approval outcome.
+  - See `docs/MCP-OUTBOUND.md`.
+- **Ossie row-level security now applies across relationships (saiku#2702).** A role window on a dataset now also filters queries that reach that dataset through a relationship. The filter is applied as a semi-join (`IN (SELECT …)`), so totals aren't inflated. If a restricted dataset can't be reached from the query's datasets, the query is refused with an access-denied error instead of running unfiltered. Restricted users may see fewer rows than before on shelves that cross a relationship. Unrestricted users' SQL is unchanged.
+
+### Security
+
+- **Ossie row-level security across relationships** (saiku#2702), described above.
+- **Outbound MCP confirmation** (saiku#2585), described above.
+- **Embed token checks no longer decode the path a second time** (saiku#2435), so `%2B` and similar sequences can't change which resource a token is checked against.
+- **MCP `limit` handling** (saiku#2425): a `0` or negative `limit` on `run_query`/`preview_query` now uses the default of 100 rows instead of the 10,000 maximum, and a non-numeric `limit` is rejected as invalid. Sessions are capped per principal, so one caller can't evict everyone else's sessions.
+- **Release builds stage GitHub Packages artifacts on trusted ground** (saiku#2492). PR content is now built without the packages credential.
+- Documented why the `dompurify` override can't reach the copy vendored inside `monaco-editor` (saiku#2429).
+
+### Fixed
+
+- **SCIM 2.0 works over HTTP again** (saiku#2449). Every `/rest/scim/v2` call answered 401, even with a valid bearer token, because the SCIM filter ran before Spring Security's context filter, which then discarded the principal. SCIM responses accept both `application/scim+json` and `application/json`.
+- **AI embeds work cross-origin** (saiku#2419). The `ai` embed ask endpoint now has an explicit guest rule and passes the CSRF check with its bearer token, so an operator following the cross-origin setup no longer gets a blank AI widget. The embed docs now say that `authoring` (creator) embeds are same-origin only, and the proxy recipe names exactly which paths to proxy.
+
+### Build and tests
+
+- The SQL integration tests (`*IT`) run in `mvn verify` through failsafe, with a floor on how many must run (saiku#2197).
+- The packages staging script tries the snapshot-enabled registries first, so a cold Maven cache no longer fails with a 401 on `saiku-query` snapshots.
+- The Chainguard coverage workflow signs in with GitHub OIDC instead of a 30-day pull token. A weekly workflow opens an issue before the release build's Java pull token expires.
+
 ## 4.11.1 — 2026-12-28
 
 Re-ships 4.11.0. The 4.11.0 release published its npm embed packages and GitHub Packages jars, but its Docker image, GitHub release (JAR, dist zip, SBOMs, checksums) and docs changelog never published. The release job downloaded Chainguard's `chainctl` at "latest" while Chainguard's download servers were serving a binary that didn't match its checksum, and the job correctly refused it. **Use 4.11.1. Everything in the 4.11.0 notes below applies, including its upgrade notes.**
