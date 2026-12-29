@@ -65,6 +65,12 @@ chainctl auth pull-token create --repository=java --parent=concepttocloud.com --
 the client side, and the release log shows `Downloaded from central:` where it would have shown
 `chainguard-java`. `chainctl auth pull-token list --repository=java` shows the expiry.
 
+The weekly `chainguard-token-expiry` workflow (Mondays 06:13 UTC) watches this token. It reads the
+token's expiry and checks that it still authenticates. With 10 days or fewer left it opens one
+issue, "Rotate the Chainguard Java pull token (release builds)", which carries the rotation
+commands. It closes that issue once a fresh token is stored, and the run fails if the token has
+expired.
+
 ## Fallback policy and how to read a release log
 
 For Maven, a missing Chainguard artifact is not an error: Maven moves on to the next repository
