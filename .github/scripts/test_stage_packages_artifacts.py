@@ -41,6 +41,52 @@ class RepoParserTest(unittest.TestCase):
         )
 
 
+
+class RemoteOrderTest(unittest.TestCase):
+    """saiku#2197 merge-queue failure: the staging script must offer the
+    snapshot-enabled registries before the releases-only ones.
+
+    GitHub Packages serves every spiculedata package from every registry URL,
+    and on identical snapshot metadata Maven records the FIRST repository in
+    _remote.repositories. The credential-less `mvn verify` distrusts a staged
+    SNAPSHOT recorded against a repository the root pom declares
+    releases-only, re-fetches it without a credential and fails on a 401.
+    """
+
+    POM_NS = {"m": "http://maven.apache.org/POM/4.0.0"}
+
+    def _snapshot_policy_by_id(self) -> dict[str, bool]:
+        import xml.etree.ElementTree as ET
+
+        project = ET.parse(ROOT / "pom.xml").getroot()
+        policies = {}
+        for repo in project.findall("m:repositories/m:repository", self.POM_NS):
+            repo_id = repo.findtext("m:id", namespaces=self.POM_NS)
+            enabled = repo.findtext("m:snapshots/m:enabled", namespaces=self.POM_NS)
+            policies[repo_id] = (enabled or "true").strip() == "true"
+        return policies
+
+    def _staged_remote_ids(self) -> list[str]:
+        import re
+
+        script = (ROOT / "scripts" / "stage-packages-artifacts.sh").read_text()
+        match = re.search(r"^remotes='([^']+)'", script, re.MULTILINE)
+        self.assertIsNotNone(match, "remotes= line not found in the staging script")
+        return [entry.split("::", 1)[0] for entry in match.group(1).split(",")]
+
+    def test_snapshot_enabled_registries_are_offered_first(self):
+        policies = self._snapshot_policy_by_id()
+        staged = self._staged_remote_ids()
+        for repo_id in staged:
+            self.assertIn(repo_id, policies, f"{repo_id} is not declared in the root pom")
+        flags = [policies[repo_id] for repo_id in staged]
+        self.assertTrue(flags[0], f"first staged registry {staged[0]} is releases-only")
+        self.assertEqual(
+            flags,
+            sorted(flags, reverse=True),
+            f"a releases-only registry precedes a snapshot-enabled one: {staged}",
+        )
+
 class ParserTest(unittest.TestCase):
     """Synthetic poms exercising the resolution rules."""
 

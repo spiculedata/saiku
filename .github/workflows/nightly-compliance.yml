@@ -80,14 +80,45 @@ jobs:
               fail=1
               continue
             fi
-            total=$(grep -hoE 'tests="[0-9]+"' "${reports}"/TEST-*.xml \
+            # saiku#2197 review: subtract skipped= so an all-skipped suite can never pass the floor
+            tests=$(grep -hoE 'tests="[0-9]+"' "${reports}"/TEST-*.xml \
                       | grep -oE '[0-9]+' | awk '{s+=$1} END {print s+0}')
+            skipped=$(grep -hoE 'skipped="[0-9]+"' "${reports}"/TEST-*.xml \
+                      | grep -oE '[0-9]+' | awk '{s+=$1} END {print s+0}')
+            total=$((tests - skipped))
             echo "  ${module}: ${total} tests (floor ${floor})"
             if (( total < floor )); then
               echo "::error::${module} test count ${total} below floor ${floor}"
               fail=1
             fi
           done < <(jq -r '.modules | to_entries[] | "\(.key)\t\(.value)"' .github/test-floors.json)
+          exit "$fail"
+      - name: Verify integration test floors
+        # Same logic as ci.yml (saiku#2197): fail when a module's failsafe
+        # total drops below its floor (key: itModules) — catches a dropped
+        # Failsafe binding or a skipped IT suite.
+        run: |
+          set -euo pipefail
+          fail=0
+          while IFS=$'\t' read -r module floor; do
+            reports="${module}/target/failsafe-reports"
+            if [[ ! -d "$reports" ]]; then
+              echo "::error::No failsafe-reports for ${module} — integration tests did not run (dropped Failsafe binding? -DskipITs?)"
+              fail=1
+              continue
+            fi
+            # saiku#2197 review: subtract skipped= so an all-skipped suite can never pass the floor
+            tests=$(grep -hoE 'tests="[0-9]+"' "${reports}"/TEST-*.xml \
+                      | grep -oE '[0-9]+' | awk '{s+=$1} END {print s+0}')
+            skipped=$(grep -hoE 'skipped="[0-9]+"' "${reports}"/TEST-*.xml \
+                      | grep -oE '[0-9]+' | awk '{s+=$1} END {print s+0}')
+            total=$((tests - skipped))
+            echo "  ${module}: ${total} ITs (floor ${floor})"
+            if (( total < floor )); then
+              echo "::error::${module} integration test count ${total} below floor ${floor}"
+              fail=1
+            fi
+          done < <(jq -r '.itModules | to_entries[] | "\(.key)\t\(.value)"' .github/test-floors.json)
           exit "$fail"
       - name: Verify coverage floors
         run: ./scripts/check-coverage.sh

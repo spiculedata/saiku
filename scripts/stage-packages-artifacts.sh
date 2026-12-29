@@ -48,7 +48,21 @@ EOF
 # Every registry is offered for every coordinate so transitive dependencies
 # (e.g. the FoodMart data jars Mondrian pulls in) resolve regardless of
 # which of the five publishes them.
-remotes='github-mondrian-saiku::default::https://maven.pkg.github.com/spiculedata/mondrian-saiku,github-olap4j::default::https://maven.pkg.github.com/spiculedata/olap4j,github-olap4j-xmlaserver::default::https://maven.pkg.github.com/spiculedata/olap4j-xmlaserver,github-saiku-query::default::https://maven.pkg.github.com/spiculedata/saiku-query,github-ossie::default::https://maven.pkg.github.com/spiculedata/ossie'
+#
+# ORDER MATTERS (saiku#2197 merge-queue failure). GitHub Packages serves any
+# spiculedata package from any of these URLs, and when several repositories
+# return identical snapshot metadata Maven keeps the FIRST one and records
+# its id in the artifact's _remote.repositories. The credential-less
+# `mvn verify` that follows only trusts a staged file if that recorded id is
+# a repository the reactor poms enable for the artifact's kind. The root pom
+# declares github-mondrian-saiku, github-olap4j and github-olap4j-xmlaserver
+# releases-only, so a SNAPSHOT (saiku-query 0.4-SNAPSHOT) recorded against
+# one of them is "cached from a remote repository ID that is unavailable",
+# Maven re-fetches it from github-saiku-query without a credential, and the
+# build dies on a 401. The snapshot-enabled registries therefore come FIRST.
+# A warm actions/setup-java cache hid this; any pom change (a new cache key)
+# exposed it on a cold ~/.m2.
+remotes='github-saiku-query::default::https://maven.pkg.github.com/spiculedata/saiku-query,github-ossie::default::https://maven.pkg.github.com/spiculedata/ossie,github-mondrian-saiku::default::https://maven.pkg.github.com/spiculedata/mondrian-saiku,github-olap4j::default::https://maven.pkg.github.com/spiculedata/olap4j,github-olap4j-xmlaserver::default::https://maven.pkg.github.com/spiculedata/olap4j-xmlaserver'
 
 mkdir -p ~/.m2
 cd "$stage_dir"
