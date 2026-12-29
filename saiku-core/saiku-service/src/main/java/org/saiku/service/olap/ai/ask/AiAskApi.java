@@ -202,6 +202,14 @@ public final class AiAskApi {
          */
         private McpToolCallDto mcpToolCall;
 
+        /**
+         * saiku#2585: the model-chosen outbound MCP tool call awaiting user confirmation. Present only
+         * on a {@code MCP_TOOL_PENDING} step of a chain response — the tool, server and arguments are
+         * named so the user can decide; the call has NOT been sent. {@code pendingId} rides back on
+         * {@code POST /ai/ask/mcp/{pendingId}/approve} / {@code .../decline}.
+         */
+        private McpPendingToolCallDto pendingMcpToolCall;
+
         public boolean isDegraded() {
             return degraded;
         }
@@ -288,6 +296,105 @@ public final class AiAskApi {
 
         public void setMcpToolCall(McpToolCallDto v) {
             this.mcpToolCall = v;
+        }
+
+        public McpPendingToolCallDto getPendingMcpToolCall() {
+            return pendingMcpToolCall;
+        }
+
+        public void setPendingMcpToolCall(McpPendingToolCallDto v) {
+            this.pendingMcpToolCall = v;
+        }
+    }
+
+    /**
+     * Wire shape for {@link AiAskService.McpPendingToolCall} (saiku#2585) — the model-chosen
+     * outbound tool call awaiting user confirmation on a {@code MCP_TOOL_PENDING} chain step.
+     * {@code serverId} / {@code toolName} name where the call would go and what would run;
+     * {@code argumentsJson} is the model's argument payload, shown to the user verbatim.
+     */
+    public static class McpPendingToolCallDto {
+        private String pendingId;
+        private String qualifiedName;
+        private String serverId;
+        private String toolName;
+        private String argumentsJson;
+        private int step;
+
+        public String getPendingId() {
+            return pendingId;
+        }
+
+        public void setPendingId(String v) {
+            this.pendingId = v;
+        }
+
+        public String getQualifiedName() {
+            return qualifiedName;
+        }
+
+        public void setQualifiedName(String v) {
+            this.qualifiedName = v;
+        }
+
+        public String getServerId() {
+            return serverId;
+        }
+
+        public void setServerId(String v) {
+            this.serverId = v;
+        }
+
+        public String getToolName() {
+            return toolName;
+        }
+
+        public void setToolName(String v) {
+            this.toolName = v;
+        }
+
+        public String getArgumentsJson() {
+            return argumentsJson;
+        }
+
+        public void setArgumentsJson(String v) {
+            this.argumentsJson = v;
+        }
+
+        public int getStep() {
+            return step;
+        }
+
+        public void setStep(int v) {
+            this.step = v;
+        }
+    }
+
+    /**
+     * Wire response for {@code POST /ai/ask/mcp/{pendingId}/decline} (saiku#2585). {@code declined}
+     * is true when the pending call was refused before anything was sent; {@code reason} carries the
+     * human-readable stop. An unknown/expired/already-decided id is also a 200 with
+     * {@code declined=false} and a reason — declining something that no longer exists must not look
+     * like a failure, but must not claim the call was stopped either.
+     */
+    public static class McpDeclineResponse {
+        private boolean declined;
+        private String reason;
+
+        public boolean isDeclined() {
+            return declined;
+        }
+
+        public void setDeclined(boolean v) {
+            this.declined = v;
+        }
+
+        public String getReason() {
+            return reason;
+        }
+
+        public void setReason(String v) {
+            this.reason = v;
         }
     }
 

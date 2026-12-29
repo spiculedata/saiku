@@ -386,6 +386,12 @@ public class McpResourceTest {
         assertEquals("aggregated", e.policy);
         assertNotNull(e.latencyMs);
         assertNull("no error on success", e.error);
+        // saiku#2585: a DIRECT user tool call carries no model-chosen attribution — those fields are
+        // reserved for calls the ask flow's model chose, so the audit trail keeps the two apart.
+        assertNull("a direct user call is never modelChosen", e.modelChosen);
+        assertNull(e.mcpServer);
+        assertNull(e.chainStep);
+        assertNull(e.approval);
     }
 
     /** saiku#2540: a policy denial must be audited as DENIED — the MCP envelope

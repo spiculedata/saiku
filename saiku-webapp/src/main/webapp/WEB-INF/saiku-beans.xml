@@ -906,6 +906,10 @@
              loop offers alongside the built-in emit_* tools. Optional: null when no servers are
              registered means the loop simply never advertises any mcp__* tool. -->
         <property name="mcpOutbound" ref="mcpOutboundToolCatalogBean"/>
+        <!-- saiku#2585: audit trail for model-chosen outbound MCP calls — one entry per call
+             (approved, declined or pre-trusted) naming the tool, server, chain step and
+             modelChosen:true, alongside the McpResource entries for direct user calls. -->
+        <property name="auditLog" ref="aiAuditLog"/>
     </bean>
 
     <!-- Skill catalogue (saiku#1426). Markdown files with YAML frontmatter under

@@ -1,0 +1,34 @@
+{
+  "issue": 2585,
+  "title": "Model-chosen outbound MCP tool calls need a human confirmation step, a pre-trusted escape hatch, and their own audit trail",
+  "kind": "ui",
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 120,
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "the AI ask flow's chained-step loop has the model choose an outbound MCP tool call",
+      "then": "the call is not sent until the user approves it: the ask response carries a pending/awaiting-approval state naming the tool, server and arguments, and declining it stops the call from ever leaving"
+    },
+    {
+      "id": "C2",
+      "given": "an admin marks an MCP server as pre-trusted",
+      "then": "model-chosen calls to it skip the confirmation; the flag is off by default and documented"
+    },
+    {
+      "id": "C3",
+      "given": "a model-chosen call is approved, declined or pre-trusted",
+      "then": "an audit entry names the tool, the server, the ask chain step that triggered it, and modelChosen: true, alongside the existing McpResource audit for direct calls"
+    },
+    {
+      "id": "C4",
+      "given": "the test suite runs",
+      "then": "tests cover approve, decline and pre-trusted paths, and show a direct user tool call is unchanged"
+    },
+    {
+      "id": "C5",
+      "given": "a model-chosen call is parked awaiting approval",
+      "then": "only the principal whose ask parked it can approve or decline it: any other user (admins included) gets the same 'unknown or expired' answer as a missing id and the entry stays parked, and a per-principal cap stops one user filling the pending store for everyone else"
+    }
+  ]
+}

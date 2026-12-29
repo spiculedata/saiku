@@ -76,5 +76,35 @@ public class AiAuditEntry {
      *  message (could leak SQL / paths / values). Null on success. */
     public String error;
 
+    /** Approval values for a model-chosen outbound MCP call (saiku#2585). */
+    public static final String APPROVAL_APPROVED = "approved";
+
+    public static final String APPROVAL_DECLINED = "declined";
+    public static final String APPROVAL_PRE_TRUSTED = "pre_trusted";
+
+    /**
+     * saiku#2585: the outbound MCP server id a model-chosen tool call targeted. Null for every
+     * other call — including a direct {@code /saiku/api/mcp} tools/call, which the user chose
+     * themselves and which therefore needs no server/step/confirmation attribution.
+     */
+    public String mcpServer;
+    /**
+     * saiku#2585: zero-based chained-ask step index whose model response triggered the outbound
+     * call. Null for non-chain calls.
+     */
+    public Integer chainStep;
+    /**
+     * saiku#2585: true ONLY when the MODEL chose the call (the ask flow's chained loop picked an
+     * outbound MCP tool). Never set on a direct user action, so an auditor can tell "the model
+     * wanted to call this" apart from "the user called this".
+     */
+    public Boolean modelChosen;
+    /**
+     * saiku#2585: for a {@link #modelChosen} call — one of the {@code APPROVAL_*} constants:
+     * {@code approved} (user confirmed), {@code declined} (user refused; the call never left) or
+     * {@code pre_trusted} (admin-flagged server, no confirmation required). Null otherwise.
+     */
+    public String approval;
+
     public AiAuditEntry() {}
 }

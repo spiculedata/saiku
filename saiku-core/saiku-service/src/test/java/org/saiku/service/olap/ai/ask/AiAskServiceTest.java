@@ -49,6 +49,8 @@ import org.saiku.service.olap.ai.AiPolicyGuard;
 import org.saiku.service.olap.ai.AiQueryRequest;
 import org.saiku.service.olap.ai.AiSchema;
 import org.saiku.service.olap.ai.KAnonymityFilter;
+import org.saiku.service.olap.ai.audit.AiAuditEntry;
+import org.saiku.service.olap.ai.audit.AiAuditLog;
 import org.saiku.service.schedule.alert.WebhookUrlValidator;
 
 /** Unit tests for {@link AiAskService}. Provider + metadata service are stubbed. */
@@ -1184,7 +1186,11 @@ public class AiAskServiceTest {
 
     @Test
     public void mcpToolCallIsDispatchedFedBackAndNeverTouchesCellsetDigest() throws Exception {
+        // saiku#2585: this test pins the DISPATCH mechanics (execute → feed back → continue), which
+        // since #2585 are the PRE-TRUSTED path — a non-pre-trusted server's model-chosen call parks
+        // for user confirmation instead (see the #2585 tests below).
         McpOutboundToolCatalog catalog = catalogWithOneServer(
+                true,
                 Set.of("lookup_ticket"),
                 "{\"name\":\"lookup_ticket\",\"description\":\"Look up a support ticket\","
                         + "\"inputSchema\":{\"type\":\"object\"}}",
@@ -1283,6 +1289,280 @@ public class AiAskServiceTest {
         assertEquals(AiAskService.AskOutcome.Kind.INSIGHT, chain.steps().get(1).kind());
     }
 
+    /* ------------- saiku#2585: model-chosen calls wait for a human ------------- */
+
+    @Test
+    public void mcpChosenCallWaitsForApprovalAndApproveExecutesThenResumesTheChain() throws Exception {
+        McpOutboundToolCatalog catalog = catalogWithOneServer(
+                Set.of("lookup_ticket"),
+                "{\"name\":\"lookup_ticket\",\"description\":\"Look up a support ticket\","
+                        + "\"inputSchema\":{\"type\":\"object\"}}",
+                "Ticket 123: open, priority high");
+        AiAuditLog audit =
+                new AiAuditLog(Files.createTempDirectory("ask-audit-").resolve("ai-audit.jsonl"), true);
+        ScriptedProvider provider = new ScriptedProvider(List.of(
+                NlAskResponse.okMcpTool("mcp__fake__lookup_ticket", "{\"id\":\"123\"}", "m", 10, 5, "call1"),
+                NlAskResponse.okInsight(insightJson(), "m", 10, 5)));
+        AiAskService svc = new AiAskService(fixedSchemaService(salesSchemaWithMeasure()), provider);
+        svc.setThinQueryService(cannedExecutor(cannedCellDataSet()));
+        svc.setEgressGuard(new AiPolicyGuard(AiPolicy.AGGREGATED));
+        svc.setMcpOutbound(catalog);
+        svc.setAuditLog(audit);
+
+        AiAskService.AskChain paused =
+                svc.askChained(CUBE, "look up ticket 123", List.of(), null, NlAskRequest.ForceTool.AUTO, null);
+
+        // The chain pauses: exactly one pending step, naming tool + server + arguments + step.
+        assertEquals(1, paused.steps().size());
+        AiAskService.AskOutcome pendingStep = paused.steps().get(0);
+        assertEquals(AiAskService.AskOutcome.Kind.MCP_TOOL_PENDING, pendingStep.kind());
+        assertFalse(pendingStep.degraded());
+        assertNotNull(pendingStep.pendingMcpTool());
+        assertEquals("mcp__fake__lookup_ticket", pendingStep.pendingMcpTool().qualifiedName());
+        assertEquals("fake", pendingStep.pendingMcpTool().serverId());
+        assertEquals("lookup_ticket", pendingStep.pendingMcpTool().toolName());
+        assertEquals("{\"id\":\"123\"}", pendingStep.pendingMcpTool().argumentsJson());
+        assertEquals(0, pendingStep.pendingMcpTool().step());
+        // The model was consulted ONCE — the call did not fire, and the chain did not continue.
+        assertEquals(1, provider.seen().size());
+
+        AiAskService.AskChain resumed =
+                svc.approveMcpToolCall(pendingStep.pendingMcpTool().pendingId());
+
+        // Approve executes the call and resumes: pending → executed call → report. The scripted
+        // tools/call response is consumed HERE — if the ask had dispatched early, this continuation
+        // could not produce the expected result text.
+        assertEquals(3, resumed.steps().size());
+        assertEquals(
+                AiAskService.AskOutcome.Kind.MCP_TOOL_PENDING,
+                resumed.steps().get(0).kind());
+        AiAskService.AskOutcome callStep = resumed.steps().get(1);
+        assertEquals(AiAskService.AskOutcome.Kind.MCP_TOOL_CALL, callStep.kind());
+        assertFalse(callStep.mcpToolCall().error());
+        assertEquals("Ticket 123: open, priority high", callStep.mcpToolCall().resultDigest());
+        assertEquals(
+                AiAskService.AskOutcome.Kind.INSIGHT, resumed.steps().get(2).kind());
+        // The continuation consulted the model again, with the tool result on the transcript.
+        assertEquals(2, provider.seen().size());
+        assertEquals(1, provider.seen().get(1).toolTranscript().size());
+        assertEquals(
+                "Ticket 123: open, priority high",
+                provider.seen().get(1).toolTranscript().get(0).resultDigest());
+
+        // One audit entry for the approved call: modelChosen, tool, server, chain step, outcome.
+        List<AiAuditEntry> entries = audit.recent(10, 0, null, null);
+        assertEquals(1, entries.size());
+        AiAuditEntry e = entries.get(0);
+        assertEquals(Boolean.TRUE, e.modelChosen);
+        assertEquals(AiAuditEntry.APPROVAL_APPROVED, e.approval);
+        assertEquals("mcp__fake__lookup_ticket", e.tool);
+        assertEquals("fake", e.mcpServer);
+        assertEquals(Integer.valueOf(0), e.chainStep);
+        assertEquals(AiAuditEntry.OUTCOME_SUCCESS, e.outcome);
+        assertEquals(AiAuditEntry.DECISION_ALLOW, e.policyDecision);
+    }
+
+    @Test
+    public void mcpChosenCallDeclinedIsNeverExecutedAndCannotBeApprovedAfterwards() throws Exception {
+        McpOutboundToolCatalog catalog = catalogWithOneServer(
+                Set.of("lookup_ticket"),
+                "{\"name\":\"lookup_ticket\",\"description\":\"Look up a support ticket\","
+                        + "\"inputSchema\":{\"type\":\"object\"}}",
+                "Ticket 123: open, priority high");
+        AiAuditLog audit =
+                new AiAuditLog(Files.createTempDirectory("ask-audit-").resolve("ai-audit.jsonl"), true);
+        ScriptedProvider provider = new ScriptedProvider(List.of(
+                NlAskResponse.okMcpTool("mcp__fake__lookup_ticket", "{\"id\":\"123\"}", "m", 10, 5, "call1"),
+                NlAskResponse.okInsight(insightJson(), "m", 10, 5)));
+        AiAskService svc = new AiAskService(fixedSchemaService(salesSchemaWithMeasure()), provider);
+        svc.setThinQueryService(cannedExecutor(cannedCellDataSet()));
+        svc.setEgressGuard(new AiPolicyGuard(AiPolicy.AGGREGATED));
+        svc.setMcpOutbound(catalog);
+        svc.setAuditLog(audit);
+
+        AiAskService.AskChain paused =
+                svc.askChained(CUBE, "look up ticket 123", List.of(), null, NlAskRequest.ForceTool.AUTO, null);
+        assertEquals(1, paused.steps().size());
+        String pendingId = paused.steps().get(0).pendingMcpTool().pendingId();
+
+        AiAskService.AskChain declined = svc.declineMcpToolCall(pendingId);
+
+        // The call never left: the chain ends with an honest declined terminal step and the model
+        // was never re-consulted.
+        assertEquals(2, declined.steps().size());
+        assertTrue(declined.steps().get(1).degraded());
+        assertTrue(declined.steps().get(1).reason().contains("declined"));
+        assertEquals(1, provider.seen().size());
+
+        // Decline is final — approving the same id afterwards sends nothing.
+        AiAskService.AskChain after = svc.approveMcpToolCall(pendingId);
+        assertEquals(1, after.steps().size());
+        assertTrue(after.steps().get(0).degraded());
+        assertEquals(1, provider.seen().size());
+
+        List<AiAuditEntry> entries = audit.recent(10, 0, null, null);
+        assertEquals("one entry: the decline (never the non-existent execution)", 1, entries.size());
+        AiAuditEntry e = entries.get(0);
+        assertEquals(Boolean.TRUE, e.modelChosen);
+        assertEquals(AiAuditEntry.APPROVAL_DECLINED, e.approval);
+        assertEquals(AiAuditEntry.OUTCOME_DENIED, e.outcome);
+        assertEquals(AiAuditEntry.DECISION_DENY, e.policyDecision);
+        assertEquals("fake", e.mcpServer);
+        assertEquals(Integer.valueOf(0), e.chainStep);
+    }
+
+    /** Runs {@code body} with {@code user} as the authenticated principal, then clears it. */
+    private static <T> T asUser(String user, java.util.concurrent.Callable<T> body) throws Exception {
+        org.springframework.security.core.context.SecurityContextHolder.getContext()
+                .setAuthentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        user, "n/a", List.of()));
+        try {
+            return body.call();
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    /** A service whose chain parks one model-chosen call to {@code mcp__fake__lookup_ticket}. */
+    private AiAskService serviceThatParksOneCall(ScriptedProvider provider) throws Exception {
+        McpOutboundToolCatalog catalog = catalogWithOneServer(
+                Set.of("lookup_ticket"),
+                "{\"name\":\"lookup_ticket\",\"description\":\"Look up a support ticket\","
+                        + "\"inputSchema\":{\"type\":\"object\"}}",
+                "Ticket 123: open, priority high");
+        AiAskService svc = new AiAskService(fixedSchemaService(salesSchemaWithMeasure()), provider);
+        svc.setThinQueryService(cannedExecutor(cannedCellDataSet()));
+        svc.setEgressGuard(new AiPolicyGuard(AiPolicy.AGGREGATED));
+        svc.setMcpOutbound(catalog);
+        return svc;
+    }
+
+    private static ScriptedProvider parkThenReportProvider() {
+        return new ScriptedProvider(List.of(
+                NlAskResponse.okMcpTool("mcp__fake__lookup_ticket", "{\"id\":\"123\"}", "m", 10, 5, "call1"),
+                NlAskResponse.okInsight(insightJson(), "m", 10, 5)));
+    }
+
+    @Test
+    public void mcpPendingCallApprovedByAnotherUserAnswersUnknownAndSendsNothing() throws Exception {
+        ScriptedProvider provider = parkThenReportProvider();
+        AiAskService svc = serviceThatParksOneCall(provider);
+        String pendingId = asUser(
+                        "alice",
+                        () -> svc.askChained(
+                                CUBE, "look up ticket 123", List.of(), null, NlAskRequest.ForceTool.AUTO, null))
+                .steps()
+                .get(0)
+                .pendingMcpTool()
+                .pendingId();
+
+        AiAskService.AskChain bobs = asUser("bob", () -> svc.approveMcpToolCall(pendingId));
+        AiAskService.AskChain missing = asUser("bob", () -> svc.approveMcpToolCall("no-such-id"));
+
+        assertEquals(1, bobs.steps().size());
+        assertTrue(bobs.steps().get(0).degraded());
+        assertEquals(
+                "another user's id must answer exactly like a missing one",
+                missing.steps().get(0).reason(),
+                bobs.steps().get(0).reason());
+        assertEquals(
+                "nothing was sent and the chain did not resume",
+                1,
+                provider.seen().size());
+    }
+
+    @Test
+    public void mcpPendingCallDeclinedByAnotherUserStaysParkedSoTheOwnerCanApprove() throws Exception {
+        ScriptedProvider provider = parkThenReportProvider();
+        AiAskService svc = serviceThatParksOneCall(provider);
+        String pendingId = asUser(
+                        "alice",
+                        () -> svc.askChained(
+                                CUBE, "look up ticket 123", List.of(), null, NlAskRequest.ForceTool.AUTO, null))
+                .steps()
+                .get(0)
+                .pendingMcpTool()
+                .pendingId();
+
+        AiAskService.AskChain bobs = asUser("bob", () -> svc.declineMcpToolCall(pendingId));
+        assertEquals(1, bobs.steps().size());
+        assertTrue(bobs.steps().get(0).degraded());
+        assertFalse(
+                "bob's decline must not take effect",
+                bobs.steps().get(0).reason().contains("declined"));
+
+        AiAskService.AskChain alices = asUser("alice", () -> svc.approveMcpToolCall(pendingId));
+        assertEquals(
+                "the owner's approval still runs: pending, call, report",
+                3,
+                alices.steps().size());
+        assertEquals(
+                AiAskService.AskOutcome.Kind.MCP_TOOL_CALL,
+                alices.steps().get(1).kind());
+        assertEquals(AiAskService.AskOutcome.Kind.INSIGHT, alices.steps().get(2).kind());
+    }
+
+    @Test
+    public void mcpChosenCallToPreTrustedServerExecutesImmediatelyWithoutConfirmation() throws Exception {
+        McpOutboundToolCatalog catalog = catalogWithOneServer(
+                true,
+                Set.of("lookup_ticket"),
+                "{\"name\":\"lookup_ticket\",\"description\":\"Look up a support ticket\","
+                        + "\"inputSchema\":{\"type\":\"object\"}}",
+                "Ticket 123: open, priority high");
+        AiAuditLog audit =
+                new AiAuditLog(Files.createTempDirectory("ask-audit-").resolve("ai-audit.jsonl"), true);
+        ScriptedProvider provider = new ScriptedProvider(List.of(
+                NlAskResponse.okMcpTool("mcp__fake__lookup_ticket", "{\"id\":\"123\"}", "m", 10, 5, "call1"),
+                NlAskResponse.okInsight(insightJson(), "m", 10, 5)));
+        AiAskService svc = new AiAskService(fixedSchemaService(salesSchemaWithMeasure()), provider);
+        svc.setThinQueryService(cannedExecutor(cannedCellDataSet()));
+        svc.setEgressGuard(new AiPolicyGuard(AiPolicy.AGGREGATED));
+        svc.setMcpOutbound(catalog);
+        svc.setAuditLog(audit);
+
+        AiAskService.AskChain chain =
+                svc.askChained(CUBE, "look up ticket 123", List.of(), null, NlAskRequest.ForceTool.AUTO, null);
+
+        // Pre-trusted escape hatch: the call executes inside the single ask, no pending state.
+        assertEquals(2, chain.steps().size());
+        assertEquals(
+                AiAskService.AskOutcome.Kind.MCP_TOOL_CALL, chain.steps().get(0).kind());
+        assertEquals(
+                "Ticket 123: open, priority high",
+                chain.steps().get(0).mcpToolCall().resultDigest());
+        assertEquals(AiAskService.AskOutcome.Kind.INSIGHT, chain.steps().get(1).kind());
+        assertEquals(2, provider.seen().size());
+
+        List<AiAuditEntry> entries = audit.recent(10, 0, null, null);
+        assertEquals(1, entries.size());
+        AiAuditEntry e = entries.get(0);
+        assertEquals(Boolean.TRUE, e.modelChosen);
+        assertEquals(AiAuditEntry.APPROVAL_PRE_TRUSTED, e.approval);
+        assertEquals(AiAuditEntry.OUTCOME_SUCCESS, e.outcome);
+        assertEquals("fake", e.mcpServer);
+        assertEquals(Integer.valueOf(0), e.chainStep);
+    }
+
+    @Test
+    public void approveOrDeclineUnknownPendingIdSendsNothing() {
+        ScriptedProvider provider = new ScriptedProvider(List.of());
+        AiAskService svc = new AiAskService(fixedSchemaService(salesSchemaWithMeasure()), provider);
+
+        AiAskService.AskChain approved = svc.approveMcpToolCall("no-such-id");
+        assertEquals(1, approved.steps().size());
+        assertTrue(approved.steps().get(0).degraded());
+
+        AiAskService.AskChain declined = svc.declineMcpToolCall("no-such-id");
+        assertEquals(1, declined.steps().size());
+        assertTrue(declined.steps().get(0).degraded());
+
+        assertEquals(
+                "no provider call was made for an unknown pending id",
+                0,
+                provider.seen().size());
+    }
+
     /** Starts a minimal in-process fake MCP server implementing {@code initialize} / {@code
      *  tools/list} (advertising exactly one tool, {@code toolJson}) / {@code tools/call} (always
      *  returning {@code callResultText} as a single text content block). Caller stops it. */
@@ -1324,10 +1604,23 @@ public class AiAskServiceTest {
      *  discovery/call round-trips through a scripted {@code HttpClient} instead of a live socket. */
     private static McpOutboundToolCatalog catalogWithOneServer(
             Set<String> enabledTools, String toolJson, String callResultText) throws Exception {
+        return catalogWithOneServer(false, enabledTools, toolJson, callResultText);
+    }
+
+    /** saiku#2585 variant: optionally registers the server {@code preTrusted}. */
+    private static McpOutboundToolCatalog catalogWithOneServer(
+            boolean preTrusted, Set<String> enabledTools, String toolJson, String callResultText) throws Exception {
         Path root = Files.createTempDirectory("mcp-servers-test");
         McpOutboundServerRegistry registry = new McpOutboundServerRegistry(root, HERMETIC_RESOLVER);
         registry.save(new McpOutboundServer(
-                "fake", "Fake MCP server", "https://fake-mcp.test/mcp", null, null, enabledTools, "fake.json"));
+                "fake",
+                "Fake MCP server",
+                "https://fake-mcp.test/mcp",
+                null,
+                null,
+                enabledTools,
+                preTrusted,
+                "fake.json"));
         String init = "{\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{"
                 + "\"protocolVersion\":\"2025-03-26\",\"capabilities\":{\"tools\":{}},"
                 + "\"serverInfo\":{\"name\":\"fake\",\"version\":\"1\"}}}";

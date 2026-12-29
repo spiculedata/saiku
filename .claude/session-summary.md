@@ -75,6 +75,12 @@ pushed down; normal sessions append and the history stays useful.
 
 ## Log
 
+## 2026-12-28 — feature/2585-mcp-tool-confirmation — saiku#2585 implemented, PR opened
+**Was doing:** implemented MCP tool confirmation for model-chosen outbound calls: MCP_TOOL_PENDING park + approve/decline endpoints, preTrusted escape hatch, modelChosen audit entries, ChainConfig/ChainRun extraction of the chained loop. Spec-first (acceptance/2585, red on development, green on head). PR opened against development.
+**Now:** watch CI — this session had NO local JDK/Maven, so nothing Java was compiled or run locally; only `node check.mjs` and textual verification. Run `mvn -pl saiku-core/saiku-service,saiku-core/saiku-web -am test` on the branch if CI reds, and expect `mvn spotless:apply` may reformat the new files.
+**Watch out:** the chained loop was refactored (AiAskService#continueChain) — the pre-existing `mcpToolCallIsDispatchedFedBackAndNeverTouchesCellsetDigest` test now registers its fixture server preTrusted, since the default posture parks model-chosen calls.
+**Refs:** saiku#2585, acceptance/2585, docs/MCP-OUTBOUND.md.
+
 ## 2026-11-30 — feature/1428-model-ide-branch-preview — PR #2630 review rework
 **Was doing:** exposed the model-diff record helpers in JSON with a response serialization test, kept Compare available on a saved file, and synced the saved pane after Save. UI check, 2,740 Vitest tests, lint, build and TypeScript compilation passed locally.
 **Now:** check PR #2630 CI for the Java response test and the two Compare browser paths after the push.
