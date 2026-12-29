@@ -1270,7 +1270,7 @@ public class AiAskService {
                 // digest, budget) exactly as it stands at the pause.
                 PendingMcpAsk parked = new PendingMcpAsk(
                         qualifiedName, descriptor.serverId(), descriptor.toolName(), resp.payloadJson(), i);
-                String pendingId = pendingMcpCalls.put(parked);
+                String pendingId = pendingMcpCalls.put(currentPrincipal(), parked);
                 if (pendingId == null) {
                     // Store full — fail CLOSED: the call is never sent, the chain stops honestly.
                     run.steps.add(AskOutcome.degraded(
@@ -1377,7 +1377,9 @@ public class AiAskService {
     }
 
     private AskChain resumeMcpToolCall(String pendingId, boolean approve, NlAskStreamListener listener) {
-        PendingMcpAsk p = pendingMcpCalls.take(pendingId);
+        // Bound to the principal that parked it: another user's id answers "unknown" and stays
+        // parked, so a probe can neither approve nor decline someone else's call (saiku#2585).
+        PendingMcpAsk p = pendingMcpCalls.take(pendingId, currentPrincipal());
         if (p == null) {
             return new AskChain(
                     List.of(AskOutcome.degraded(
@@ -1449,7 +1451,7 @@ public class AiAskService {
             e.chainStep = step;
             e.modelChosen = true;
             e.approval = approval;
-            e.user = auditUser();
+            e.user = currentPrincipal();
             e.outcome = outcome;
             e.policyDecision = decision;
             if (errorToken != null) {
@@ -1461,8 +1463,11 @@ public class AiAskService {
         }
     }
 
-    /** Authenticated principal for audit entries; "anonymous" when no context is bound (tests). */
-    private static String auditUser() {
+    /**
+     * Authenticated principal for audit entries and for binding parked MCP calls to their owner;
+     * "anonymous" when no context is bound (tests).
+     */
+    private static String currentPrincipal() {
         try {
             org.springframework.security.core.Authentication a =
                     org.springframework.security.core.context.SecurityContextHolder.getContext()

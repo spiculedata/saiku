@@ -1411,6 +1411,97 @@ public class AiAskServiceTest {
         assertEquals(Integer.valueOf(0), e.chainStep);
     }
 
+    /** Runs {@code body} with {@code user} as the authenticated principal, then clears it. */
+    private static <T> T asUser(String user, java.util.concurrent.Callable<T> body) throws Exception {
+        org.springframework.security.core.context.SecurityContextHolder.getContext()
+                .setAuthentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                        user, "n/a", List.of()));
+        try {
+            return body.call();
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
+    /** A service whose chain parks one model-chosen call to {@code mcp__fake__lookup_ticket}. */
+    private AiAskService serviceThatParksOneCall(ScriptedProvider provider) throws Exception {
+        McpOutboundToolCatalog catalog = catalogWithOneServer(
+                Set.of("lookup_ticket"),
+                "{\"name\":\"lookup_ticket\",\"description\":\"Look up a support ticket\","
+                        + "\"inputSchema\":{\"type\":\"object\"}}",
+                "Ticket 123: open, priority high");
+        AiAskService svc = new AiAskService(fixedSchemaService(salesSchemaWithMeasure()), provider);
+        svc.setThinQueryService(cannedExecutor(cannedCellDataSet()));
+        svc.setEgressGuard(new AiPolicyGuard(AiPolicy.AGGREGATED));
+        svc.setMcpOutbound(catalog);
+        return svc;
+    }
+
+    private static ScriptedProvider parkThenReportProvider() {
+        return new ScriptedProvider(List.of(
+                NlAskResponse.okMcpTool("mcp__fake__lookup_ticket", "{\"id\":\"123\"}", "m", 10, 5, "call1"),
+                NlAskResponse.okInsight(insightJson(), "m", 10, 5)));
+    }
+
+    @Test
+    public void mcpPendingCallApprovedByAnotherUserAnswersUnknownAndSendsNothing() throws Exception {
+        ScriptedProvider provider = parkThenReportProvider();
+        AiAskService svc = serviceThatParksOneCall(provider);
+        String pendingId = asUser(
+                        "alice",
+                        () -> svc.askChained(
+                                CUBE, "look up ticket 123", List.of(), null, NlAskRequest.ForceTool.AUTO, null))
+                .steps()
+                .get(0)
+                .pendingMcpTool()
+                .pendingId();
+
+        AiAskService.AskChain bobs = asUser("bob", () -> svc.approveMcpToolCall(pendingId));
+        AiAskService.AskChain missing = asUser("bob", () -> svc.approveMcpToolCall("no-such-id"));
+
+        assertEquals(1, bobs.steps().size());
+        assertTrue(bobs.steps().get(0).degraded());
+        assertEquals(
+                "another user's id must answer exactly like a missing one",
+                missing.steps().get(0).reason(),
+                bobs.steps().get(0).reason());
+        assertEquals(
+                "nothing was sent and the chain did not resume",
+                1,
+                provider.seen().size());
+    }
+
+    @Test
+    public void mcpPendingCallDeclinedByAnotherUserStaysParkedSoTheOwnerCanApprove() throws Exception {
+        ScriptedProvider provider = parkThenReportProvider();
+        AiAskService svc = serviceThatParksOneCall(provider);
+        String pendingId = asUser(
+                        "alice",
+                        () -> svc.askChained(
+                                CUBE, "look up ticket 123", List.of(), null, NlAskRequest.ForceTool.AUTO, null))
+                .steps()
+                .get(0)
+                .pendingMcpTool()
+                .pendingId();
+
+        AiAskService.AskChain bobs = asUser("bob", () -> svc.declineMcpToolCall(pendingId));
+        assertEquals(1, bobs.steps().size());
+        assertTrue(bobs.steps().get(0).degraded());
+        assertFalse(
+                "bob's decline must not take effect",
+                bobs.steps().get(0).reason().contains("declined"));
+
+        AiAskService.AskChain alices = asUser("alice", () -> svc.approveMcpToolCall(pendingId));
+        assertEquals(
+                "the owner's approval still runs: pending, call, report",
+                3,
+                alices.steps().size());
+        assertEquals(
+                AiAskService.AskOutcome.Kind.MCP_TOOL_CALL,
+                alices.steps().get(1).kind());
+        assertEquals(AiAskService.AskOutcome.Kind.INSIGHT, alices.steps().get(2).kind());
+    }
+
     @Test
     public void mcpChosenCallToPreTrustedServerExecutesImmediatelyWithoutConfirmation() throws Exception {
         McpOutboundToolCatalog catalog = catalogWithOneServer(

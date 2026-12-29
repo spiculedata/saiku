@@ -122,10 +122,16 @@ trail distinguishes them:
      wall-clock budget for the continuation).
    - `POST /rest/saiku/api/ai/ask/mcp/{pendingId}/decline` stops the call
      for good — it is never sent — and answers `{"declined":true}`.
-4. A pending state expires after 15 minutes, holds at most 100 parked
-   calls instance-wide, and can only be decided once. Approving something
-   already declined (or expired) answers "unknown, expired or
-   already-decided" and sends nothing.
+4. A pending state expires after 15 minutes and can only be decided once.
+   Approving something already declined (or expired) answers "unknown,
+   expired or already-decided" and sends nothing.
+5. A pending call belongs to the user whose ask parked it. Only that user
+   can approve or decline it; anyone else, admins included, gets the same
+   "unknown, expired or already-decided" answer as a missing id, and the
+   call stays parked for its owner.
+6. Each user can have at most 10 calls awaiting confirmation, and the
+   instance holds at most 100 in total. Past either limit the model's call
+   is refused and never sent.
 
 A stale or fabricated tool name (one the catalogue cannot resolve) is
 refused locally without a confirmation round-trip — there is nothing to

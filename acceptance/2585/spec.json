@@ -24,6 +24,11 @@
       "id": "C4",
       "given": "the test suite runs",
       "then": "tests cover approve, decline and pre-trusted paths, and show a direct user tool call is unchanged"
+    },
+    {
+      "id": "C5",
+      "given": "a model-chosen call is parked awaiting approval",
+      "then": "only the principal whose ask parked it can approve or decline it: any other user (admins included) gets the same 'unknown or expired' answer as a missing id and the entry stays parked, and a per-principal cap stops one user filling the pending store for everyone else"
     }
   ]
 }

@@ -15,6 +15,9 @@
  *       audit entry carrying modelChosen, the server, and the chain step.
  *   C4  tests cover approve, decline and pre-trusted, plus the direct-call
  *       unchanged guarantee.
+ *   C5  a parked call is bound to the principal that parked it: another user's
+ *       approve/decline answers "unknown" and leaves the entry, and a
+ *       per-principal cap stops one user filling the store.
  *
  * Exit 0 = all checks pass.
  */
@@ -30,8 +33,17 @@ function fail(msg) {
   failures.push(msg);
 }
 
-function src(rel) {
-  return readFileSync(join(root, rel), 'utf8');
+function src(rel, optional = false) {
+  try {
+    return readFileSync(join(root, rel), 'utf8');
+  } catch (e) {
+    if (optional && e.code === 'ENOENT') return null;
+    throw e;
+  }
+}
+
+function askTests0() {
+  return src('saiku-core/saiku-service/src/test/java/org/saiku/service/olap/ai/ask/AiAskServiceTest.java');
 }
 
 /* --------------------------------- C1 --------------------------------- */
@@ -68,6 +80,41 @@ if (!/ask\/mcp\/\{pendingId\}\/decline/.test(webResource)) {
 }
 if (!/pendingMcpToolCall/i.test(webResource) || !webResource.includes('McpPendingToolCallDto')) {
   fail('C1: the chain SSE envelope does not carry the pending call (tool, server, arguments) to the client');
+}
+
+/* --------------------------------- C5 --------------------------------- */
+
+// C5 (owner binding): a parked call is bound to the principal whose ask parked it. Approve and
+// decline resolve it only for that principal, a wrong-user attempt neither reveals nor removes the
+// entry, and one principal cannot fill the store for everyone else.
+const pendingStore = src(
+  'saiku-core/saiku-service/src/main/java/org/saiku/service/olap/ai/ask/McpPendingCallStore.java',
+  true) ?? '';
+if (!/String\s+put\s*\(\s*String\s+owner\s*,/.test(pendingStore) ||
+    !/T\s+take\s*\(\s*String\s+id\s*,\s*String\s+owner\s*\)/.test(pendingStore)) {
+  fail('C5: parked calls are not bound to an owner — any user with the pendingId could approve or decline it');
+}
+if (!/!\s*e\.owner\(\)\.equals\(owner\)/.test(pendingStore)) {
+  fail('C5: take() does not refuse a pending call parked by a different principal');
+}
+if (!/perPrincipalCapacity/.test(pendingStore)) {
+  fail('C5: no per-principal cap — one user can fill the pending store and block everyone else');
+}
+if (!/pendingMcpCalls\.take\(\s*pendingId\s*,\s*currentPrincipal\(\)\s*\)/.test(askService) ||
+    !/pendingMcpCalls\.put\(\s*currentPrincipal\(\)\s*,/.test(askService)) {
+  fail('C5: AiAskService does not park and resolve pending calls under the current principal');
+}
+const storeTests = src(
+  'saiku-core/saiku-service/src/test/java/org/saiku/service/olap/ai/ask/McpPendingCallStoreTest.java',
+  true);
+if (storeTests === null ||
+    !/public void anotherPrincipalGetsUnknownAndTheEntryStaysForTheOwner/.test(storeTests) ||
+    !/public void perPrincipalCapRefusesTheEleventhPark/.test(storeTests)) {
+  fail('C5: no test pins owner binding and the per-principal cap on the pending store');
+}
+if (!/public void mcpPendingCallApprovedByAnotherUser/.test(askTests0()) ||
+    !/public void mcpPendingCallDeclinedByAnotherUserStaysParked/.test(askTests0())) {
+  fail('C5: no test shows a second user can neither approve nor decline another user\'s pending call');
 }
 
 /* --------------------------------- C2 --------------------------------- */
