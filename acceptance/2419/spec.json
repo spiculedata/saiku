@@ -1,0 +1,13 @@
+{
+  "issue": 2419,
+  "title": "Embed docs and guest rules agree about the ai and authoring kinds, the same-origin proxy option is scoped to the guest embed prefixes, and the nginx add_header inheritance gotcha is documented",
+  "kind": "ui",
+  "criteria": [
+    { "id": "C1", "given": "docs/embed/quickstart.md, Option A", "then": "it names exactly which paths to proxy (the guest embed prefixes for the kinds you embed, plus the bundle script) and says what never to expose (the Saiku UI, login, other /rest/** paths, cookies on the proxied path)" },
+    { "id": "C2", "given": "docs/embed/quickstart.md and applicationContext-saiku.xml", "then": "for each embed kind (query, dashboard, app, ai, creator/authoring) the docs say whether it works cross-origin, and the guest URL rules include an explicit /embed/ai/** rule admitting EMBED_GUEST — the docs' path lists and nginx regex include ai, and authoring is documented as same-origin only" },
+    { "id": "C3", "given": "the comment at the embed intercept-url block in applicationContext-saiku.xml and SpringUrlRulesGuestExclusionTest", "then": "they describe the mounted POST /embed/ai/{cube}/ask resource correctly — no 'no resource is mounted / add a rule if one ever is' claim, and the test admits an embed guest on /embed/ai/** instead of listing it as a denied fallback" },
+    { "id": "C4", "given": "docs/embed/quickstart.md (nginx sketch) and saiku-ui/src/embed/README.md", "then": "the add_header inheritance gotcha is noted next to the sketch, and the README's cross-origin cookie isolation bullet points to the quickstart's CORS section" }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 30
+}

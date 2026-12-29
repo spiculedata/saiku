@@ -95,6 +95,7 @@
 		"tailwind-variants": "^4.1.0",
 		"yaml": "^2.9.1"
 	},
+	"//dompurify": "saiku#2429: the `dompurify` override below does NOT reach monaco-editor. monaco vendors its own inlined DOMPurify at esm/vs/base/browser/dompurify/dompurify.js (imported by domSanitize.js), not the npm package, so neither the override nor lockfile scanners see the copy monaco actually executes. As of monaco-editor 0.58.0 that vendored copy is 3.4.17, which patches the open 3.4.x advisories (GHSA-cg2g-xh64-v4q7, GHSA-mrv2-3pqr-j5jr, GHSA-c6gr-qvv4-5v3f — all fixed in 3.4.17). REVISIT ON EVERY monaco-editor BUMP: check `DOMPurify.version` in that vendored file before merging; if it is below the patched release, upgrade monaco or pin it back.",
 	"overrides": {
 		"dompurify": "$dompurify",
 		"runed": {

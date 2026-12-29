@@ -1,0 +1,29 @@
+{
+  "issue": 2435,
+  "title": "the embed filters no longer double-decode the request path: a %2B path matches a token pinned to a name containing +",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "EmbedAuthFilter.parseTarget and parseAuthoringTarget",
+      "then": "they compare the tail of the request path byte-for-byte and do NOT percent-decode it again: RequestPaths.pathWithinApplication already decoded the URI once, so a second URLDecoder.decode would turn the + in a %2B-escaped name into a space and false-deny with EMBED_INVALID"
+    },
+    {
+      "id": "C2",
+      "given": "RequestPaths.pathWithinApplication",
+      "then": "it keeps performing that single percent-decode (removing the decode instead of the duplicate would reintroduce the false denial)"
+    },
+    {
+      "id": "C3",
+      "given": "a %2B-escaped query path (Sales%20%2B%20Margin.saiku) with a token pinned to /homes/admin/Sales + Margin.saiku",
+      "then": "the request is admitted (200), pinned by EmbedAuthFilterTest.plus_in_name_survives_single_decode, which must keep asserting the 200 against the plus-named resource"
+    },
+    {
+      "id": "C4",
+      "given": "a %2B-escaped authoring cube ref (Sales%20%2B%20Margin) with a token pinned to the plus-named cube",
+      "then": "the request is admitted (200), pinned by EmbedAuthFilterTest.plus_in_authoring_cube_ref_survives_single_decode"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}

@@ -1,0 +1,29 @@
+{
+  "issue": 2492,
+  "title": "PR builds run without the GitHub Packages credential: artifacts are staged in a credential-confined step that never runs Maven/npm lifecycle code over PR content",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "each repaired pull_request job (ci.yml build, ci.yml dist, docker.yml build, release-prep.yml verify)",
+      "then": "GH_PACKAGES_TOKEN appears only inside the 'Stage GitHub Packages artifacts' staging step (run: ./scripts/stage-packages-artifacts.sh); the Maven build steps that follow see no package credential in the environment and no credentialed settings.xml on disk (the only remaining non-staging references are the two BUILD_TOKEN handoffs to the external spiculedata/acceptance-spec run-specs/base-check workflows)"
+    },
+    {
+      "id": "C2",
+      "given": "scripts/stage-packages-artifacts.sh (the staging step)",
+      "then": "it never runs Maven or npm lifecycle goals over the checkout: coordinates are parsed from the reactor poms as plain XML (.github/scripts/stage_packages_artifacts.py), the credentialed settings.xml is written into a mktemp directory removed on exit (never a persistent ~/.m2/settings.xml), and mvn only runs the resolution-only dependency:get goal — from the neutral temp directory, after cd, so no pom from the PR is read while the credential is on disk"
+    },
+    {
+      "id": "C3",
+      "given": "the ci secret lifecycle gate (.github/scripts/test_ci_secret_lifecycle.py ALLOWED)",
+      "then": "the four repaired entries (ci.yml:build, ci.yml:dist, docker.yml:build, release-prep.yml:verify) are gone; the list may only shrink, and the two external-workflow entries (ci.yml:run-specs, ci.yml:spec-first) remain until acceptance-spec grows a staging/build split"
+    },
+    {
+      "id": "C4",
+      "given": "a version the reactor cannot resolve for a cross-org artifact",
+      "then": ".github/scripts/stage_packages_artifacts.py hard-errors, so staging fails loudly instead of leaving the build to fail later on a missing artifact"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}

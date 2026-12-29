@@ -546,7 +546,10 @@ An embed with none of these set renders exactly as before (ECharts defaults).
 - **Cross-origin cookie isolation.** The embed sends
   `credentials: "omit"`, so the host page's Saiku session cookie (if
   the user happens to be logged in) doesn't flow with embed reads.
-  The token IS the only auth carrier on this surface.
+  The token IS the only auth carrier on this surface. For hosting the
+  component from a different origin — which paths to proxy or CORS-enable, and
+  which kinds work cross-origin — see the quickstart's
+  [Cross-origin setup (CORS)](../../../docs/embed/quickstart.md#cross-origin-setup-cors).
 
 ## Bundle size
 

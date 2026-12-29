@@ -1,0 +1,29 @@
+{
+  "issue": 2425,
+  "title": "MCP limit handling and session-cap fairness: invalid limit rejected, per-principal eviction first, injected-clock sweep test, searchMembers javadoc restored",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a run_query/preview_query call with a non-numeric limit",
+      "then": "it is rejected as a malformed argument (InvalidArgsException, JSON-RPC -32602 invalid params), not silently resolved to RUN_QUERY_MAX_LIMIT; 0 and negative values fall back to the default (100), never to the maximum, and values above the maximum are still clamped"
+    },
+    {
+      "id": "C2",
+      "given": "a caller who finds the MCP session store full",
+      "then": "McpSessionStore sheds the caller's OWN least-recently-active sessions first, so one principal's churn cannot evict another user's live sessions; the global least-recently-active eviction remains only as the backstop for a caller with nothing of their own to shed"
+    },
+    {
+      "id": "C3",
+      "given": "the untouched-idle-sessions sweep test in McpSessionStoreTest",
+      "then": "it advances an injected LongSupplier clock deterministically instead of relying on Thread.sleep and wall-clock margins (production keeps System::currentTimeMillis via the new package-private clock constructor)"
+    },
+    {
+      "id": "C4",
+      "given": "the searchMembers javadoc in OlapAiCubeMetadataService",
+      "then": "the method javadoc sits directly above searchMembers again (the saiku#2325 MAX_SEARCH_LIMIT constants no longer land between the javadoc and the method)"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}
