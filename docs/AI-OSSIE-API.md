@@ -356,10 +356,12 @@ silently pointing at the wrong dataset.
 
 ### Custom extensions passthrough (#1409)
 
-The Ossie `custom_extensions[]` list on any dataset, field, or metric
-carries through to the schema view as `customExtensions[]` on the
-matching AI schema element. Data payloads are parsed once into JSON so
-consumers don't re-parse.
+The Ossie `custom_extensions[]` list (called `nonportable_extensions[]`,
+with object `data`, in Ossie `0.3.0.dev0` documents; see
+[ossie-yaml.md](ossie-yaml.md#two-spellings-of-the-extension-list-saiku2728))
+on any dataset, field, or metric carries through to the schema view as
+`customExtensions[]` on the matching AI schema element. Data payloads
+are parsed once into JSON so consumers don't re-parse.
 
 Extensions whose data payload declares `"visibility": "internal"` are
 filtered out entirely — that flag is the standard escape hatch for

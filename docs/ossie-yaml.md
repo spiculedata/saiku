@@ -18,6 +18,44 @@ custom_extensions:
 `display` and `pii` are documented in the well-known-extensions work
 (saiku#1409); this page covers `roles`.
 
+## Two spellings of the extension list (saiku#2728)
+
+Apache Ossie `0.3.0.dev0` renamed `custom_extensions` to
+`nonportable_extensions` and made `data` a JSON object instead of a
+string holding JSON. Saiku reads the SAIKU blob from either form:
+
+```yaml
+# Legacy documents (version 0.1.0, 0.1.1, 0.2.0.dev0): data is a string
+custom_extensions:
+- vendor_name: SAIKU
+  data: '{"display": {"caption": "Net Revenue"}}'
+
+# Ossie 0.3.0.dev0 documents: data is an object
+nonportable_extensions:
+- vendor_name: SAIKU
+  data:
+    display: {caption: Net Revenue}
+```
+
+`SaikuWellKnownExtensions.read(...)` works on the ossie-core model, so
+it sees whatever ossie-core read from either key.
+`SaikuWellKnownExtensions.readFromNode(node)` reads a raw YAML/JSON node
+(model, dataset, field, metric or relationship). It tries
+`nonportable_extensions` first, then `custom_extensions`, and accepts
+`data` as an object or as a string holding a JSON object. When both
+keys carry a SAIKU entry, the `nonportable_extensions` one wins.
+Malformed payloads are skipped, never fatal.
+
+**What Saiku writes.** Saiku writes whatever ossie-core's writer
+produces for the document's `version`. Documents Saiku builds itself
+(for example `MondrianToOssieConverter` output) still declare
+`0.2.0.dev0`, so Saiku writes `custom_extensions` with string `data`
+there. That does not change. A document written as `0.3.0.dev0` comes
+out as `nonportable_extensions` with object `data`; that needs an
+ossie-core release with 0.3.0.dev0 support (spiculedata/ossie#7). The
+examples below use the legacy form; the same `data` works unchanged as
+an object under `nonportable_extensions`.
+
 ## Roles (saiku#1393 — Mondrian-role parity for Ossie)
 
 `saiku.roles` is an allow/deny + row-predicate annotation, matched

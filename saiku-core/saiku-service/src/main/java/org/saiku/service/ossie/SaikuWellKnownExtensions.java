@@ -51,6 +51,12 @@ public final class SaikuWellKnownExtensions {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
+    /** The extension list key of Ossie {@code 0.3.0.dev0} documents, whose {@code data} is an object. */
+    public static final String NONPORTABLE_EXTENSIONS = "nonportable_extensions";
+
+    /** The legacy (0.1.x / 0.2.0.dev0) extension list key, whose {@code data} is a JSON string. */
+    public static final String CUSTOM_EXTENSIONS = "custom_extensions";
+
     private SaikuWellKnownExtensions() {}
 
     /**
@@ -68,15 +74,9 @@ public final class SaikuWellKnownExtensions {
         }
         for (CustomExtension ext : extensions) {
             if (ext == null || !VENDOR_SAIKU.equals(ext.getVendorName())) continue;
-            String data = ext.getData();
-            if (data == null || data.isBlank()) continue;
-            try {
-                JsonNode node = MAPPER.readTree(data);
-                if (node.isObject()) {
-                    return parse(node);
-                }
-            } catch (IOException ignored) {
-                // best-effort: skip and try the next SAIKU entry.
+            JsonNode node = parseObject(ext.getData());
+            if (node != null) {
+                return parse(node);
             }
         }
         return Parsed.EMPTY;
@@ -93,10 +93,56 @@ public final class SaikuWellKnownExtensions {
         for (CustomExtensionDto dto : dtos) {
             if (dto == null || !VENDOR_SAIKU.equals(dto.getVendorName())) continue;
             JsonNode data = dto.getData();
-            if (data == null || !data.isObject()) continue;
-            return parse(data);
+            // Legacy documents carry the blob as a JSON string, 0.3.0.dev0 ones as an object.
+            JsonNode blob = data != null && data.isTextual() ? parseObject(data.asText()) : data;
+            if (blob == null || !blob.isObject()) continue;
+            return parse(blob);
         }
         return Parsed.EMPTY;
+    }
+
+    /**
+     * Read the SAIKU vendor blob straight from a parsed document node (a model, dataset, field,
+     * metric or relationship mapping), whichever spec version wrote it (saiku#2728).
+     *
+     * <p>Both list keys are read: {@code nonportable_extensions} (Ossie 0.3.0.dev0) first, then
+     * the legacy {@code custom_extensions}. In each, {@code data} may be an object or a string
+     * holding a JSON object. The first SAIKU entry with a usable object wins. Malformed lists or
+     * payloads are skipped, never thrown, matching {@link #read(List)}.
+     */
+    public static Parsed readFromNode(JsonNode owner) {
+        if (owner == null || !owner.isObject()) {
+            return Parsed.EMPTY;
+        }
+        for (String key : List.of(NONPORTABLE_EXTENSIONS, CUSTOM_EXTENSIONS)) {
+            JsonNode blob = firstSaikuBlob(owner.get(key));
+            if (blob != null) {
+                return parse(blob);
+            }
+        }
+        return Parsed.EMPTY;
+    }
+
+    private static JsonNode firstSaikuBlob(JsonNode entries) {
+        if (entries == null || !entries.isArray()) return null;
+        for (JsonNode entry : entries) {
+            if (!entry.isObject() || !VENDOR_SAIKU.equals(readTextField(entry, "vendor_name"))) continue;
+            JsonNode data = entry.get("data");
+            JsonNode blob = data != null && data.isTextual() ? parseObject(data.asText()) : data;
+            if (blob != null && blob.isObject()) return blob;
+        }
+        return null;
+    }
+
+    /** Parse {@code text} as a JSON object; null when it is blank, malformed or not an object. */
+    private static JsonNode parseObject(String text) {
+        if (text == null || text.isBlank()) return null;
+        try {
+            JsonNode node = MAPPER.readTree(text);
+            return node != null && node.isObject() ? node : null;
+        } catch (IOException ignored) {
+            return null; // best-effort, as in read(List)
+        }
     }
 
     private static Parsed parse(JsonNode node) {
