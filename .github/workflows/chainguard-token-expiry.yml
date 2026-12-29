@@ -1,0 +1,144 @@
+name: chainguard-token-expiry
+
+# Keeps the release job's Chainguard Libraries Java pull token current.
+#
+# The release `jar` job still authenticates to libraries.cgr.dev with a pull token
+# (CHAINGUARD_JAVA_IDENTITY_ID / CHAINGUARD_JAVA_TOKEN): release build jobs deliberately get no
+# `id-token` (saiku#1992), so they can't use the OIDC sign-in that chainguard-coverage uses. The
+# Starter plan caps pull tokens at 30 days. An expired token does not fail the release; Maven
+# quietly falls back to Maven Central, which is why the last one lapsed unnoticed.
+#
+# Weekly, this job:
+#   - reads the token's `exp` claim and checks the token still authenticates (no build code runs,
+#     and the token is never printed);
+#   - opens ONE issue titled below when 10 days or fewer remain, with the rotation command, and
+#     closes it once a fresh token is stored;
+#   - fails the run if the token has expired or is rejected, so it shows up red.
+on:
+  schedule:
+    # Mondays 06:13 UTC, off the hour and clear of the other Monday reports.
+    - cron: "13 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chainguard-token-expiry
+  cancel-in-progress: false
+
+env:
+  ISSUE_TITLE: "Rotate the Chainguard Java pull token (release builds)"
+  WARN_DAYS: "10"
+
+jobs:
+  check:
+    name: Java pull token expiry
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # open or close the single rotation issue
+    steps:
+      - name: Read expiry and test the token
+        id: token
+        env:
+          CG_USER: ${{ secrets.CHAINGUARD_JAVA_IDENTITY_ID }}
+          CG_TOKEN: ${{ secrets.CHAINGUARD_JAVA_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CG_USER}" ] || [ -z "${CG_TOKEN}" ]; then
+            echo "::error title=Chainguard token::CHAINGUARD_JAVA_IDENTITY_ID or CHAINGUARD_JAVA_TOKEN is empty"
+            echo "state=missing" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # The pull token is a JWT: decode the payload's `exp` (base64url, padding restored).
+          exp=""
+          payload="$(printf '%s' "$CG_TOKEN" | cut -d. -f2 | tr '_-' '/+')"
+          case $(( ${#payload} % 4 )) in 2) payload="${payload}==" ;; 3) payload="${payload}=" ;; esac
+          exp="$(printf '%s' "$payload" | base64 -d 2>/dev/null | jq -r '.exp // empty' 2>/dev/null || true)"
+
+          # Live check against a small artifact Chainguard serves: 2xx/3xx = valid, 401/403 = rejected.
+          code="$(curl -s -o /dev/null -w '%{http_code}' -u "${CG_USER}:${CG_TOKEN}" \
+            https://libraries.cgr.dev/java/org/apache/commons/commons-lang3/3.17.0/commons-lang3-3.17.0.pom)"
+
+          now="$(date -u +%s)"
+          if [ -n "$exp" ]; then
+            days=$(( (exp - now) / 86400 ))
+            expires="$(date -u -d "@$exp" +%Y-%m-%d)"
+          else
+            days=""
+            expires="unknown"
+          fi
+          echo "days=${days}" >>"$GITHUB_OUTPUT"
+          echo "expires=${expires}" >>"$GITHUB_OUTPUT"
+
+          state=ok
+          if [ "$code" = "401" ] || [ "$code" = "403" ] || { [ -n "$days" ] && [ "$days" -lt 0 ]; }; then
+            state=expired
+          elif [ -n "$days" ] && [ "$days" -le "$WARN_DAYS" ]; then
+            state=soon
+          elif [ -z "$days" ] && ! printf '%s' "$code" | grep -qE '^(2|3)'; then
+            state=unknown
+          fi
+          echo "state=${state}" >>"$GITHUB_OUTPUT"
+          {
+            echo "### Chainguard Java pull token"
+            echo "- State: **${state}**"
+            echo "- Expires: ${expires}${days:+ (${days} days)}"
+            echo "- libraries.cgr.dev response: HTTP ${code}"
+          } >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Open or update the rotation issue
+        if: steps.token.outputs.state != 'ok'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          STATE: ${{ steps.token.outputs.state }}
+          EXPIRES: ${{ steps.token.outputs.expires }}
+        run: |
+          set -euo pipefail
+          body="$(cat <<EOF
+          The Chainguard Libraries **Java pull token** used by the release \`jar\` job is **${STATE}** (expires ${EXPIRES}).
+
+          When it lapses, releases don't fail: Maven quietly falls back to Maven Central, so dependencies stop coming from Chainguard. The Starter plan caps pull tokens at 30 days.
+
+          **Rotate it** (needs \`chainctl auth login\` as an org owner), piping the new values straight into the secrets:
+
+          \`\`\`bash
+          J=\$(chainctl auth pull-token create --repository=java --parent=concepttocloud.com --ttl=720h --name=saiku-release-java-\$(date +%Y-%m) -o json)
+          printf '%s' "\$(printf '%s' "\$J" | jq -r .identity_id)" | gh secret set CHAINGUARD_JAVA_IDENTITY_ID -R ${GH_REPO}
+          printf '%s' "\$(printf '%s' "\$J" | jq -r .token)" | gh secret set CHAINGUARD_JAVA_TOKEN -R ${GH_REPO}
+          unset J
+          \`\`\`
+
+          Then re-run the \`chainguard-token-expiry\` workflow; it closes this issue once the new token checks out. See docs/chainguard-libraries.md.
+          EOF
+          )"
+          existing="$(gh issue list --state open --search "in:title \"${ISSUE_TITLE}\"" --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            gh issue edit "$existing" --body "$body"
+            echo "Updated #${existing}"
+          else
+            gh issue create --title "$ISSUE_TITLE" --body "$body"
+          fi
+
+      - name: Close the rotation issue once the token is fresh
+        if: steps.token.outputs.state == 'ok'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EXPIRES: ${{ steps.token.outputs.expires }}
+        run: |
+          set -euo pipefail
+          existing="$(gh issue list --state open --search "in:title \"${ISSUE_TITLE}\"" --json number --jq '.[0].number // empty')"
+          if [ -n "$existing" ]; then
+            gh issue close "$existing" --comment "Rotated: the stored token checks out and expires ${EXPIRES}."
+          fi
+
+      - name: Fail when the token no longer works
+        if: steps.token.outputs.state == 'expired' || steps.token.outputs.state == 'missing'
+        run: |
+          echo "::error title=Chainguard token::The release job's Java pull token is ${{ steps.token.outputs.state }}. Releases are falling back to Maven Central. See the rotation issue."
+          exit 1

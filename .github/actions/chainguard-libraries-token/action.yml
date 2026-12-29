@@ -1,0 +1,38 @@
+name: chainguard-libraries-token
+description: >-
+  Sign in to Chainguard with this job's GitHub OIDC token (identity saiku-ci-oidc) and mint a
+  short-lived Chainguard Libraries credential for Maven or npm. This replaces the long-lived pull
+  tokens: the Starter plan caps those at 30 days, so they kept expiring and broke
+  chainguard-coverage with 401s. The caller job needs `permissions: id-token: write`.
+
+outputs:
+  username:
+    description: Basic-auth username for libraries.cgr.dev. Any value other than an identity id works with a session token.
+    value: _token
+  token:
+    description: Short-lived libraries.cgr.dev token (masked). It is valid for about an hour.
+    value: ${{ steps.mint.outputs.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Sign in to Chainguard (OIDC)
+      uses: chainguard-dev/setup-chainctl@bfe7503a12660737d9d66d02d2610a399d804316 # v0.6.0
+      with:
+        identity: fbbcf169de06a8a11dfbde82fccf70cbba0524cd/cacad517cd803b2b # saiku-ci-oidc: registry.pull, libraries.java.pull, libraries.javascript.pull
+        # Pinned: `latest` can briefly serve a binary that does not match its published checksum
+        # (saiku#2717). Bump deliberately.
+        version: 0.2.415
+
+    - name: Mint a Chainguard Libraries token
+      id: mint
+      shell: bash
+      run: |
+        set -euo pipefail
+        token="$(chainctl auth token --audience libraries.cgr.dev)"
+        if [ -z "$token" ]; then
+          echo "::error title=Chainguard Libraries::chainctl returned an empty libraries.cgr.dev token. Check that saiku-ci-oidc still has libraries.java.pull and libraries.javascript.pull (docs/chainguard-libraries.md)."
+          exit 1
+        fi
+        echo "::add-mask::${token}"
+        echo "token=${token}" >>"$GITHUB_OUTPUT"
