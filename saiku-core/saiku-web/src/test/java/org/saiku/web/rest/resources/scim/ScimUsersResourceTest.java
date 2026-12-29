@@ -4,13 +4,16 @@
  */
 package org.saiku.web.rest.resources.scim;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.fail;
 
+import jakarta.ws.rs.Produces;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.saiku.web.scim.ScimException;
+import org.saiku.web.scim.ScimResponses;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 /**
@@ -45,6 +48,17 @@ public class ScimUsersResourceTest {
         } catch (ScimException e) {
             assertEquals(401, e.getResponse().getStatus());
         }
+    }
+
+    /**
+     * saiku#2449 review follow-up: the SCIM resources must serve an {@code Accept:
+     * application/json} caller (RFC 7644 §3.1 — real IdPs send plain JSON) rather than 406, so
+     * {@code @Produces} lists the SCIM media type (default) and plain JSON (fallback).
+     */
+    @Test
+    public void directoryAcceptsScimAndPlainJsonMediaTypes() {
+        Produces produces = ScimUsersResource.class.getAnnotation(Produces.class);
+        assertArrayEquals(new String[] {ScimResponses.SCIM_JSON, ScimResponses.PLAIN_JSON}, produces.value());
     }
 
     @Test

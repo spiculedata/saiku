@@ -1,0 +1,34 @@
+{
+  "issue": 2702,
+  "title": "OssieShelfSqlTranslator enforces row-level security for restricted datasets reachable via relationships, without fan-out, and denies when the restriction cannot be enforced",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a caller whose roles match row_predicates on a dataset the shelf never names, where that dataset reaches the query's datasets through the model's relationships (directly or through intermediate datasets, declared in either direction, named in any case)",
+      "then": "translate() applies the restricted dataset's window as a semi-join on the shelf dataset the relationship path enters through — `<key> IN (SELECT <key> FROM <restricted> WHERE <window>)`, nested along multi-hop paths with each intermediate dataset's own window ANDed in, as tuple INs for composite keys; leaving the restricted dataset off the shelf no longer aggregates the unrestricted warehouse"
+    },
+    {
+      "id": "C2",
+      "given": "a caller whose roles match row_predicates on a dataset with no relationship path to the query's datasets (or a model with no relationships at all)",
+      "then": "the translator refuses the query with SaikuAccessDeniedException — a restriction that cannot be enforced is a denial, never a silent drop of the predicate (fail-closed)"
+    },
+    {
+      "id": "C3",
+      "given": "a caller whose roles match no row_predicates on any dataset, over a model that declares restricted datasets and relationships",
+      "then": "the emitted SQL and the aggregate results (SUM/COUNT) are unchanged — no extra FROM datasets, no injected predicates — pinning that the relationship extension never over-restricts an unrestricted caller"
+    },
+    {
+      "id": "C4",
+      "given": "the OssieFuzzIT role-restricted pass over shelves that never reference the restricted geography dataset",
+      "then": "the leak check pins the new contract — those shelves are now constrained through the fact-to-geography relationship (strict subset, no leaked region) — and the old byte-identical expectation for unrelated datasets is deliberately replaced, not dropped"
+    },
+    {
+      "id": "C5",
+      "given": "a RESTRICTED caller whose window reaches the fact through a one-to-many relationship path (each fact row matches several rows of the intermediate dataset)",
+      "then": "the FROM clause stays exactly the shelf's datasets (the restricted and intermediate datasets are never joined in), so SUM/COUNT return the filtered totals, not totals multiplied by the fan-out — pinned in SQL by a unit test and in values by OssieFuzzIT's hand-computed one-to-many bridge chain"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}

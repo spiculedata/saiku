@@ -27,7 +27,7 @@ import org.saiku.web.scim.ScimService;
  * point of the whole integration.
  */
 @Path(ScimSchemas.BASE_PATH)
-@Produces(ScimResponses.SCIM_JSON)
+@Produces({ScimResponses.SCIM_JSON, ScimResponses.PLAIN_JSON})
 public class ScimDiscoveryResource {
 
     private ScimService scimService;

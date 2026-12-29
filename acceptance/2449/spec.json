@@ -1,0 +1,29 @@
+{
+  "issue": 2449,
+  "title": "SCIM 2.0 bearer calls succeed over HTTP: scimAuthFilter runs after SecurityContextHolderFilter, so the principal it installs survives to the resource instead of every /rest/scim/v2 call 401ing",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a valid SCIM bearer token minted through /rest/saiku/admin/scim/tokens",
+      "then": "a call over HTTP to /rest/scim/v2/Users with that bearer answers 2xx, and PATCH /rest/scim/v2/Users/{id} active:false then active:true both answer 200 with the flag reading back — scimAuthFilter runs after SecurityContextHolderFilter on both /rest/scim/v2 chains (or the principal is otherwise re-asserted after it), so ScimResponses.requireScimPrincipal() sees the token (saiku#2449: on the old before=FIRST ordering every bearer call 401ed here)"
+    },
+    {
+      "id": "C2",
+      "given": "a request to /rest/scim/v2/Users with no Authorization header, or with an unknown bearer",
+      "then": "it is still refused with 401 and a SCIM error body — the filter remains the authentication boundary of the SCIM chains"
+    },
+    {
+      "id": "C3",
+      "given": "the SCIM half of the leaver workflow",
+      "then": "a provisioned user row can be deactivated and re-activated over HTTP with the bearer (PATCH active answers 200 both ways); the login-refusal half — the deactivated account's basic login answering 401, and 200 again after re-activation — needs an account seeded in both the credential store and the H2 directory, and is pinned by the saiku-launcher IT UserWorkflowIT.scimDeactivate_revokesLogin"
+    },
+    {
+      "id": "C4",
+      "given": "the other filter chains (basic, session, OAuth, embed, share)",
+      "then": "they behave as before: a session login answers 200 and reaches an authenticated endpoint, and the anonymous /rest/saiku/info stays 200 — the change touches only the two /rest/scim/v2 chains"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 180
+}
