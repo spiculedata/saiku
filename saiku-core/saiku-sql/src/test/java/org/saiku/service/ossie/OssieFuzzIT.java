@@ -126,6 +126,42 @@ public class OssieFuzzIT {
             s.execute("DROP TABLE IF EXISTS DIM_GEOGRAPHY");
             s.execute("DROP TABLE IF EXISTS DIM_PAYER");
             s.execute("DROP TABLE IF EXISTS DIM_PRODUCT");
+            s.execute("DROP TABLE IF EXISTS DISPENSE_BRIDGE");
+            s.execute("DROP TABLE IF EXISTS DIM_CHAIN_END");
+
+            // saiku#2702 review: a one-to-many chain rooted at the fact — bridge has TWO rows per
+            // fact row, so JOINING the path (the pre-review implementation) multiplied every
+            // SUM/COUNT by two for a restricted caller. The semi-join must filter the facts
+            // without joining the path, keeping every aggregate exact.
+            s.execute("CREATE TABLE DIM_CHAIN_END (ENDKEY INT PRIMARY KEY, LABEL VARCHAR(32))");
+            s.execute("INSERT INTO DIM_CHAIN_END VALUES"
+                    + "(1,'Northeast lab'),(2,'Midwest lab'),(3,'West lab'),(4,'South lab')");
+            s.execute("CREATE TABLE DISPENSE_BRIDGE (BRIDGEKEY INT PRIMARY KEY, RXKEY INT, ENDKEY INT)");
+            // Two bridge rows per fact, each carrying the fact's GEOKEY as its ENDKEY — so the
+            // window over chain_end selects exactly the same facts as the direct fact→geography
+            // window, and the restricted totals below stay hand-computable.
+            StringBuilder bridgeRows = new StringBuilder();
+            int[] geoPerFact = {1, 1, 2, 2, 3, 3, 4, 4, 1, 2, 3, 4};
+            for (int rx = 1; rx <= 12; rx++) {
+                bridgeRows
+                        .append('(')
+                        .append(2 * rx - 1)
+                        .append(',')
+                        .append(rx)
+                        .append(',')
+                        .append(geoPerFact[rx - 1])
+                        .append("),");
+                bridgeRows
+                        .append('(')
+                        .append(2 * rx)
+                        .append(',')
+                        .append(rx)
+                        .append(',')
+                        .append(geoPerFact[rx - 1])
+                        .append("),");
+            }
+            bridgeRows.setLength(bridgeRows.length() - 1);
+            s.execute("INSERT INTO DISPENSE_BRIDGE VALUES" + bridgeRows);
 
             s.execute("CREATE TABLE DIM_GEOGRAPHY (GEOKEY INT PRIMARY KEY, REGION VARCHAR(32), STATE VARCHAR(2))");
             s.execute("INSERT INTO DIM_GEOGRAPHY VALUES"
@@ -207,6 +243,29 @@ public class OssieFuzzIT {
                 + "        - dialect: ANSI_SQL\n          expression: BRAND\n"
                 + "    - name: molecule\n      expression:\n        dialects:\n"
                 + "        - dialect: ANSI_SQL\n          expression: MOLECULE\n"
+                // saiku#2702 review: the one-to-many fan-out chain — bridge has TWO rows per fact
+                // row and reaches chain_end, which carries the same two roles' row predicates. A
+                // restricted caller's totals across this chain are the fan-out regression pin:
+                // joining the path would double every SUM, the semi-join must keep 1071.50 / 6.
+                + "  - name: bridge\n    source: DISPENSE_BRIDGE\n    primary_key: [BRIDGEKEY]\n"
+                + "    fields:\n"
+                + "    - name: bridgekey\n      expression:\n        dialects:\n"
+                + "        - dialect: ANSI_SQL\n          expression: BRIDGEKEY\n"
+                + "    - name: rxkey\n      expression:\n        dialects:\n"
+                + "        - dialect: ANSI_SQL\n          expression: RXKEY\n"
+                + "    - name: endkey\n      expression:\n        dialects:\n"
+                + "        - dialect: ANSI_SQL\n          expression: ENDKEY\n"
+                + "  - name: chain_end\n    source: DIM_CHAIN_END\n    primary_key: [ENDKEY]\n"
+                + "    fields:\n"
+                + "    - name: endkey\n      expression:\n        dialects:\n"
+                + "        - dialect: ANSI_SQL\n          expression: ENDKEY\n"
+                + "    - name: label\n      expression:\n        dialects:\n"
+                + "        - dialect: ANSI_SQL\n          expression: LABEL\n"
+                + "    custom_extensions:\n"
+                + "    - vendor_name: SAIKU\n"
+                + "      data: '{\"roles\":{\"row_predicates\":["
+                + "{\"role\":\"ROLE_NORTHEAST\",\"expression\":\"LABEL = ''Northeast lab''\"},"
+                + "{\"role\":\"ROLE_SOUTH\",\"expression\":\"LABEL = ''South lab''\"}]}}'\n"
                 + "  metrics:\n"
                 + "  - name: net_revenue\n    expression:\n      dialects:\n"
                 + "      - dialect: ANSI_SQL\n        expression: SUM(\"fact_pharma\".\"NETREVENUE\")\n"
@@ -217,6 +276,10 @@ public class OssieFuzzIT {
                 + "  relationships:\n"
                 + "  - name: fact_to_geography\n    from: fact_pharma\n    to: geography\n"
                 + "    from_columns: [GEOKEY]\n    to_columns: [GEOKEY]\n"
+                + "  - name: fact_to_bridge\n    from: fact_pharma\n    to: bridge\n"
+                + "    from_columns: [RXKEY]\n    to_columns: [RXKEY]\n"
+                + "  - name: bridge_to_end\n    from: bridge\n    to: chain_end\n"
+                + "    from_columns: [ENDKEY]\n    to_columns: [ENDKEY]\n"
                 + "  - name: fact_to_payer\n    from: fact_pharma\n    to: payer\n"
                 + "    from_columns: [PAYERKEY]\n    to_columns: [PAYERKEY]\n"
                 + "  - name: fact_to_product\n    from: fact_pharma\n    to: product\n"
@@ -425,14 +488,19 @@ public class OssieFuzzIT {
     // -------------------------------------------------------------------------
 
     /**
-     * saiku#1393 acceptance: every fuzz case runs twice — once unrestricted, once as a caller
-     * holding the two roles the geography fixture names. The pair of predicates (Northeast ∪
-     * South) keeps 6 of the 12 fact rows, i.e. a predicate that excludes half the fixture. The
-     * restricted run must be a row subset of the unrestricted one, <b>strictly</b> smaller
-     * whenever the shelf references the restricted dataset, and — the leak assertion — no
-     * {@code geography.REGION} cell may ever show a region outside the caller's window. Shelves
-     * that never reference geography must produce byte-identical results, proving the injected
-     * predicates never over-restrict an unrelated dataset.
+     * saiku#1393 acceptance, extended by saiku#2702: every fuzz case runs twice — once
+     * unrestricted, once as a caller holding the two roles the geography fixture names. The pair
+     * of predicates (Northeast ∪ South) keeps 6 of the 12 fact rows, i.e. a predicate that
+     * excludes half the fixture. Since #2702 the translator enforces the window across
+     * relationships: a shelf that never names geography is <i>still</i> restricted, because the
+     * restricted dataset is pulled into the FROM set along the fact-to-geography relationship and
+     * its predicate ANDs into the WHERE. The old byte-identical expectation for geography-free
+     * shelves is therefore deliberately gone — the window shows up in the values instead, pinned
+     * exactly by {@code roleRestrictedWindowsMatchHandComputedValues}. This fuzz pins the shape
+     * side: the restricted run is a row subset of the unrestricted one, <b>strictly</b> smaller
+     * whenever the shelf groups by the restricted dataset, and — the leak assertion — no
+     * {@code geography.REGION} value outside the caller's window appears in ANY restricted
+     * result, including shelves that never name geography.
      */
     @Test
     public void roleRestrictedFuzzIsAStrictSubsetAndNeverLeaks() throws Exception {
@@ -441,12 +509,9 @@ public class OssieFuzzIT {
 
         // Pass 1 — unrestricted baseline (no authentication on the SecurityContextHolder).
         Map<String, Integer> unrestrictedRows = new LinkedHashMap<>();
-        Map<String, String> unrestrictedSummaries = new LinkedHashMap<>();
         for (FuzzCase c : cases) {
             SecurityContextHolder.clearContext();
-            CellDataSet r = execute(c.model());
-            unrestrictedRows.put(c.name(), bodyRowCount(r));
-            unrestrictedSummaries.put(c.name(), summarize(r));
+            unrestrictedRows.put(c.name(), bodyRowCount(execute(c.model())));
         }
 
         // Pass 2 — restricted caller. Roles are supplied exactly the way production does it:
@@ -462,7 +527,6 @@ public class OssieFuzzIT {
             FuzzCase c = cases.get(i);
             try {
                 CellDataSet restricted = execute(restrictedCases.get(i).model());
-                String summary = summarize(restricted);
                 int got = bodyRowCount(restricted);
                 int want = unrestrictedRows.get(c.name());
                 boolean refsGeography = referencesGeography(c.model());
@@ -472,19 +536,25 @@ public class OssieFuzzIT {
                             c.name(), got, want));
                     continue;
                 }
-                if (!refsGeography && !summary.equals(unrestrictedSummaries.get(c.name()))) {
-                    failures.add(String.format(
-                            "  %s%n    unrelated dataset changed under a restricted caller:%n    expected: %s%n    actual:   %s",
-                            c.name(), unrestrictedSummaries.get(c.name()), summary));
-                    continue;
-                }
-                if (refsGeography && c.model().getLimit() == null && want > 0 && got >= want) {
+                // saiku#2702 — a shelf that never names geography is still constrained (the window
+                // shows up in the values, pinned by roleRestrictedWindowsMatchHandComputedValues),
+                // so there is no byte-identical expectation to hold any more. The strict-subset
+                // rule applies only when the shelf itself references the restricted dataset and has
+                // a row shape to shrink: an aggregate with no GROUP BY always returns exactly one
+                // row, so row-count strictness cannot apply there — restriction shows in the value,
+                // which the leak check below guards on every case.
+                if (refsGeography
+                        && c.model().getLimit() == null
+                        && want > 0
+                        && got >= want
+                        && (!c.model().getRows().isEmpty()
+                                || !c.model().getColumns().isEmpty())) {
                     failures.add(String.format(
                             "  %s%n    restricted rows %d not a strict subset of unrestricted %d",
                             c.name(), got, want));
                     continue;
                 }
-                if (refsGeography && leaksRegion(restricted, forbiddenRegions)) {
+                if (leaksRegion(restricted, forbiddenRegions)) {
                     failures.add(String.format(
                             "  %s%n    restricted result leaked a region outside the Northeast ∪ South window",
                             c.name()));
@@ -631,6 +701,30 @@ public class OssieFuzzIT {
                 }),
                 List.of("ROLE_NORTHEAST", "ROLE_SOUTH"),
                 "[net_revenue, line_count]|[1071.50, 6]"));
+        // -- saiku#2702 review: the one-to-many fan-out regression -------------------
+        // The shelf names nothing the window applies to directly: the chain_end predicates
+        // (ROLE_NORTHEAST → Northeast lab, ROLE_SOUTH → South lab) must reach the query through
+        // the two-hop chain fact → bridge → chain_end, and bridge has TWO rows per fact row —
+        // the pre-review implementation JOINED bridge and chain_end into FROM, multiplying every
+        // SUM/COUNT by two (2× bridge fan-out); the semi-join must keep 1071.50 / 6 exactly.
+        cases.add(rc(
+                "Union of two roles: totals across the one-to-many bridge chain (fan-out control)",
+                model(m -> {
+                    m.setFactDataset("fact_pharma");
+                    m.getValues().add(metric("net_revenue"));
+                    m.getValues().add(metric("line_count"));
+                }),
+                List.of("ROLE_NORTHEAST", "ROLE_SOUTH"),
+                "[net_revenue, line_count]|[1071.50, 6]"));
+        cases.add(rc(
+                "Northeast window: totals across the one-to-many bridge chain (fan-out control)",
+                model(m -> {
+                    m.setFactDataset("fact_pharma");
+                    m.getValues().add(metric("net_revenue"));
+                    m.getValues().add(metric("line_count"));
+                }),
+                List.of("ROLE_NORTHEAST"),
+                "[net_revenue, line_count]|[545.50, 3]"));
         cases.add(rc(
                 "Union of two roles: brand × net_revenue",
                 model(m -> {
@@ -1203,6 +1297,11 @@ public class OssieFuzzIT {
 
         // -- Value-only scan (no rows, no cols) — two metrics ---------------------
         // Exercises the shape where the SELECT has ONLY aggregates and no GROUP BY.
+        // saiku#2702 fan-out control: this is also the unrestricted-pass pin that the join-path
+        // extension never inflates or filters an unrestricted caller's aggregates — the model
+        // declares a restricted dataset related to the fact, but datasets are pulled into the
+        // FROM only for callers whose roles match a row predicate, so this totals scan keeps the
+        // full-warehouse values (the role-restricted pass sees [1071.50, 6] for the same case).
         cases.add(fc(
                 "no-dim scan × (net_revenue, line_count) — global totals",
                 model(m -> {
