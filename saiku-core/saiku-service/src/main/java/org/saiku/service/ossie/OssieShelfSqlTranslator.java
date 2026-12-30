@@ -10,6 +10,7 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import org.saiku.olap.query2.OssieQueryModel;
@@ -469,12 +470,18 @@ public final class OssieShelfSqlTranslator {
 
     /** Walk the semantic model for a field's ANSI_SQL expression. Returns null when absent. */
     private String lookupFieldExpression(OssieModelDto semantic, String datasetName, String fieldName) {
+        OssieModelDto.Field field = lookupField(semantic, datasetName, fieldName);
+        return field == null ? null : field.getExpression();
+    }
+
+    /** Find a field in the semantic model (case-insensitive). Returns null when absent. */
+    private static OssieModelDto.Field lookupField(OssieModelDto semantic, String datasetName, String fieldName) {
         if (semantic == null || datasetName == null || fieldName == null) return null;
         for (OssieModelDto.Dataset ds : semantic.getDatasets()) {
             if (!datasetName.equalsIgnoreCase(ds.getName())) continue;
             for (OssieModelDto.Field field : ds.getFields()) {
                 if (fieldName.equalsIgnoreCase(field.getName())) {
-                    return field.getExpression();
+                    return field;
                 }
             }
         }
@@ -507,23 +514,25 @@ public final class OssieShelfSqlTranslator {
             OssieRoleContext roleContext,
             boolean backslashIsData) {
         String dataset = f.getDataset() == null ? roleContext.resolveUnqualifiedField(f.getField()) : f.getDataset();
-        String colExpr = lookupFieldExpression(semantic, dataset, f.getField());
+        OssieModelDto.Field field = lookupField(semantic, dataset, f.getField());
+        String colExpr = field == null ? null : field.getExpression();
         String colName = (colExpr != null && !colExpr.isBlank()) ? colExpr : f.getField();
         String col = quoteRef(dataset) + "." + quoteRef(colName);
+        LiteralType type = LiteralType.of(field, f.getField(), backslashIsData);
         String op = f.getOp() == null ? "EQ" : f.getOp().toUpperCase();
         switch (op) {
             case "EQ":
-                return col + " = " + literal(f.getValue(), backslashIsData);
+                return col + " = " + type.literal(f.getValue());
             case "NEQ":
-                return col + " <> " + literal(f.getValue(), backslashIsData);
+                return col + " <> " + type.literal(f.getValue());
             case "LT":
-                return col + " < " + literal(f.getValue(), backslashIsData);
+                return col + " < " + type.literal(f.getValue());
             case "LTE":
-                return col + " <= " + literal(f.getValue(), backslashIsData);
+                return col + " <= " + type.literal(f.getValue());
             case "GT":
-                return col + " > " + literal(f.getValue(), backslashIsData);
+                return col + " > " + type.literal(f.getValue());
             case "GTE":
-                return col + " >= " + literal(f.getValue(), backslashIsData);
+                return col + " >= " + type.literal(f.getValue());
             case "IN": {
                 if (f.getValues().isEmpty()) {
                     // Empty IN would break the SQL parser — synthesize the trivially-false predicate
@@ -531,15 +540,15 @@ public final class OssieShelfSqlTranslator {
                     return "1 = 0";
                 }
                 List<String> lits = new ArrayList<>();
-                for (String v : f.getValues()) lits.add(literal(v, backslashIsData));
+                for (String v : f.getValues()) lits.add(type.literal(v));
                 return col + " IN (" + String.join(", ", lits) + ")";
             }
             case "BETWEEN": {
                 if (f.getValues().size() < 2) {
                     throw new IllegalArgumentException("BETWEEN filter requires two values");
                 }
-                return col + " BETWEEN " + literal(f.getValues().get(0), backslashIsData) + " AND "
-                        + literal(f.getValues().get(1), backslashIsData);
+                return col + " BETWEEN " + type.literal(f.getValues().get(0)) + " AND "
+                        + type.literal(f.getValues().get(1));
             }
             case "IS_NULL":
                 return col + " IS NULL";
@@ -550,22 +559,55 @@ public final class OssieShelfSqlTranslator {
         }
     }
 
+    /** Ossie {@code datatype} values whose filter literals are emitted as bare numbers (saiku#2730). */
+    private static final Set<String> NUMERIC_DATATYPES = Set.of("integer", "decimal", "float");
+
+    /** An optionally signed decimal number, optionally with an exponent. Nothing else is emitted bare. */
+    private static final java.util.regex.Pattern NUMBER =
+            java.util.regex.Pattern.compile("-?\\d+(\\.\\d+)?([eE][-+]?\\d+)?");
+
     /**
-     * Encode a literal for the WHERE clause. Numeric-looking values pass through unquoted;
-     * strings get single-quoted with any embedded quote doubled per SQL standard. NULL passes
-     * through as the SQL keyword — a null on the wire becomes a plain equality with the SQL
-     * literal, which is deliberately incorrect (SQL requires {@code IS NULL}); operators that
-     * genuinely mean "check for null" should use {@code IS_NULL}/{@code IS_NOT_NULL} ops.
+     * How a filter's values are encoded for one field (saiku#2730). The literal's type follows the
+     * field's declared datatype, never the value's shape: a value is emitted as a bare number only
+     * when the model declares the field Integer, Decimal or Float (and the value really is a
+     * number); everything else, including a field with no declared datatype, is a quoted string.
+     * Guessing from the shape turned {@code code = '007'} into {@code code = 007}, which matches
+     * {@code '7'} on MySQL and makes Calcite cast the text column to INTEGER elsewhere. A quoted
+     * value on a numeric column is still compared numerically: Calcite coerces the literal to the
+     * column's type.
      */
-    private String literal(String v, boolean backslashIsData) {
-        if (v == null) return "NULL";
-        if (v.matches("-?\\d+(\\.\\d+)?")) return v;
-        if (!backslashIsData && v.indexOf('\\') >= 0) {
-            throw new IllegalArgumentException(
-                    "Filter values containing a backslash are not supported on this warehouse"
-                            + " (its SQL dialect treats backslash as an escape character; saiku#2319)");
+    private record LiteralType(String fieldName, boolean numeric, boolean backslashIsData) {
+
+        static LiteralType of(OssieModelDto.Field field, String fieldName, boolean backslashIsData) {
+            String datatype = field == null ? null : field.getDatatype();
+            boolean numeric = datatype != null
+                    && NUMERIC_DATATYPES.contains(datatype.trim().toLowerCase(Locale.ROOT));
+            return new LiteralType(fieldName, numeric, backslashIsData);
         }
-        return "'" + v.replace("'", "''") + "'";
+
+        /**
+         * Encode one value. NULL passes through as the SQL keyword — a null on the wire becomes a
+         * plain equality with the SQL literal, which is deliberately incorrect (SQL requires
+         * {@code IS NULL}); operators that genuinely mean "check for null" should use
+         * {@code IS_NULL}/{@code IS_NOT_NULL} ops. Strings get single-quoted with any embedded
+         * quote doubled per SQL standard.
+         */
+        String literal(String v) {
+            if (v == null) return "NULL";
+            if (numeric) {
+                if (!NUMBER.matcher(v).matches()) {
+                    throw new IllegalArgumentException(
+                            "Filter value for numeric field '" + fieldName + "' is not a number");
+                }
+                return v;
+            }
+            if (!backslashIsData && v.indexOf('\\') >= 0) {
+                throw new IllegalArgumentException(
+                        "Filter values containing a backslash are not supported on this warehouse"
+                                + " (its SQL dialect treats backslash as an escape character; saiku#2319)");
+            }
+            return "'" + v.replace("'", "''") + "'";
+        }
     }
 
     private String normalizedDirection(String dir) {

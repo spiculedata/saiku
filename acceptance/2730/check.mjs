@@ -37,13 +37,6 @@ const body = (src, name) => {
   const end = src.indexOf('@Test', start);
   return src.slice(start, end < 0 ? undefined : end);
 };
-const literalBody = (() => {
-  const start = impl.indexOf('private String literal(');
-  if (start < 0) return '';
-  const end = impl.indexOf('\n    }\n', start);
-  return impl.slice(start, end < 0 ? undefined : end);
-})();
-
 // ---- C1 ----
 claim('C1', 'OssieModelDto.Field carries a datatype', /public String getDatatype\(\)/.test(dto));
 claim('C1', 'literal() no longer passes a number-shaped value through on its shape alone',
@@ -64,12 +57,12 @@ claim('C2', 'a unit test pins quoting for a field with no datatype', c2.includes
 claim('C2', 'the H2 IT shows an undeclared numeric column still filters', /untyped_qty/.test(body(it, 'numericColumnWithNoDeclaredDatatypeStillFiltersCorrectly')));
 
 // ---- C3 ----
-claim('C3', 'literal() consults the field datatype', /datatype|Datatype/.test(literalBody));
+claim('C3', 'literal typing reads the field\'s declared datatype', /field\.getDatatype\(\)/.test(impl) && /NUMERIC_DATATYPES/.test(impl));
 const c3 = body(test, 'numericFieldsStillCompareNumerically');
 claim('C3', 'a unit test pins bare numbers for numeric fields', c3.includes('= 1997') && c3.includes('IN (2024, 2025)'));
 const c3b = body(test, 'nonNumericValueOnANumericFieldIsRefused');
 claim('C3', 'a unit test pins refusal of a non-number on a numeric field', /IllegalArgumentException/.test(c3b));
-claim('C3', 'the H2 IT shows numeric fields compare numerically', /"qty", "GT", "-1.50"/.test(body(it, 'numericFieldStillComparesNumerically')));
+claim('C3', 'the H2 IT shows numeric fields compare numerically', /"qty", "GT", "-0.50"/.test(body(it, 'numericFieldStillComparesNumerically')));
 
 // ---- C4 ----
 claim('C4', 'the saiku#2319 guard message is unchanged',

@@ -45,8 +45,7 @@ public class OssieShelfLiteralTypingIT {
         try (Statement s = h2.createStatement()) {
             s.execute("DROP TABLE IF EXISTS PRODUCTS");
             s.execute("CREATE TABLE PRODUCTS (ID INT PRIMARY KEY, CODE VARCHAR(16), QTY INT)");
-            s.execute("INSERT INTO PRODUCTS VALUES"
-                    + " (1,'007',7),(2,'7',7),(3,'7.0',3),(4,'-1.50',-1),(5,'ABC',10)");
+            s.execute("INSERT INTO PRODUCTS VALUES" + " (1,'007',7),(2,'7',7),(3,'7.0',3),(4,'-1.50',-1),(5,'ABC',10)");
         }
         yaml = Files.createTempFile("ossie-literal-typing-", ".yaml");
         Files.writeString(
@@ -96,7 +95,8 @@ public class OssieShelfLiteralTypingIT {
 
     @After
     public void tearDown() throws Exception {
-        if (connection != null && connection.getConnection() != null) connection.getConnection().close();
+        if (connection != null && connection.getConnection() != null)
+            connection.getConnection().close();
         if (h2 != null) h2.close();
         if (yaml != null) Files.deleteIfExists(yaml);
     }
@@ -124,7 +124,7 @@ public class OssieShelfLiteralTypingIT {
     public void numericFieldStillComparesNumerically() throws Exception {
         assertEquals(2, count(filter("qty", "EQ", "7")));
         assertEquals(2, count(filter("qty", "EQ", "007")));
-        assertEquals(4, count(filter("qty", "GT", "-1.50")));
+        assertEquals(4, count(filter("qty", "GT", "-0.50")));
         assertEquals(3, count(filter("qty", "BETWEEN", "3", "7")));
         assertEquals(3, count(filter("qty", "IN", "7", "10")));
     }
@@ -132,8 +132,12 @@ public class OssieShelfLiteralTypingIT {
     @Test
     public void numericColumnWithNoDeclaredDatatypeStillFiltersCorrectly() throws Exception {
         // The value is quoted (the type is unknown); Calcite coerces the literal to the column's type.
+        // A fractional value against an undeclared INTEGER column is the one case this cannot
+        // coerce (the warehouse refuses '-0.50' as an INT); declaring the field's datatype fixes it.
         assertEquals(2, count(filter("untyped_qty", "EQ", "7")));
         assertEquals(3, count(filter("untyped_qty", "IN", "7", "10")));
+        assertEquals(3, count(filter("untyped_qty", "BETWEEN", "3", "7")));
+        assertEquals(1, count(filter("untyped_qty", "LT", "0")));
     }
 
     private int count(OssieQueryModel.FilterExpr filter) throws Exception {
