@@ -26,8 +26,8 @@ class RepoParserTest(unittest.TestCase):
         self.assertEqual(
             coordinates,
             [
-                "bi.saiku.ossie:ossie-core:0.1.0",
-                "bi.saiku.ossie:ossie-sql:0.1.0",
+                "bi.saiku.ossie:ossie-core:0.2.0",
+                "bi.saiku.ossie:ossie-sql:0.2.0",
                 "eigenbase:eigenbase-properties:1.1.2",
                 "eigenbase:eigenbase-resgen:1.3.1",
                 "eigenbase:eigenbase-xom:1.3.1",
