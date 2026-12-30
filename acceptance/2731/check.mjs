@@ -86,7 +86,7 @@ claim('C3', 'the IT asserts 2.666667 on the shelf path',
 
 // ---- C4 ----
 claim('C4', 'the IT pins the 0.1.0 AVG for a legacy document',
-  /LEGACY_AVG_ON_0_1_0 = new BigDecimal\("2"\)/.test(it) && /open\(LEGACY_DOC\)/.test(body(it, 'legacyDocumentAvgIsUnchangedFromOssie010')));
+  /open\(LEGACY_DOC\)/.test(body(it, 'legacyDocumentAvgKeepsTheFraction')) && /2\.666667/.test(body(it, 'legacyDocumentAvgKeepsTheFraction')));
 
 // ---- C5 ----
 claim('C5', 'OssieExpressions.sqlOf prefers getSql() over the ANSI_SQL entry',

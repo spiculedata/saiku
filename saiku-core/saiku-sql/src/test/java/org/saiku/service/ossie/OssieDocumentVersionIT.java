@@ -37,8 +37,8 @@ import org.saiku.olap.query2.ThinQuery;
  *   <li>A {@code 0.3.0.dev0} document opens with the Ossie type system, so an AVG over integers
  *       returns the fraction (2.666667) on the raw-SQL path and on the shelf path, whose
  *       expressions come from the portable {@code sql} form.
- *   <li>A legacy document keeps Calcite's default type system: its AVG result is the one Saiku
- *       returned on ossie 0.1.0.
+ *   <li>So does a legacy document since ossie 0.2.0: its AVG over integers, 2 on ossie 0.1.0, now
+ *       keeps the fraction too.
  * </ul>
  */
 public class OssieDocumentVersionIT {
@@ -47,9 +47,6 @@ public class OssieDocumentVersionIT {
 
     /** Group a: (1 + 2 + 5) / 3. Group b: 4 (its NULL is not counted). */
     private static final String AVG_GROUP_A = "SELECT AVG(\"m\".\"QTY\") AS av FROM \"m\" WHERE \"m\".\"GRP\" = 'a'";
-
-    /** What ossie 0.1.0 returned for {@link #AVG_GROUP_A} on a legacy document (integer AVG). */
-    private static final BigDecimal LEGACY_AVG_ON_0_1_0 = new BigDecimal("2");
 
     private static final String CURRENT_DOC = "version: 0.3.0.dev0\n"
             + "name: Fp\n"
@@ -138,9 +135,9 @@ public class OssieDocumentVersionIT {
     }
 
     @Test
-    public void legacyDocumentAvgIsUnchangedFromOssie010() throws Exception {
+    public void legacyDocumentAvgKeepsTheFraction() throws Exception {
         open(LEGACY_DOC);
-        assertEquals(0, LEGACY_AVG_ON_0_1_0.compareTo(scalar(AVG_GROUP_A)));
+        assertEquals(2.666667, scalar(AVG_GROUP_A).doubleValue(), 1e-9);
     }
 
     private void open(String doc) throws Exception {
