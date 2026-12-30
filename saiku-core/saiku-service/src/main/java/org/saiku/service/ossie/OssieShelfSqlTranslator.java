@@ -476,7 +476,9 @@ public final class OssieShelfSqlTranslator {
     /**
      * Resolve a shelf {@link OssieQueryModel.FieldRef} to its qualified SQL expression.
      *
-     * <p>When the model declares an ANSI_SQL expression on the field, we use it — this covers
+     * <p>When the model declares an SQL expression on the field (the portable {@code sql} of a
+     * 0.3.0.dev0 document, else its ANSI_SQL dialect entry; see {@link OssieExpressions}), we use
+     * it — this covers
      * converters like the dbt/MetricFlow bridge that give fields agent-friendly names
      * ({@code customer_country}) mapped to raw columns ({@code COUNTRY}). When no expression
      * is declared, fall back to the field's name itself; that's the shape our Pharma / TPCDS /
@@ -491,7 +493,7 @@ public final class OssieShelfSqlTranslator {
         return quoteRef(f.getDataset()) + "." + col;
     }
 
-    /** Walk the semantic model for a field's ANSI_SQL expression. Returns null when absent. */
+    /** Walk the semantic model for a field's SQL expression. Returns null when absent. */
     private String lookupFieldExpression(OssieModelDto semantic, String datasetName, String fieldName) {
         OssieModelDto.Field field = lookupField(semantic, datasetName, fieldName);
         return field == null ? null : field.getExpression();

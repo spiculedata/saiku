@@ -247,7 +247,9 @@ public class SaikuOssieConnection implements ISaikuConnection {
             Path modelPath = Files.createTempFile("saiku-ossie-model-", ".json");
             modelPath.toFile().deleteOnExit();
             Files.writeString(modelPath, modelJson);
-            return "jdbc:calcite:model=" + modelPath + ";caseSensitive=false";
+            // A 0.3.0.dev0 document also needs the Ossie type system (OssieConnectProperties).
+            return "jdbc:calcite:model=" + modelPath + ";caseSensitive=false"
+                    + OssieConnectProperties.suffixFor(ossieYaml);
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to stage Calcite model.json", e);
         }

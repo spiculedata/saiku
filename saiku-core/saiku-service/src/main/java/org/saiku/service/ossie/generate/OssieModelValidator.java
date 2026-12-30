@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import org.saiku.service.ossie.OssieExpressions;
 
 /**
  * Structural gate run between "we produced an {@link OssieDocument}" and "we wrote it to the
@@ -94,8 +95,7 @@ public final class OssieModelValidator {
             for (var field : ds.getFields()) {
                 if (blank(field.getName())) {
                     problems.add(where + " / dataset '" + ds.getName() + "' has an unnamed field");
-                } else if (field.getExpression() == null
-                        || field.getExpression().getDialects().isEmpty()) {
+                } else if (!OssieExpressions.hasAny(field.getExpression())) {
                     problems.add(where + " / dataset '" + ds.getName() + "' / field '" + field.getName()
                             + "' has no expression — Ossie's schema rejects a field without one");
                 }
@@ -123,8 +123,7 @@ public final class OssieModelValidator {
         for (var metric : sm.getMetrics()) {
             if (blank(metric.getName())) {
                 problems.add(where + " has an unnamed metric");
-            } else if (metric.getExpression() == null
-                    || metric.getExpression().getDialects().isEmpty()) {
+            } else if (!OssieExpressions.hasAny(metric.getExpression())) {
                 problems.add(where + " / metric '" + metric.getName()
                         + "' has no expression — Ossie's schema rejects a metric without one");
             }
