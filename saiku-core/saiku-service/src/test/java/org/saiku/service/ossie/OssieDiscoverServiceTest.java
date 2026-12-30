@@ -384,6 +384,57 @@ public class OssieDiscoverServiceTest {
 
     // ---- Ossie 0.3.0.dev0 documents: portable sql first, declared datatype projected ----
 
+    /** Roles, PII and row predicates written only under nonportable_extensions must be enforced. */
+    @Test
+    public void currentDocumentEnforcesRolesFromNonportableExtensions() throws Exception {
+        Path current = Files.createTempFile("ossie-current-roles-", ".yaml");
+        Files.writeString(
+                current,
+                "version: 0.3.0.dev0\n"
+                        + "name: CUR\n"
+                        + "datasets:\n"
+                        + "- name: items\n"
+                        + "  source: items\n"
+                        + "  fields:\n"
+                        + "  - name: id\n"
+                        + "    expression: {sql: id}\n"
+                        + "  - name: ssn\n"
+                        + "    expression: {sql: ssn}\n"
+                        + "    nonportable_extensions:\n"
+                        + "    - vendor_name: SAIKU\n"
+                        + "      data: {pii: true, roles: {allow: [ROLE_ADMIN]}}\n"
+                        + "  nonportable_extensions:\n"
+                        + "  - vendor_name: SAIKU\n"
+                        + "    data: {roles: {row_predicates: [{role: ROLE_APAC, expression: \"REGION = 'APAC'\"}]}}\n"
+                        + "metrics:\n"
+                        + "- name: margin\n"
+                        + "  expression: {sql: SUM(items.id)}\n"
+                        + "  nonportable_extensions:\n"
+                        + "  - vendor_name: SAIKU\n"
+                        + "    data: {roles: {deny: [ROLE_APAC]}}\n");
+        try {
+            datasourceManager.put(
+                    "CUR", ossieDatasource("CUR", propsOf(ISaikuConnection.OSSIE_YAML_KEY, current.toString())));
+            OssieModelDto dto = service.getModel("CUR");
+            assertTrue(dto.getDatasets().get(0).getFields().get(1).isPii());
+
+            java.util.Set<String> apac = java.util.Set.of("ROLE_APAC");
+            assertEquals(
+                    List.of("REGION = 'APAC'"),
+                    OssieRoleContext.resolve(apac, dto).rowPredicatesFor("items"));
+            OssieModelDto visible = OssieRoleContext.filterHidden(dto, apac);
+            assertEquals(1, visible.getDatasets().get(0).getFields().size());
+            assertEquals("id", visible.getDatasets().get(0).getFields().get(0).getName());
+            assertTrue(visible.getMetrics().isEmpty());
+
+            OssieModelDto admin = OssieRoleContext.filterHidden(dto, java.util.Set.of("ROLE_ADMIN"));
+            assertEquals(2, admin.getDatasets().get(0).getFields().size());
+            assertEquals(1, admin.getMetrics().size());
+        } finally {
+            Files.deleteIfExists(current);
+        }
+    }
+
     @Test
     public void currentDocumentPrefersPortableSqlAndProjectsDatatype() throws Exception {
         Path current = Files.createTempFile("ossie-current-", ".yaml");

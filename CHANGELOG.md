@@ -5,10 +5,30 @@ All notable changes to Saiku are documented here. This project follows
 
 ## Unreleased
 
+## 4.13.0 — 2026-12-30
+
+Saiku now builds on Ossie 0.2.0. It reads the new `0.3.0.dev0` Ossie documents, averages in Ossie models keep their decimals, and filters on text columns match exactly. We recommend this upgrade to everyone who uses Ossie models, because Ossie 0.2.0 also makes the handling of filter values safer on MySQL, MariaDB and other warehouses.
+
 ### Upgrade notes (read before upgrading)
 
 - **Averages in Ossie models keep their decimals (saiku#2731).** With Ossie 0.2.0, `AVG` no longer cuts a result to the column's own scale, for models of every version. An average over whole numbers that showed `7` can now show `7.866667`, and one over a two-decimal column that showed `185.33` shows `185.333333`. The underlying data and sums don't change.
 - **Postgres `NUMERIC` columns without a declared precision** give an error naming the column when an Ossie query reads them. Declare them `NUMERIC(p, s)`, or read them through a view that casts them.
+- **Ossie filter values are checked against the column's type (saiku#2730).** A value that isn't a number is refused on a numeric field. On a text field, `007` now matches only `007`, not `7`.
+- **Text filter values with a backslash** are refused with an error on warehouses Ossie has no dialect for, such as Snowflake, BigQuery and Redshift.
+
+### Added
+
+- **Ossie `0.3.0.dev0` documents** (saiku#2731). Saiku uses a field's portable `expression.sql` first and its declared `datatype` for filters and time fields. Existing documents keep working.
+- **Saiku's display, role and PII settings work in both Ossie extension forms**, `custom_extensions` and `nonportable_extensions` (saiku#2728). Earlier versions ignore `nonportable_extensions`, so don't rely on roles written only there until every server runs 4.13.0.
+
+### Fixed
+
+- **Ossie filters on text columns** no longer treat number-shaped values as numbers (saiku#2730). That matched the wrong rows on MySQL and failed on Postgres, DuckDB and H2.
+- **Ossie value search** treats `%`, `_` and `!` in a search term as ordinary characters (saiku#2731).
+
+### Build and tests
+
+- `saiku-bom` manages `commons-lang3` at 3.22.0, up from 3.20.0.
 
 ## 4.12.0 — 2026-12-29
 

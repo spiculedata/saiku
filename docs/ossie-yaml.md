@@ -22,8 +22,7 @@ custom_extensions:
 
 Apache Ossie `0.3.0.dev0` renamed `custom_extensions` to
 `nonportable_extensions` and made `data` a JSON object instead of a
-string holding JSON. Saiku can parse the SAIKU blob in either form
-(see the limitation below for which code paths apply it today):
+string holding JSON. Saiku reads the SAIKU blob in either form:
 
 ```yaml
 # Legacy documents (version 0.1.0, 0.1.1, 0.2.0.dev0): data is a string
@@ -46,25 +45,18 @@ SAIKU entry with a usable object wins, so a `nonportable_extensions`
 entry beats a `custom_extensions` one, and an unusable entry (null,
 malformed or non-object `data`) is skipped rather than being fatal.
 
-> **Limitation until the ossie-core pin moves.** The discover service,
-> the role/PII enforcement path and `SaikuWellKnownExtensions.read(...)`
-> work on the ossie-core model. The ossie-core version Saiku pins today
-> (0.1.0) does not know `nonportable_extensions`, and its reader ignores
-> unknown keys. So a SAIKU blob authored only under
-> `nonportable_extensions` is **not** applied there yet: its `roles` and
-> `pii` are not enforced. Author SAIKU blobs under `custom_extensions`
-> until Saiku moves to an ossie-core release with 0.3.0.dev0 support
-> (spiculedata/ossie#7). From that release on, `read(...)` sees both
-> keys, because ossie-core maps both onto the same list.
+Both forms are applied everywhere: `display`, `pii` and `roles`
+(including `row_predicates`) work the same under either key. **Saiku
+4.12.0 and earlier ignore `nonportable_extensions`, so `roles` and `pii`
+written only there are not enforced.** Upgrade to 4.13.0 before you rely
+on that form.
 
 **What Saiku writes.** Saiku writes whatever ossie-core's writer
 produces for the document's `version`. Documents Saiku builds itself
 (for example `MondrianToOssieConverter` output) still declare
 `0.2.0.dev0`, so Saiku writes `custom_extensions` with string `data`
 there. That does not change. A document written as `0.3.0.dev0` comes
-out as `nonportable_extensions` with object `data`; that needs an
-ossie-core release with 0.3.0.dev0 support (spiculedata/ossie#7). The
-examples below use the legacy form; the same `data` works unchanged as
+out as `nonportable_extensions` with object `data`. The examples below use the legacy form; the same `data` works unchanged as
 an object under `nonportable_extensions`.
 
 ## Roles (saiku#1393 — Mondrian-role parity for Ossie)
