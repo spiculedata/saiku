@@ -71,11 +71,11 @@ claim('C2', 'OssieSqlServer appends OssieSchemaFactory.connectionProperties(vers
 const typeSystem = 'typeSystem=bi.saiku.ossie.sql.internal.OssieTypeSystem#INSTANCE';
 claim('C2', 'the SaikuOssieConnection test pins the type system for a current document',
   connTest.includes(typeSystem) && /currentDocumentGetsTheOssieTypeSystem/.test(connTest));
-const legacy = body(connTest, 'legacyDocumentKeepsTheDefaultTypeSystem');
-claim('C2', 'the SaikuOssieConnection test pins no type system for 0.1.0, 0.1.1 and 0.2.0.dev0',
-  legacy.includes('"0.1.0"') && legacy.includes('"0.1.1"') && legacy.includes('"0.2.0.dev0"') && /assertFalse/.test(legacy));
+const legacy = body(connTest, 'legacyDocumentGetsExactlyWhatOssieAsksForIfAnything');
+claim('C2', 'the SaikuOssieConnection test pins 0.1.0, 0.1.1 and 0.2.0.dev0 to exactly what connectionProperties(version) returns',
+  legacy.includes('"0.1.0"') && legacy.includes('"0.1.1"') && legacy.includes('"0.2.0.dev0"') && /OssieSchemaFactory\.connectionProperties\(version\)/.test(connTest));
 claim('C2', 'the OssieSqlServer test pins both document shapes',
-  serverTest.includes(typeSystem) && /legacyDocumentKeepsTheDefaultTypeSystem/.test(serverTest));
+  serverTest.includes(typeSystem) && /legacyDocumentGetsExactlyWhatOssieAsksForIfAnything/.test(serverTest));
 
 // ---- C3 ----
 claim('C3', 'the IT document is 0.3.0.dev0 with portable sql', /version: 0\.3\.0\.dev0/.test(it) && /sql: AVG\(m\.QTY\)/.test(it));

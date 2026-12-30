@@ -11,7 +11,7 @@
     {
       "id": "C2",
       "given": "a Calcite connect string built by SaikuOssieConnection or OssieSqlServer",
-      "then": "it carries OssieSchemaFactory.connectionProperties(<document version>): the Ossie type system for a 0.3.0.dev0 document and nothing extra for 0.1.0, 0.1.1 or 0.2.0.dev0"
+      "then": "it carries exactly OssieSchemaFactory.connectionProperties(<document version>): the Ossie type system for a 0.3.0.dev0 document, and for 0.1.0, 0.1.1 or 0.2.0.dev0 whatever Ossie asks for (nothing in Ossie 0.2.0 as built), never a hard-coded version split"
     },
     {
       "id": "C3",

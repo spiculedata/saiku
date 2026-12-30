@@ -4,9 +4,9 @@
  */
 package org.saiku.datasources.connection;
 
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import bi.saiku.ossie.sql.internal.OssieSchemaFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.After;
@@ -39,14 +39,25 @@ public class SaikuOssieConnectionTypeSystemTest {
     }
 
     @Test
-    public void legacyDocumentKeepsTheDefaultTypeSystem() throws Exception {
+    public void legacyDocumentGetsExactlyWhatOssieAsksForIfAnything() throws Exception {
+        // Ossie owns the rule: today a legacy document needs no extra properties, so its results
+        // stay as on 0.1.0. Saiku must append exactly what connectionProperties(version) returns,
+        // never a hard-coded version split.
         for (String version : new String[] {"0.1.0", "0.1.1", "0.2.0.dev0"}) {
             yaml = Files.createTempFile("ossie-legacy-", ".yaml");
             Files.writeString(yaml, OssieDocumentFixtures.legacy(version));
             String url = SaikuOssieConnection.buildCalciteConnectString(yaml, "Leg", "jdbc:h2:mem:x", "sa", "");
-            assertTrue(url, url.endsWith(";caseSensitive=false"));
-            assertFalse(version + ": " + url, url.contains("typeSystem"));
+            assertTrue(version + ": " + url, url.endsWith(";caseSensitive=false" + expectedSuffix(version)));
             Files.deleteIfExists(yaml);
         }
+    }
+
+    public static String expectedSuffix(String version) {
+        java.util.Properties props = OssieSchemaFactory.connectionProperties(version);
+        StringBuilder out = new StringBuilder();
+        for (String key : new java.util.TreeSet<>(props.stringPropertyNames())) {
+            out.append(';').append(key).append('=').append(props.getProperty(key));
+        }
+        return out.toString();
     }
 }

@@ -4,7 +4,6 @@
  */
 package org.saiku.sql.server;
 
-import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.nio.file.Files;
@@ -30,13 +29,16 @@ public class OssieSqlServerConnectStringTest {
     }
 
     @Test
-    public void legacyDocumentKeepsTheDefaultTypeSystem() throws Exception {
+    public void legacyDocumentGetsExactlyWhatOssieAsksForIfAnything() throws Exception {
         Path yaml = Files.createTempFile("ossie-legacy-", ".yaml");
         try {
             Files.writeString(yaml, OssieDocumentFixtures.legacy("0.2.0.dev0"));
             String url = OssieSqlServer.buildCalciteConnectString(yaml, "Leg", "jdbc:h2:mem:x", "sa", "");
-            assertTrue(url, url.endsWith(";caseSensitive=false"));
-            assertFalse(url, url.contains("typeSystem"));
+            assertTrue(
+                    url,
+                    url.endsWith(";caseSensitive=false"
+                            + org.saiku.datasources.connection.SaikuOssieConnectionTypeSystemTest.expectedSuffix(
+                                    "0.2.0.dev0")));
         } finally {
             Files.deleteIfExists(yaml);
         }
