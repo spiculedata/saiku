@@ -58,7 +58,10 @@ const body = (src, name) => {
 };
 
 // ---- C1 ----
-claim('C1', 'ossie.version is 0.2.0', /<ossie\.version>0\.2\.0<\/ossie\.version>/.test(pom));
+// A release at or above 0.2.1, whose floor 4.13.1 raised from 0.2.0 for its corrected query results.
+// Later Ossie upgrades keep this contract; a downgrade or a snapshot breaks it.
+const [, major, minor, patch] = (/<ossie\.version>(\d+)\.(\d+)\.(\d+)<\/ossie\.version>/.exec(pom) ?? []).map(Number);
+claim('C1', 'ossie.version is 0.2.1 or newer', major > 0 || minor > 2 || (minor === 2 && patch >= 1));
 claim('C1', 'saiku-bom manages commons-lang3 at 3.22.0', /<artifactId>commons-lang3<\/artifactId>[\s\S]{0,300}?<version>3\.22\.0<\/version>/.test(bom));
 
 // ---- C2 ----
