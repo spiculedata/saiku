@@ -1443,12 +1443,28 @@ public class AiOssieResource {
                     + cap;
         }
         return "SELECT DISTINCT " + col + " FROM " + src + " WHERE " + (scope == null ? "" : scope + " AND ")
-                + "UPPER(CAST(" + col + " AS VARCHAR)) LIKE ? LIMIT " + cap;
+                + "UPPER(CAST(" + col + " AS VARCHAR)) LIKE ? ESCAPE '" + LIKE_ESCAPE + "' LIMIT " + cap;
     }
 
-    /** The bound {@code LIKE} pattern for a search term: case-folded, substring match. */
+    /**
+     * Escape character for the values-search {@code LIKE}. Ossie 0.2.0 pushes LIKE down without a
+     * default escape character (a typed {@code \%} is no longer an escape), so the SQL names one
+     * and {@link #likePattern} escapes the term with it.
+     */
+    private static final char LIKE_ESCAPE = '!';
+
+    /**
+     * The bound {@code LIKE} pattern for a search term: case-folded, substring match. The term's
+     * own {@code %}, {@code _} and escape character are escaped, so they match literally.
+     */
     static String likePattern(String q) {
-        return "%" + q.toUpperCase(java.util.Locale.ROOT) + "%";
+        StringBuilder escaped = new StringBuilder(q.length() + 8);
+        for (int i = 0; i < q.length(); i++) {
+            char c = q.charAt(i);
+            if (c == '%' || c == '_' || c == LIKE_ESCAPE) escaped.append(LIKE_ESCAPE);
+            escaped.append(c);
+        }
+        return "%" + escaped.toString().toUpperCase(java.util.Locale.ROOT) + "%";
     }
 
     // -------------------------------------------------------------------
