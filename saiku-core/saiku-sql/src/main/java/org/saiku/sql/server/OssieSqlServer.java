@@ -124,9 +124,8 @@ public class OssieSqlServer implements AutoCloseable {
 
     /**
      * The Calcite connection properties a connection over {@code OssieSchemaFactory} needs for this
-     * document, as {@code ;key=value} pairs: the Ossie type system for a {@code 0.3.0.dev0} document
-     * (ossie 0.2.0 refuses its queries without it), nothing for a legacy one, whose results must
-     * not change. Calcite fixes the type system before it reads the model, so it has to be on the
+     * document, as {@code ;key=value} pairs: the Ossie type system, without which ossie 0.2.0 refuses
+     * the queries. Calcite fixes the type system before it reads the model, so it has to be on the
      * connect string. Mirrors {@code SaikuOssieConnection} via {@code OssieConnectProperties}.
      */
     static String typeSystemSuffix(Path ossieYaml) {
