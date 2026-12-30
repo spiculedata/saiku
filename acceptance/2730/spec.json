@@ -1,0 +1,29 @@
+{
+  "issue": 2730,
+  "title": "Ossie shelf filter literals follow the field's declared datatype: number-like text values stay quoted ('007' does not match 7)",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a shelf filter (EQ, NEQ, IN, BETWEEN, LT, LTE, GT, GTE) on a text field with the value 007, 7 or -1.50",
+      "then": "the emitted SQL quotes the value for MySQL and Postgres warehouses, and on H2 the filter matches only the exact strings"
+    },
+    {
+      "id": "C2",
+      "given": "a filter on a field whose datatype the model does not declare",
+      "then": "the value is quoted rather than guessed from its shape"
+    },
+    {
+      "id": "C3",
+      "given": "a filter on a field the model declares numeric (Integer, Decimal, Float)",
+      "then": "the value is emitted as a bare number and compares numerically, and a value that is not a number is refused"
+    },
+    {
+      "id": "C4",
+      "given": "a text filter value containing a backslash",
+      "then": "the saiku#2319 guard is unchanged: refused on MySQL, quoted as data on Postgres"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}
