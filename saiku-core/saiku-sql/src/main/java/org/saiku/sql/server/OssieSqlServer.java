@@ -4,6 +4,8 @@
  */
 package org.saiku.sql.server;
 
+import bi.saiku.ossie.OssieYamlReader;
+import bi.saiku.ossie.sql.internal.OssieSchemaFactory;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.InetAddress;
@@ -19,6 +21,8 @@ import java.sql.SQLException;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
+import java.util.Properties;
+import java.util.TreeSet;
 import org.apache.calcite.avatica.jdbc.JdbcMeta;
 import org.apache.calcite.avatica.remote.LocalService;
 import org.apache.calcite.avatica.remote.Service;
@@ -112,10 +116,31 @@ public class OssieSqlServer implements AutoCloseable {
             // which surprises users. Default lex (ORACLE) keeps double-quoted identifiers
             // (needed for spaced-name Ossie schemas like "Pharma Rx") while treating unquoted
             // ones case-insensitively.
-            return "jdbc:calcite:model=" + modelPath + ";caseSensitive=false";
+            return "jdbc:calcite:model=" + modelPath + ";caseSensitive=false" + typeSystemSuffix(ossieYaml);
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to stage Calcite model.json", e);
         }
+    }
+
+    /**
+     * The Calcite connection properties a connection over {@code OssieSchemaFactory} needs for this
+     * document, as {@code ;key=value} pairs: the Ossie type system, without which ossie 0.2.0 refuses
+     * the queries. Calcite fixes the type system before it reads the model, so it has to be on the
+     * connect string. Mirrors {@code SaikuOssieConnection} via {@code OssieConnectProperties}.
+     */
+    static String typeSystemSuffix(Path ossieYaml) {
+        String version;
+        try {
+            version = new OssieYamlReader().read(ossieYaml).getVersion();
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot read the Ossie document " + ossieYaml, e);
+        }
+        Properties props = OssieSchemaFactory.connectionProperties(version);
+        StringBuilder out = new StringBuilder();
+        for (String key : new TreeSet<>(props.stringPropertyNames())) {
+            out.append(';').append(key).append('=').append(props.getProperty(key));
+        }
+        return out.toString();
     }
 
     /**

@@ -6,6 +6,7 @@ package org.saiku.launcher;
 
 import java.io.IOException;
 import java.io.PrintStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -156,10 +157,21 @@ public class SqlServeCommand implements Callable<Integer> {
             printExposedBanner();
         }
 
+        if (port <= 0 && pgPort <= 0) {
+            System.err.println("sql-serve: both endpoints disabled (--port 0 --pg-port 0). Nothing to do.");
+            return 1;
+        }
+
         // The Avatica server owns the Calcite connect string wiring — reuse it for both
         // endpoints so the two servers dispatch queries to the same JdbcMeta backend.
-        String calciteConnectString =
-                OssieSqlServer.buildCalciteConnectString(ossieYaml, schemaName, jdbcUrl, jdbcUser, warehousePassword);
+        String calciteConnectString;
+        try {
+            calciteConnectString = OssieSqlServer.buildCalciteConnectString(
+                    ossieYaml, schemaName, jdbcUrl, jdbcUser, warehousePassword);
+        } catch (UncheckedIOException e) {
+            err.println("sql-serve: " + e.getMessage());
+            return EXIT_CONFIG;
+        }
 
         OssieSqlServer avatica = null;
         PgWireServer pgWire = null;
@@ -183,10 +195,6 @@ public class SqlServeCommand implements Callable<Integer> {
                 System.out.println("sql-serve:   client → jdbc:postgresql://localhost:" + actual
                         + "/saiku?sslmode=disable&preferQueryMode=simple");
                 System.out.println("sql-serve:   psql  → PGSSLMODE=disable psql -h localhost -p " + actual + " saiku");
-            }
-            if (avatica == null && pgWire == null) {
-                System.err.println("sql-serve: both endpoints disabled (--port 0 --pg-port 0). Nothing to do.");
-                return 1;
             }
             System.out.println("sql-serve: Ctrl+C to stop");
             // Block forever. Both servers run in their own threads; the main thread just needs

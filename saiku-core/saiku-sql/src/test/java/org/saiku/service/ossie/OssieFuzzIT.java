@@ -1034,7 +1034,7 @@ public class OssieFuzzIT {
                 // for 2 decimal places via ROUND — actually the CellDataSet just stringifies
                 // the DECIMAL. Use a coarse comparison via prefix + expected 2-dp value.
                 "[geography.REGION, net_revenue]|"
-                        + "[Midwest, 225.25]|[Northeast, 181.83]|[South, 175.33]|[West, 185.33]"));
+                        + "[Midwest, 225.250000]|[Northeast, 181.833333]|[South, 175.333333]|[West, 185.333333]"));
 
         cases.add(fc(
                 "override SUM → MAX on net_revenue",
@@ -1341,7 +1341,7 @@ public class OssieFuzzIT {
                     m.getSorts().add(sortByMetric("net_revenue", "DESC"));
                 }),
                 "[geography.REGION, net_revenue]|"
-                        + "[Midwest, 225.25]|[West, 185.33]|[Northeast, 181.83]|[South, 175.33]"));
+                        + "[Midwest, 225.250000]|[West, 185.333333]|[Northeast, 181.833333]|[South, 175.333333]"));
 
         // -- Zero-metric row-list (just distinct dimensions) ----------------------
         cases.add(fc(

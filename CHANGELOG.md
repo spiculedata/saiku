@@ -5,6 +5,11 @@ All notable changes to Saiku are documented here. This project follows
 
 ## Unreleased
 
+### Upgrade notes (read before upgrading)
+
+- **Averages in Ossie models keep their decimals (saiku#2731).** With Ossie 0.2.0, `AVG` no longer cuts a result to the column's own scale, for models of every version. An average over whole numbers that showed `7` can now show `7.866667`, and one over a two-decimal column that showed `185.33` shows `185.333333`. The underlying data and sums don't change.
+- **Postgres `NUMERIC` columns without a declared precision** give an error naming the column when an Ossie query reads them. Declare them `NUMERIC(p, s)`, or read them through a view that casts them.
+
 ## 4.12.0 — 2026-12-29
 
 A security release. Model-chosen outbound MCP tool calls now wait for the user to confirm them, Ossie row-level security holds across relationships, SCIM works over HTTP again, and several embed and MCP gaps from the November review are closed. Every fix ships with an acceptance spec.
