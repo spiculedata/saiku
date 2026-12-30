@@ -6,7 +6,7 @@
     {
       "id": "C1",
       "given": "the root pom and saiku-bom",
-      "then": "ossie.version is 0.2.0 and saiku-bom manages commons-lang3 at 3.22.0"
+      "then": "ossie.version is 0.2.1 or newer and saiku-bom manages commons-lang3 at 3.22.0"
     },
     {
       "id": "C2",

@@ -5,6 +5,25 @@ All notable changes to Saiku are documented here. This project follows
 
 ## Unreleased
 
+## 4.13.1 — 2026-12-30
+
+Saiku now builds on Ossie 0.2.1, which fixes wrong or warehouse-dependent results in Ossie models. Only Ossie datasources are affected.
+
+### Upgrade notes (read before upgrading)
+
+- **Some last digits change.** Quotients of decimals are now computed exactly on every warehouse and rounded once, so a value that DuckDB cut to `1.555555` shows `1.555556`.
+- **A cast to fewer decimal places now cuts instead of rounding, on every warehouse.** `CAST(276.1666 AS DECIMAL(10, 2))` in a model's SQL gives `276.16`, where 4.13.0 gave `276.17`. Use `ROUND(x, 2)` where you want rounding.
+- **Some queries now fail with an error instead of returning a wrong value**: correlated sub-queries that can't be planned correctly, casts of text that isn't valid for the type, and values that don't fit their type. The message says what to change.
+- **Times are read to the millisecond.** Grouping by a raw microsecond timestamp column is slower than before; grouping by day, month and so on isn't affected.
+- **`(a, b) NOT IN (SELECT …)`** now gives the right answer when a column is empty (NULL). It compares every pair of rows, so it's slow between two large tables.
+
+### Fixed
+
+- **`ROUND(x, n)` of a floating-point column** works on Postgres, where it failed before, and rounds halves away from zero on every warehouse.
+- **Correlated sub-queries** that could return wrong rows without an error now give the right answer or a clear error.
+- **Fields named after a SQL keyword** work in `0.3.0.dev0` documents. A field on a column called `user` reads that column, not the database user.
+- **H2 `UUID` columns** can be filtered.
+
 ## 4.13.0 — 2026-12-30
 
 Saiku now builds on Ossie 0.2.0. It reads the new `0.3.0.dev0` Ossie documents, averages in Ossie models keep their decimals, and filters on text columns match exactly. We recommend this upgrade to everyone who uses Ossie models, because Ossie 0.2.0 also makes the handling of filter values safer on MySQL, MariaDB and other warehouses.
