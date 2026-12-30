@@ -198,6 +198,12 @@ public class OssieModelDto {
         private boolean isTime;
         private boolean pii;
 
+        // saiku#2730: the field's declared logical datatype (Ossie `datatype`: String, Integer,
+        // Decimal, Float, ...). Null when the document doesn't declare one; the shelf translator
+        // then quotes filter values rather than guess a type from their shape.
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        private String datatype;
+
         // saiku#1409 well-known extensions. All null when the operator hasn't authored one.
         @JsonInclude(JsonInclude.Include.NON_NULL)
         private String displayCaption;
@@ -245,6 +251,14 @@ public class OssieModelDto {
 
         public void setExpression(String v) {
             this.expression = v;
+        }
+
+        public String getDatatype() {
+            return datatype;
+        }
+
+        public void setDatatype(String v) {
+            this.datatype = v;
         }
 
         public String getLabel() {
