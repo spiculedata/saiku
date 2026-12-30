@@ -79,6 +79,13 @@ public class SqlServeCommandServeTest {
     }
 
     @Test
+    public void aMissingOssieDocumentIsAConfigError() throws Exception {
+        int code = parse("--ossie", "/nonexistent/path/m.yaml").call();
+        assertEquals(SqlServeCommand.EXIT_CONFIG, code);
+        assertTrue(err(), err().contains("Cannot read the Ossie document /nonexistent/path/m.yaml"));
+    }
+
+    @Test
     public void anUnreadableAuthPasswordFileIsAConfigError() throws Exception {
         int code = parse(
                         "--ossie",

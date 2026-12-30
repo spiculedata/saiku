@@ -17,11 +17,11 @@ import java.util.TreeSet;
  * OssieSchemaFactory} needs for a given document, as a connect-string suffix.
  *
  * <p>Calcite fixes a connection's type system when it opens the connection, before it reads the
- * model, so the schema factory cannot choose it. For a {@code 0.3.0.dev0} document ossie 0.2.0
- * requires {@code typeSystem=bi.saiku.ossie.sql.internal.OssieTypeSystem#INSTANCE} (without it,
- * queries that read the model fail; it is what makes an integer AVG return its fraction). Legacy
- * documents need nothing, so their results stay as they were. Ossie owns that rule ({@code
- * OssieSchemaFactory.connectionProperties(version)}); this class only asks it.
+ * model, so the schema factory cannot choose it. Ossie 0.2.0 requires {@code
+ * typeSystem=bi.saiku.ossie.sql.internal.OssieTypeSystem#INSTANCE} for every document version
+ * (without it, queries that read the model fail; it is what makes an integer AVG return its
+ * fraction). Ossie owns that rule ({@code OssieSchemaFactory.connectionProperties(version)}); this
+ * class only asks it.
  *
  * <p>{@code ossie-sql} is a runtime dependency of this module (the factory is named by string in
  * the Calcite model), so the call is reflective.

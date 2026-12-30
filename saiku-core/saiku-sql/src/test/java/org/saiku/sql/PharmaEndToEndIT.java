@@ -8,8 +8,10 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
+import bi.saiku.ossie.OssieYamlReader;
 import bi.saiku.ossie.OssieYamlWriter;
 import bi.saiku.ossie.model.OssieDocument;
+import bi.saiku.ossie.sql.internal.OssieSchemaFactory;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
@@ -365,6 +367,9 @@ public class PharmaEndToEndIT {
         modelPath.toFile().deleteOnExit();
         Files.writeString(modelPath, modelJson);
         Properties p = new Properties();
+        // Ossie 0.2.0 refuses the queries without its type system.
+        p.putAll(OssieSchemaFactory.connectionProperties(
+                new OssieYamlReader().read(ossieYaml).getVersion()));
         p.put("model", modelPath.toString());
         p.put("caseSensitive", "false");
         return DriverManager.getConnection("jdbc:calcite:", p);
