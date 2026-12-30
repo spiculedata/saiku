@@ -76,7 +76,7 @@ public final class OssieShelfSqlTranslator {
      * </ol>
      */
     public String translate(OssieQueryModel model, OssieModelDto semantic, Set<String> callerRoles) {
-        return translate(model, semantic, callerRoles, true);
+        return translate(model, semantic, callerRoles, true, OssieColumnTypes.NONE);
     }
 
     /**
@@ -90,11 +90,34 @@ public final class OssieShelfSqlTranslator {
      */
     public String translate(
             OssieQueryModel model, OssieModelDto semantic, Set<String> callerRoles, String warehouseJdbcUrl) {
-        return translate(model, semantic, callerRoles, WarehouseSqlDialect.backslashIsLiteralData(warehouseJdbcUrl));
+        return translate(model, semantic, callerRoles, warehouseJdbcUrl, OssieColumnTypes.NONE);
+    }
+
+    /**
+     * As {@link #translate(OssieQueryModel, OssieModelDto, Set, String)}, typing the filter
+     * literals of fields the model declares no datatype for from {@code columnTypes} — the live
+     * connection's column types (saiku#2730).
+     */
+    public String translate(
+            OssieQueryModel model,
+            OssieModelDto semantic,
+            Set<String> callerRoles,
+            String warehouseJdbcUrl,
+            OssieColumnTypes columnTypes) {
+        return translate(
+                model,
+                semantic,
+                callerRoles,
+                WarehouseSqlDialect.backslashIsLiteralData(warehouseJdbcUrl),
+                columnTypes == null ? OssieColumnTypes.NONE : columnTypes);
     }
 
     private String translate(
-            OssieQueryModel model, OssieModelDto semantic, Set<String> callerRoles, boolean backslashIsData) {
+            OssieQueryModel model,
+            OssieModelDto semantic,
+            Set<String> callerRoles,
+            boolean backslashIsData,
+            OssieColumnTypes columnTypes) {
         if (semantic == null) throw new IllegalStateException("Ossie semantic model is required");
         String schema = semantic.getName();
         OssieRoleContext roleContext = OssieRoleContext.resolve(callerRoles, semantic);
@@ -168,7 +191,7 @@ public final class OssieShelfSqlTranslator {
         // --- WHERE ---
         List<String> whereClauses = new ArrayList<>();
         for (OssieQueryModel.FilterExpr f : model.getFilters()) {
-            whereClauses.add(filterToSql(f, semantic, roleContext, backslashIsData));
+            whereClauses.add(filterToSql(f, semantic, roleContext, backslashIsData, columnTypes));
         }
         // saiku#1393 — row-level security: every referenced dataset's role-matched predicates,
         // ORed together per dataset (each role the caller holds opens its own access window),
@@ -512,13 +535,14 @@ public final class OssieShelfSqlTranslator {
             OssieQueryModel.FilterExpr f,
             OssieModelDto semantic,
             OssieRoleContext roleContext,
-            boolean backslashIsData) {
+            boolean backslashIsData,
+            OssieColumnTypes columnTypes) {
         String dataset = f.getDataset() == null ? roleContext.resolveUnqualifiedField(f.getField()) : f.getDataset();
         OssieModelDto.Field field = lookupField(semantic, dataset, f.getField());
         String colExpr = field == null ? null : field.getExpression();
         String colName = (colExpr != null && !colExpr.isBlank()) ? colExpr : f.getField();
         String col = quoteRef(dataset) + "." + quoteRef(colName);
-        LiteralType type = LiteralType.of(field, f.getField(), backslashIsData);
+        LiteralType type = LiteralType.of(field, f.getField(), columnTypes.sqlType(dataset, colName), backslashIsData);
         String op = f.getOp() == null ? "EQ" : f.getOp().toUpperCase();
         switch (op) {
             case "EQ":
@@ -562,26 +586,45 @@ public final class OssieShelfSqlTranslator {
     /** Ossie {@code datatype} values whose filter literals are emitted as bare numbers (saiku#2730). */
     private static final Set<String> NUMERIC_DATATYPES = Set.of("integer", "decimal", "float");
 
+    /** {@link java.sql.Types} codes of numeric columns: their filter literals are emitted as bare numbers. */
+    private static final Set<Integer> NUMERIC_SQL_TYPES = Set.of(
+            java.sql.Types.TINYINT,
+            java.sql.Types.SMALLINT,
+            java.sql.Types.INTEGER,
+            java.sql.Types.BIGINT,
+            java.sql.Types.DECIMAL,
+            java.sql.Types.NUMERIC,
+            java.sql.Types.REAL,
+            java.sql.Types.FLOAT,
+            java.sql.Types.DOUBLE);
+
     /** An optionally signed decimal number, optionally with an exponent. Nothing else is emitted bare. */
     private static final java.util.regex.Pattern NUMBER =
             java.util.regex.Pattern.compile("-?\\d+(\\.\\d+)?([eE][-+]?\\d+)?");
 
     /**
      * How a filter's values are encoded for one field (saiku#2730). The literal's type follows the
-     * field's declared datatype, never the value's shape: a value is emitted as a bare number only
-     * when the model declares the field Integer, Decimal or Float (and the value really is a
-     * number); everything else, including a field with no declared datatype, is a quoted string.
-     * Guessing from the shape turned {@code code = '007'} into {@code code = 007}, which matches
-     * {@code '7'} on MySQL and makes Calcite cast the text column to INTEGER elsewhere. A quoted
-     * value on a numeric column is still compared numerically: Calcite coerces the literal to the
-     * column's type.
+     * field's type, never the value's shape. Guessing from the shape turned {@code code = '007'}
+     * into {@code code = 007}, which matches {@code '7'} on MySQL and makes Calcite cast the text
+     * column to INTEGER elsewhere.
+     *
+     * <ol>
+     *   <li>A datatype declared in the model wins: Integer, Decimal or Float emit a bare number
+     *       (the value must be one); any other declared datatype is a quoted string.
+     *   <li>Otherwise the warehouse column's actual SQL type decides: a numeric column emits a
+     *       bare number (fractions included, compared numerically); text, date/time, boolean and
+     *       other columns get a quoted string, which Calcite coerces to the column's type.
+     *   <li>When neither is known, the value is quoted.
+     * </ol>
      */
     private record LiteralType(String fieldName, boolean numeric, boolean backslashIsData) {
 
-        static LiteralType of(OssieModelDto.Field field, String fieldName, boolean backslashIsData) {
+        static LiteralType of(
+                OssieModelDto.Field field, String fieldName, Integer columnSqlType, boolean backslashIsData) {
             String datatype = field == null ? null : field.getDatatype();
-            boolean numeric = datatype != null
-                    && NUMERIC_DATATYPES.contains(datatype.trim().toLowerCase(Locale.ROOT));
+            boolean numeric = datatype != null && !datatype.isBlank()
+                    ? NUMERIC_DATATYPES.contains(datatype.trim().toLowerCase(Locale.ROOT))
+                    : columnSqlType != null && NUMERIC_SQL_TYPES.contains(columnSqlType);
             return new LiteralType(fieldName, numeric, backslashIsData);
         }
 
