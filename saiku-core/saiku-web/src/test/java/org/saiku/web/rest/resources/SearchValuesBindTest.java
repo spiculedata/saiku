@@ -63,6 +63,17 @@ public class SearchValuesBindTest {
     }
 
     @Test
+    public void likeWildcardsInTheTermMatchLiterally() throws Exception {
+        try (Statement st = warehouse.createStatement()) {
+            st.execute("INSERT INTO \"payer\" VALUES ('50% off'),('50 off'),('a_b'),('axb'),('x!y')");
+        }
+        assertEquals(List.of("50% off"), search("50%"));
+        assertEquals(List.of("a_b"), search("a_b"));
+        assertEquals(List.of("x!y"), search("x!y"));
+        assertEquals(List.of("back\\slash"), search("back\\"));
+    }
+
+    @Test
     public void rowPredicateScopesTheBoundSearch() throws Exception {
         // saiku#2324 + saiku#2319: the role's row predicate stays ANDed in when a term is bound.
         String scope = "NAME <> 'Acme'";

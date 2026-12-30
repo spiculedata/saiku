@@ -52,7 +52,15 @@ claim(
 
 // ---- C2 / C3 -------------------------------------------------------------
 claim('C2', 'the translator has a dialect-aware translate overload', /String warehouseJdbcUrl/.test(translator));
-claim('C2', 'the translator rejects backslash values on backslash-escaping dialects', /backslash/i.test(between(translator, 'private String literal', '}\n')));
+// The literal encoder moved into OssieShelfSqlTranslator.LiteralType (saiku#2730); look for the
+// guard itself: a non-numeric literal containing a backslash is refused unless the dialect treats
+// it as data.
+const literalEncoder = between(translator, 'String literal(String v', '\n        }\n');
+claim(
+  'C2',
+  'the translator rejects backslash values on backslash-escaping dialects',
+  /!backslashIsData && v\.indexOf\('\\\\'\) >= 0/.test(literalEncoder) && /throw new IllegalArgumentException/.test(literalEncoder),
+);
 claim('C3', 'WarehouseSqlDialect allow-lists standard-conforming dialects', /postgresql/.test(dialect) && /duckdb/.test(dialect));
 
 // ---- C4 ------------------------------------------------------------------

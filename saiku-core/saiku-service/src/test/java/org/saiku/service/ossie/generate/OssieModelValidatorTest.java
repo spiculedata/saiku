@@ -57,6 +57,22 @@ public class OssieModelValidatorTest {
     }
 
     @Test
+    public void acceptsFieldsAndMetricsWithOnlyAPortableSqlExpression() {
+        OssieDocument doc = soundDocument();
+        SemanticModel sm = doc.getSemanticModel().get(0);
+        Field portable = new Field();
+        portable.setName("Portable");
+        portable.setExpression(Expression.portable("PORTABLE"));
+        sm.getDatasets().get(0).getFields().add(portable);
+        Metric metric = new Metric();
+        metric.setName("Portable Total");
+        metric.setExpression(Expression.portable("SUM(ORDERS.AMOUNT)"));
+        sm.getMetrics().add(metric);
+
+        assertEquals(List.of(), OssieModelValidator.validate(doc));
+    }
+
+    @Test
     public void rejectsAFieldWithNoExpression() {
         OssieDocument doc = soundDocument();
         Dataset fact = doc.getSemanticModel().get(0).getDatasets().get(0);

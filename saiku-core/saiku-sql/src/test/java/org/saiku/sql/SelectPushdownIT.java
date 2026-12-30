@@ -8,6 +8,8 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
+import bi.saiku.ossie.OssieYamlReader;
+import bi.saiku.ossie.sql.internal.OssieSchemaFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -334,6 +336,9 @@ public class SelectPushdownIT {
         Path modelPath = Files.createTempFile("ossie-model-", ".json");
         Files.writeString(modelPath, modelJson);
         Properties p = new Properties();
+        // Ossie 0.2.0 refuses the queries without its type system.
+        p.putAll(OssieSchemaFactory.connectionProperties(
+                new OssieYamlReader().read(yamlPath).getVersion()));
         p.put("model", modelPath.toString());
         // Case-insensitive planner matches how BI tools cast identifiers.
         p.put("caseSensitive", "false");

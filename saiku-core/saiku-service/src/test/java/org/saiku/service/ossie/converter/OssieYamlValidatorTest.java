@@ -70,6 +70,22 @@ public class OssieYamlValidatorTest {
     }
 
     @Test
+    public void portableSqlCountsAsTheExpressionAndIsWhatMetricReferencesAreCheckedAgainst() {
+        Field id = new Field();
+        id.setName("id");
+        id.setExpression(Expression.portable("id"));
+        Metric revenue = new Metric();
+        revenue.setName("revenue");
+        // The portable form names a real field; the stale ANSI_SQL entry names an unknown dataset.
+        revenue.setExpression(Expression.portable("SUM(orders.id)").add("ANSI_SQL", "SUM(nowhere.id)"));
+        OssieValidationReport report =
+                validate(model(List.of(dataset("orders", "orders", id)), List.of(revenue), List.of()));
+        assertFalse(codes(report).toString(), codes(report).contains("FIELD_NO_EXPRESSION"));
+        assertFalse(codes(report).toString(), codes(report).contains("METRIC_NO_EXPRESSION"));
+        assertFalse(codes(report).toString(), report.hasErrors());
+    }
+
+    @Test
     public void cleanModelHasNoErrors() {
         SemanticModel m =
                 model(List.of(dataset("orders", "orders", field("id"), field("customer_id"))), List.of(), List.of());

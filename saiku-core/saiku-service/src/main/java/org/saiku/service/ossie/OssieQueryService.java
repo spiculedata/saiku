@@ -115,7 +115,23 @@ public class OssieQueryService {
             throw new IllegalArgumentException("OssieQueryModel.connection is required");
         }
         OssieModelDto semantic = discoverService.getModel(connectionName);
-        return translator.translate(model, semantic, getSpringRoles(), warehouseJdbcUrl(connectionName));
+        return translator.translate(
+                model, semantic, getSpringRoles(), warehouseJdbcUrl(connectionName), columnTypes(connectionName));
+    }
+
+    /**
+     * The live connection's column types, used to type filter literals on fields the model
+     * declares no datatype for (saiku#2730). {@link OssieColumnTypes#NONE} (quote everything
+     * undeclared) when the connection isn't available, e.g. for a preview while it is down.
+     */
+    private OssieColumnTypes columnTypes(String connectionName) {
+        try {
+            ISaikuConnection conn = olapDiscoverService.getConnectionManager().getConnection(connectionName);
+            return conn == null ? OssieColumnTypes.NONE : CalciteColumnTypes.of(conn.getConnection());
+        } catch (Exception e) {
+            log.warn("Could not read the column types of '{}': {}", connectionName, e.getMessage());
+            return OssieColumnTypes.NONE;
+        }
     }
 
     /**
@@ -133,7 +149,8 @@ public class OssieQueryService {
             throw new IllegalArgumentException("OssieQueryModel.connection is required");
         }
         OssieModelDto semantic = discoverService.getModel(connectionName);
-        String sql = translator.translate(model, semantic, getSpringRoles(), warehouseJdbcUrl(connectionName));
+        String sql = translator.translate(
+                model, semantic, getSpringRoles(), warehouseJdbcUrl(connectionName), columnTypes(connectionName));
         log.info("Ossie execute (query='{}', connection='{}'): {}", tq.getName(), connectionName, sql);
 
         long startMs = System.currentTimeMillis();

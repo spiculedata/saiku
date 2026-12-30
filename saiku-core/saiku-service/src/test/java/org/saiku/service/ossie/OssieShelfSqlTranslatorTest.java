@@ -39,12 +39,15 @@ public class OssieShelfSqlTranslatorTest {
         customers.setName("customers");
         customers.getFields().add(field("region"));
         customers.getFields().add(field("name"));
+        customers.getFields().add(typedField("code", "String"));
+        customers.getFields().add(field("untyped_code"));
         OssieModelDto.Dataset dates = new OssieModelDto.Dataset();
         dates.setName("dates");
-        dates.getFields().add(field("year"));
+        // saiku#2730: numeric literals are emitted bare only for fields the model declares numeric.
+        dates.getFields().add(typedField("year", "Integer"));
         OssieModelDto.Dataset orders = new OssieModelDto.Dataset();
         orders.setName("orders");
-        orders.getFields().add(field("amount"));
+        orders.getFields().add(typedField("amount", "Decimal"));
         semantic.getDatasets().add(customers);
         semantic.getDatasets().add(dates);
         semantic.getDatasets().add(orders);
@@ -668,11 +671,210 @@ public class OssieShelfSqlTranslatorTest {
         }
     }
 
+    // ---- saiku#2730: literal typing follows the field's declared datatype ----
+
+    private static final List<String> WAREHOUSES = List.of("jdbc:mysql://db:3306/sales", "jdbc:postgresql://db/sales");
+
+    private static OssieQueryModel.FilterExpr filter(String dataset, String field, String op, String... values) {
+        OssieQueryModel.FilterExpr f = new OssieQueryModel.FilterExpr();
+        f.setDataset(dataset);
+        f.setField(field);
+        f.setOp(op);
+        if (values.length == 1 && !"IN".equals(op)) {
+            f.setValue(values[0]);
+        } else {
+            f.setValues(List.of(values));
+        }
+        return f;
+    }
+
+    private String whereFor(OssieQueryModel.FilterExpr filter, String warehouseJdbcUrl) {
+        return whereFor(filter, warehouseJdbcUrl, OssieColumnTypes.NONE);
+    }
+
+    private String whereFor(OssieQueryModel.FilterExpr filter, String warehouseJdbcUrl, OssieColumnTypes types) {
+        OssieQueryModel m = new OssieQueryModel();
+        m.setFactDataset("orders");
+        m.setRows(List.of(fieldRef("customers", "region")));
+        m.setValues(List.of(metric("revenue")));
+        m.setFilters(List.of(filter));
+        String sql = translator.translate(m, semantic, Set.of(), warehouseJdbcUrl, types);
+        int where = sql.indexOf(" WHERE ");
+        int groupBy = sql.indexOf(" GROUP BY ");
+        assertTrue(sql, where >= 0 && groupBy > where);
+        return sql.substring(where + " WHERE ".length(), groupBy);
+    }
+
+    @Test
+    public void numberLikeValuesOnATextFieldAreQuotedForEveryOperator() {
+        for (String url : WAREHOUSES) {
+            String col = "\"customers\".\"code\"";
+            assertEquals(url, col + " = '007'", whereFor(filter("customers", "code", "EQ", "007"), url));
+            assertEquals(url, col + " <> '7'", whereFor(filter("customers", "code", "NEQ", "7"), url));
+            assertEquals(url, col + " < '-1.50'", whereFor(filter("customers", "code", "LT", "-1.50"), url));
+            assertEquals(url, col + " <= '007'", whereFor(filter("customers", "code", "LTE", "007"), url));
+            assertEquals(url, col + " > '7'", whereFor(filter("customers", "code", "GT", "7"), url));
+            assertEquals(url, col + " >= '-1.50'", whereFor(filter("customers", "code", "GTE", "-1.50"), url));
+            assertEquals(
+                    url,
+                    col + " IN ('007', '7', '-1.50')",
+                    whereFor(filter("customers", "code", "IN", "007", "7", "-1.50"), url));
+            assertEquals(
+                    url,
+                    col + " BETWEEN '007' AND '7'",
+                    whereFor(filter("customers", "code", "BETWEEN", "007", "7"), url));
+        }
+    }
+
+    @Test
+    public void numberLikeValuesOnAFieldWithNoDeclaredDatatypeAreQuoted() {
+        for (String url : WAREHOUSES) {
+            assertEquals(
+                    url,
+                    "\"customers\".\"untyped_code\" IN ('007', '7', '-1.50')",
+                    whereFor(filter("customers", "untyped_code", "IN", "007", "7", "-1.50"), url));
+        }
+    }
+
+    @Test
+    public void numericFieldsStillCompareNumerically() {
+        for (String url : WAREHOUSES) {
+            assertEquals(url, "\"dates\".\"year\" = 1997", whereFor(filter("dates", "year", "EQ", "1997"), url));
+            assertEquals(
+                    url,
+                    "\"orders\".\"amount\" BETWEEN -1.50 AND 2.5E3",
+                    whereFor(filter("orders", "amount", "BETWEEN", "-1.50", "2.5E3"), url));
+            assertEquals(
+                    url,
+                    "\"dates\".\"year\" IN (2024, 2025)",
+                    whereFor(filter("dates", "year", "IN", "2024", "2025"), url));
+        }
+    }
+
+    @Test
+    public void datatypeMatchIsCaseInsensitive() {
+        dataset("dates").getFields().get(0).setDatatype("integer");
+        assertEquals("\"dates\".\"year\" > 7", whereFor(filter("dates", "year", "GT", "7"), WAREHOUSES.get(1)));
+    }
+
+    @Test
+    public void nonNumericValueOnANumericFieldIsRefused() {
+        for (String bad : List.of("abc", "1; DROP TABLE x", "1 OR 1=1", "", " 7", "0x1F")) {
+            try {
+                whereFor(filter("dates", "year", "EQ", bad), WAREHOUSES.get(1));
+                fail("expected IllegalArgumentException for '" + bad + "'");
+            } catch (IllegalArgumentException e) {
+                assertTrue(e.getMessage(), e.getMessage().contains("year"));
+            }
+        }
+    }
+
+    @Test
+    public void backslashGuardIsUnchangedForTextFields() {
+        try {
+            whereFor(filter("customers", "code", "EQ", "a\\b"), WAREHOUSES.get(0));
+            fail("expected the saiku#2319 guard to refuse a backslash on MySQL");
+        } catch (IllegalArgumentException e) {
+            assertTrue(e.getMessage(), e.getMessage().contains("saiku#2319"));
+        }
+        assertEquals(
+                "\"customers\".\"code\" = 'a\\b'",
+                whereFor(filter("customers", "code", "EQ", "a\\b"), WAREHOUSES.get(1)));
+    }
+
+    // ---- saiku#2730: no declared datatype -> the warehouse column's actual type decides ----
+
+    /** Column types as the live connection would report them; keys are dataset.column, any case. */
+    private static OssieColumnTypes columnTypes(Object... datasetColumnType) {
+        java.util.Map<String, Integer> m = new java.util.HashMap<>();
+        for (int i = 0; i + 1 < datasetColumnType.length; i += 2) {
+            m.put(((String) datasetColumnType[i]).toLowerCase(java.util.Locale.ROOT), (Integer)
+                    datasetColumnType[i + 1]);
+        }
+        return (dataset, column) -> m.get((dataset + "." + column).toLowerCase(java.util.Locale.ROOT));
+    }
+
+    @Test
+    public void undeclaredFieldOnANumericColumnEmitsABareNumberIncludingFractions() {
+        OssieColumnTypes types = columnTypes("CUSTOMERS.UNTYPED_CODE", java.sql.Types.INTEGER);
+        for (String url : WAREHOUSES) {
+            assertEquals(
+                    url,
+                    "\"customers\".\"untyped_code\" > -0.50",
+                    whereFor(filter("customers", "untyped_code", "GT", "-0.50"), url, types));
+            assertEquals(
+                    url,
+                    "\"customers\".\"untyped_code\" IN (7, 10)",
+                    whereFor(filter("customers", "untyped_code", "IN", "7", "10"), url, types));
+        }
+    }
+
+    @Test
+    public void undeclaredFieldOnATextColumnIsQuoted() {
+        OssieColumnTypes types = columnTypes("customers.untyped_code", java.sql.Types.VARCHAR);
+        for (String url : WAREHOUSES) {
+            assertEquals(
+                    url,
+                    "\"customers\".\"untyped_code\" = '007'",
+                    whereFor(filter("customers", "untyped_code", "EQ", "007"), url, types));
+        }
+    }
+
+    @Test
+    public void undeclaredFieldOnADateOrBooleanColumnIsQuoted() {
+        for (int type : new int[] {java.sql.Types.DATE, java.sql.Types.TIMESTAMP, java.sql.Types.BOOLEAN}) {
+            OssieColumnTypes types = columnTypes("customers.untyped_code", type);
+            assertEquals(
+                    "\"customers\".\"untyped_code\" = '2024'",
+                    whereFor(filter("customers", "untyped_code", "EQ", "2024"), WAREHOUSES.get(1), types));
+        }
+    }
+
+    @Test
+    public void declaredDatatypeWinsOverTheColumnType() {
+        // code is declared String, year Integer; the live column types say the opposite.
+        OssieColumnTypes types =
+                columnTypes("customers.code", java.sql.Types.INTEGER, "dates.year", java.sql.Types.VARCHAR);
+        assertEquals(
+                "\"customers\".\"code\" = '007'",
+                whereFor(filter("customers", "code", "EQ", "007"), WAREHOUSES.get(1), types));
+        assertEquals(
+                "\"dates\".\"year\" = 1997", whereFor(filter("dates", "year", "EQ", "1997"), WAREHOUSES.get(1), types));
+    }
+
+    @Test
+    public void nonNumericValueOnAnUndeclaredNumericColumnIsRefused() {
+        OssieColumnTypes types = columnTypes("customers.untyped_code", java.sql.Types.DECIMAL);
+        try {
+            whereFor(filter("customers", "untyped_code", "EQ", "1 OR 1=1"), WAREHOUSES.get(1), types);
+            fail("expected IllegalArgumentException");
+        } catch (IllegalArgumentException e) {
+            assertTrue(e.getMessage(), e.getMessage().contains("untyped_code"));
+        }
+    }
+
+    @Test
+    public void columnTypeLookupUsesTheFieldExpression() {
+        OssieModelDto.Field mapped = field("country");
+        mapped.setExpression("COUNTRY_CODE");
+        dataset("customers").getFields().add(mapped);
+        OssieColumnTypes types = columnTypes("customers.COUNTRY_CODE", java.sql.Types.SMALLINT);
+        assertEquals(
+                "\"customers\".\"COUNTRY_CODE\" = 44",
+                whereFor(filter("customers", "country", "EQ", "44"), WAREHOUSES.get(1), types));
+    }
+
     /** saiku#2526 — a field restricted to a single role, for the HIDE tests. */
     private static OssieModelDto.Field restrictedField(String name, String allowedRole) {
         OssieModelDto.Field f = new OssieModelDto.Field();
         f.setName(name);
         f.setAllowRoles(List.of(allowedRole));
+        return f;
+    }
+
+    private static OssieModelDto.Field typedField(String name, String datatype) {
+        OssieModelDto.Field f = field(name);
+        f.setDatatype(datatype);
         return f;
     }
 

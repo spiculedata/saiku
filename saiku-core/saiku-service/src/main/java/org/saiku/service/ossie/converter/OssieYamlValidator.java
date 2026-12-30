@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.saiku.service.ossie.OssieExpressions;
 
 /**
  * Structural validation of a converted Ossie model — the "validation report" half of the import
@@ -327,22 +328,18 @@ public class OssieYamlValidator {
     }
 
     private static boolean isBlankExpression(Expression e) {
-        if (e == null || e.getDialects() == null || e.getDialects().isEmpty()) return true;
         return primaryExpression(e) == null;
     }
 
-    /** First dialect expression, preferring ANSI_SQL — the dialect Saiku's SQL path emits. */
+    /**
+     * The expression Saiku runs: the portable {@code sql} (0.3.0.dev0), then ANSI_SQL — the
+     * dialect Saiku's SQL path emits — then the first other non-blank dialect entry.
+     */
     private static String primaryExpression(Expression e) {
-        if (e == null || e.getDialects() == null) return null;
-        for (var d : e.getDialects()) {
-            if ("ANSI_SQL".equalsIgnoreCase(d.getDialect())
-                    && d.getExpression() != null
-                    && !d.getExpression().isBlank()) {
-                return d.getExpression();
-            }
-        }
-        for (var d : e.getDialects()) {
-            if (d.getExpression() != null && !d.getExpression().isBlank()) return d.getExpression();
+        String sql = OssieExpressions.sqlOf(e);
+        if (sql != null || e == null) return sql;
+        for (var d : e.getNonportableDialects()) {
+            if (d != null && d.getExpression() != null && !d.getExpression().isBlank()) return d.getExpression();
         }
         return null;
     }

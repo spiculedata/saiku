@@ -2,7 +2,7 @@
   "_": "Per-module test-count floors. CI fails if any module's surefire total drops below its floor — catches accidental test deletions. Bump explicitly when adding tests. Floors set during Phase 4 / saiku#8 with totals from feat/platform-improvements.",
   "itFloors": "Per-module failsafe (integration test) floors — same idea against ${module}/target/failsafe-reports. saiku#2197: fails CI when the SQL integration suite silently runs zero tests (e.g. the Failsafe binding is dropped from saiku-core/saiku-sql). Totals EXCLUDE skipped= (review round 3): an all-skipped suite can never pass the floor. saiku#2197 review round 3 accounting: PharmaEndToEndIT's 7 tests Assume-skip in CI (Pharma.xml is a gitignored local fixture, not a repo file), so they are OUTSIDE the floor. The OssieFuzzIT join-crossing cases are no longer quarantined: saiku#2702/#2710 landed and they run in roleRestrictedWindowsMatchHandComputedValues. The saiku-sql floor 40 equals the suite's 47 tests minus those 7 skips, measured at this revision.",
   "modules": {
-    "saiku-core/saiku-service": 629,
+    "saiku-core/saiku-service": 635,
     "saiku-core/saiku-web": 1711,
     "saiku-launcher": 140
   },

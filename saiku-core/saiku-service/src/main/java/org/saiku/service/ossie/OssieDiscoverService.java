@@ -8,7 +8,6 @@ import bi.saiku.ossie.OssieSynonymIndex;
 import bi.saiku.ossie.OssieYamlReader;
 import bi.saiku.ossie.model.CustomExtension;
 import bi.saiku.ossie.model.Dataset;
-import bi.saiku.ossie.model.DialectExpression;
 import bi.saiku.ossie.model.Field;
 import bi.saiku.ossie.model.Metric;
 import bi.saiku.ossie.model.OssieDocument;
@@ -196,12 +195,14 @@ public class OssieDiscoverService {
     private OssieModelDto.Field projectField(Field src) {
         OssieModelDto.Field f = new OssieModelDto.Field();
         f.setName(src.getName());
-        f.setExpression(pickAnsiExpression(
-                src.getExpression() == null ? List.of() : src.getExpression().getDialects()));
+        // Portable `sql` (0.3.0.dev0) first, then the ANSI_SQL dialect entry. Null when neither is
+        // declared, so the frontend hides the raw expression.
+        f.setExpression(OssieExpressions.sqlOf(src.getExpression()));
+        f.setDatatype(src.getDatatype());
         f.setLabel(src.getLabel());
         f.setDescription(src.getDescription());
-        f.setTime(src.getDimension() != null
-                && Boolean.TRUE.equals(src.getDimension().getIsTime()));
+        // An explicit dimension.is_time wins; otherwise a temporal datatype (0.3.0.dev0) marks it.
+        f.setTime(src.isTimeDimension());
         f.setPii(readPii(src.getCustomExtensions()));
         f.setCustomExtensions(projectCustomExtensions(src.getCustomExtensions()));
         applyWellKnownExtensionsToField(f, src.getCustomExtensions());
@@ -211,8 +212,7 @@ public class OssieDiscoverService {
     private OssieModelDto.Metric projectMetric(Metric src) {
         OssieModelDto.Metric m = new OssieModelDto.Metric();
         m.setName(src.getName());
-        m.setExpression(pickAnsiExpression(
-                src.getExpression() == null ? List.of() : src.getExpression().getDialects()));
+        m.setExpression(OssieExpressions.sqlOf(src.getExpression()));
         m.setDescription(src.getDescription());
         m.setAggregationKind(readAggregationKind(src.getCustomExtensions()));
         m.setCustomExtensions(projectCustomExtensions(src.getCustomExtensions()));
@@ -307,14 +307,6 @@ public class OssieDiscoverService {
         r.setFromColumns(new ArrayList<>(src.getFromColumns()));
         r.setToColumns(new ArrayList<>(src.getToColumns()));
         return r;
-    }
-
-    private static String pickAnsiExpression(List<DialectExpression> dialects) {
-        for (DialectExpression d : dialects) {
-            if ("ANSI_SQL".equalsIgnoreCase(d.getDialect())) return d.getExpression();
-        }
-        // No ANSI dialect — leave null so the frontend hides the raw expression.
-        return null;
     }
 
     /**
