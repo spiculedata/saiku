@@ -5,7 +5,7 @@
     <groupId>org.saikuanalytics</groupId>
     <artifactId>saiku</artifactId>
     <packaging>pom</packaging>
-    <version>4.13.0</version>
+    <version>4.13.1</version>
     <name>Saiku Module Project</name>
     <scm>
         <developerConnection>
@@ -43,7 +43,7 @@
         <jackson.version>2.23.0</jackson.version>
         <!-- bi.saiku.ossie:ossie-core — external Ossie/OSI parser library
              (spiculedata/ossie). Track its releases and bump here. -->
-        <ossie.version>0.2.0</ossie.version>
+        <ossie.version>0.2.1</ossie.version>
         <!-- CycloneDX SBOM plugin (saiku#1990). Pinned so a plugin auto-update
              can't silently change the SBOM shape / schema version under us.
              Bumped by the maven dependabot group like every other plugin. -->
