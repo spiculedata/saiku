@@ -52,9 +52,23 @@ claim('C1', 'the H2 IT asserts 007 matches exactly one row', /assertEquals\(1, c
 claim('C1', 'the H2 IT covers IN and BETWEEN on the text field', /"IN"/.test(body(it, 'textFieldInAndBetweenCompareAsStrings')) && /"BETWEEN"/.test(body(it, 'textFieldInAndBetweenCompareAsStrings')));
 
 // ---- C2 ----
+const colTypes = read('saiku-core/saiku-service/src/main/java/org/saiku/service/ossie/CalciteColumnTypes.java');
+const service = read('saiku-core/saiku-service/src/main/java/org/saiku/service/ossie/OssieQueryService.java');
+claim('C2', 'column types are read from the connection metadata', /getColumns\(/.test(colTypes) && /DATA_TYPE/.test(colTypes));
+claim('C2', 'OssieQueryService passes the connection\'s column types to the translator', /CalciteColumnTypes\.of\(/.test(service));
+claim('C2', 'the literal falls back to the column type only when no datatype is declared', /NUMERIC_SQL_TYPES\.contains\(columnSqlType\)/.test(impl));
 const c2 = body(test, 'numberLikeValuesOnAFieldWithNoDeclaredDatatypeAreQuoted');
-claim('C2', 'a unit test pins quoting for a field with no datatype', c2.includes("IN ('007', '7', '-1.50')"));
-claim('C2', 'the H2 IT shows an undeclared numeric column still filters', /untyped_qty/.test(body(it, 'numericColumnWithNoDeclaredDatatypeStillFiltersCorrectly')));
+claim('C2', 'a unit test pins quoting when neither datatype nor column type is known', c2.includes("IN ('007', '7', '-1.50')"));
+claim('C2', 'a unit test pins a bare fraction on an undeclared INTEGER column',
+  body(test, 'undeclaredFieldOnANumericColumnEmitsABareNumberIncludingFractions').includes('> -0.50'));
+claim('C2', 'a unit test pins quoting on an undeclared text column', body(test, 'undeclaredFieldOnATextColumnIsQuoted').includes("= '007'"));
+claim('C2', 'a unit test pins the declared datatype winning over the column type', /declaredDatatypeWinsOverTheColumnType/.test(test));
+claim('C2', 'the H2 IT pins qty > -0.50 on an undeclared INTEGER column',
+  /count\(filter\("untyped_qty", "GT", "-0.50"\)\)/.test(body(it, 'undeclaredNumericColumnComparesNumericallyFromItsActualType')));
+claim('C2', 'the H2 IT pins 007 on an undeclared VARCHAR column',
+  /count\(filter\("untyped_code", "EQ", "007"\)\)/.test(body(it, 'undeclaredTextColumnMatchesOnlyTheExactString')));
+claim('C2', 'the H2 IT runs a legacy model through OssieQueryService',
+  /serviceCount\(filter\("qty", "GT", "-0.50"\)\)/.test(body(it, 'serviceTypesLiteralsFromTheColumnsOfALegacyModel')));
 
 // ---- C3 ----
 claim('C3', 'literal typing reads the field\'s declared datatype', /field\.getDatatype\(\)/.test(impl) && /NUMERIC_DATATYPES/.test(impl));

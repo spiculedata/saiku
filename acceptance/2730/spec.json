@@ -1,6 +1,6 @@
 {
   "issue": 2730,
-  "title": "Ossie shelf filter literals follow the field's declared datatype: number-like text values stay quoted ('007' does not match 7)",
+  "title": "Ossie shelf filter literals follow the field's declared datatype, else the column's actual type: number-like text values stay quoted ('007' does not match 7)",
   "kind": "ui",
   "criteria": [
     {
@@ -11,7 +11,7 @@
     {
       "id": "C2",
       "given": "a filter on a field whose datatype the model does not declare",
-      "then": "the value is quoted rather than guessed from its shape"
+      "then": "the literal is typed from the warehouse column's actual SQL type read from the Ossie connection (numeric column: bare number, fractions allowed, e.g. qty > -0.50 on an INTEGER column; text column: quoted, '007' matches exactly), and quoted only when the type can't be determined"
     },
     {
       "id": "C3",
@@ -24,6 +24,9 @@
       "then": "the saiku#2319 guard is unchanged: refused on MySQL, quoted as data on Postgres"
     }
   ],
-  "command": ["node", "check.mjs"],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
   "timeoutSeconds": 60
 }
