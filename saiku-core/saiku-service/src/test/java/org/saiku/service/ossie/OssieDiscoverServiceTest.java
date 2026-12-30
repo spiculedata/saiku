@@ -382,6 +382,60 @@ public class OssieDiscoverServiceTest {
         }
     }
 
+    // ---- Ossie 0.3.0.dev0 documents: portable sql first, declared datatype projected ----
+
+    @Test
+    public void currentDocumentPrefersPortableSqlAndProjectsDatatype() throws Exception {
+        Path current = Files.createTempFile("ossie-current-", ".yaml");
+        Files.writeString(
+                current,
+                "version: 0.3.0.dev0\n"
+                        + "name: CUR\n"
+                        + "datasets:\n"
+                        + "- name: items\n"
+                        + "  source: items\n"
+                        + "  primary_key: [id]\n"
+                        + "  fields:\n"
+                        + "  - name: id\n"
+                        + "    datatype: Integer\n"
+                        + "    expression: {sql: id}\n"
+                        + "  - name: code\n"
+                        + "    datatype: String\n"
+                        + "    expression:\n"
+                        + "      sql: code_col\n"
+                        + "      nonportable_dialects: [{dialect: ANSI_SQL, expression: legacy_code}]\n"
+                        + "  - name: legacy_only\n"
+                        + "    expression:\n"
+                        + "      nonportable_dialects: [{dialect: ANSI_SQL, expression: lo}]\n"
+                        + "  - name: sold_on\n"
+                        + "    datatype: Date\n"
+                        + "    expression: {sql: sold_on}\n"
+                        + "metrics:\n"
+                        + "- name: total\n"
+                        + "  expression:\n"
+                        + "    sql: SUM(items.id)\n"
+                        + "    nonportable_dialects: [{dialect: ANSI_SQL, expression: SUM(x)}]\n");
+        try {
+            datasourceManager.put(
+                    "CUR", ossieDatasource("CUR", propsOf(ISaikuConnection.OSSIE_YAML_KEY, current.toString())));
+            OssieModelDto dto = service.getModel("CUR");
+            OssieModelDto.Dataset items = dto.getDatasets().get(0);
+            OssieModelDto.Field id = items.getFields().get(0);
+            OssieModelDto.Field code = items.getFields().get(1);
+            OssieModelDto.Field legacyOnly = items.getFields().get(2);
+            OssieModelDto.Field soldOn = items.getFields().get(3);
+            assertEquals("code_col", code.getExpression());
+            assertEquals("String", code.getDatatype());
+            assertEquals("Integer", id.getDatatype());
+            assertEquals("lo", legacyOnly.getExpression());
+            assertEquals(null, legacyOnly.getDatatype());
+            assertTrue("a Date field is a time dimension", soldOn.isTime());
+            assertEquals("SUM(items.id)", dto.getMetrics().get(0).getExpression());
+        } finally {
+            Files.deleteIfExists(current);
+        }
+    }
+
     private static SaikuDatasource ossieDatasource(String name, Properties props) {
         return new SaikuDatasource(name, SaikuDatasource.Type.OSSIE, props);
     }

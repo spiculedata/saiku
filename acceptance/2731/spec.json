@@ -1,0 +1,39 @@
+{
+  "issue": 2731,
+  "title": "Saiku builds on Ossie 0.2.0: 0.3.0.dev0 documents open with the Ossie type system, readers prefer the portable sql, datatypes reach the DTO, legacy results unchanged",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "the root pom and saiku-bom",
+      "then": "ossie.version is 0.2.0 and saiku-bom still manages commons-lang3"
+    },
+    {
+      "id": "C2",
+      "given": "a Calcite connect string built by SaikuOssieConnection or OssieSqlServer",
+      "then": "it carries OssieSchemaFactory.connectionProperties(<document version>): the Ossie type system for a 0.3.0.dev0 document and nothing extra for 0.1.0, 0.1.1 or 0.2.0.dev0"
+    },
+    {
+      "id": "C3",
+      "given": "a 0.3.0.dev0 document end to end through SaikuOssieConnection on H2",
+      "then": "AVG over integers returns 2.666667 on the raw-SQL path and on the shelf path"
+    },
+    {
+      "id": "C4",
+      "given": "a legacy document through the same connection",
+      "then": "its AVG result is the one Ossie 0.1.0 returned (2)"
+    },
+    {
+      "id": "C5",
+      "given": "a field or metric expression read from a document",
+      "then": "OssieDiscoverService, OssieYamlValidator and OssieModelValidator use the portable sql when present and fall back to the ANSI_SQL dialect entry"
+    },
+    {
+      "id": "C6",
+      "given": "a 0.3.0.dev0 field that declares a datatype",
+      "then": "the datatype reaches OssieModelDto.Field, and a numeric shelf filter on a field declared Integer works end to end"
+    }
+  ],
+  "command": ["node", "check.mjs"],
+  "timeoutSeconds": 60
+}
