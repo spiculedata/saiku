@@ -41,6 +41,9 @@ const discoverTest = read(svcTest + 'service/ossie/OssieDiscoverServiceTest.java
 const yamlValidator = read(svc + 'service/ossie/converter/OssieYamlValidator.java');
 const yamlValidatorTest = read(svcTest + 'service/ossie/converter/OssieYamlValidatorTest.java');
 const modelValidator = read(svc + 'service/ossie/generate/OssieModelValidator.java');
+const ai = read('saiku-core/saiku-web/src/main/java/org/saiku/web/rest/resources/AiOssieResource.java');
+const aiFuzz = read('saiku-core/saiku-web/src/test/java/org/saiku/web/rest/resources/SearchValuesSqlFuzzTest.java');
+const aiBind = read('saiku-core/saiku-web/src/test/java/org/saiku/web/rest/resources/SearchValuesBindTest.java');
 const modelValidatorTest = read(svcTest + 'service/ossie/generate/OssieModelValidatorTest.java');
 
 const failures = [];
@@ -56,7 +59,7 @@ const body = (src, name) => {
 
 // ---- C1 ----
 claim('C1', 'ossie.version is 0.2.0', /<ossie\.version>0\.2\.0<\/ossie\.version>/.test(pom));
-claim('C1', 'saiku-bom still manages commons-lang3', /<artifactId>commons-lang3<\/artifactId>/.test(bom));
+claim('C1', 'saiku-bom manages commons-lang3 at 3.22.0', /<artifactId>commons-lang3<\/artifactId>[\s\S]{0,300}?<version>3\.22\.0<\/version>/.test(bom));
 
 // ---- C2 ----
 claim('C2', 'SaikuOssieConnection appends the document\'s connection properties',
@@ -103,6 +106,11 @@ claim('C6', 'OssieDiscoverService projects the declared datatype', /f\.setDataty
 claim('C6', 'the discover test pins the datatype on the DTO', /assertEquals\("String", code\.getDatatype\(\)\)/.test(disc));
 claim('C6', 'the IT runs a numeric filter on a field declared Integer',
   /"GT"/.test(body(it, 'currentDocumentNumericFilterUsesTheDeclaredDatatype')) && /datatype: Integer, expression: \{sql: QTY\}/.test(it));
+
+// ---- C7 ----
+claim('C7', 'the values-search SQL names the LIKE escape character', /LIKE \? ESCAPE '" \+ LIKE_ESCAPE \+ "'/.test(ai) && /LIKE_ESCAPE = '!'/.test(ai));
+claim('C7', 'a unit test pins the escaped pattern', /"%50!% OFF%"/.test(body(aiFuzz, 'likeWildcardsInTheSearchTermAreEscaped')));
+claim('C7', 'an H2 test pins literal % and _ matches', /search\("50%"\)/.test(body(aiBind, 'likeWildcardsInTheTermMatchLiterally')));
 
 if (failures.length > 0) {
   console.error(failures.join('\n'));

@@ -101,9 +101,10 @@ public class SearchValuesSqlFuzzTest {
             if (q.isBlank()) continue;
             String sql = AiOssieResource.buildValuesSearchSql("region", "\"customers\"", q, 20);
             assertEquals(
-                    "SELECT DISTINCT region FROM \"customers\" WHERE UPPER(CAST(region AS VARCHAR)) LIKE ? LIMIT 20",
+                    "SELECT DISTINCT region FROM \"customers\" WHERE UPPER(CAST(region AS VARCHAR)) LIKE ? ESCAPE '!' LIMIT 20",
                     sql);
-            assertEquals("%" + q.toUpperCase(java.util.Locale.ROOT) + "%", AiOssieResource.likePattern(q));
+            String escaped = q.replace("!", "!!").replace("%", "!%").replace("_", "!_");
+            assertEquals("%" + escaped.toUpperCase(java.util.Locale.ROOT) + "%", AiOssieResource.likePattern(q));
         }
     }
 
@@ -177,6 +178,16 @@ public class SearchValuesSqlFuzzTest {
     }
 
     @Test
+    public void likeWildcardsInTheSearchTermAreEscaped() {
+        // Ossie 0.2.0 pushes LIKE down without a default escape character, so Saiku escapes the
+        // term itself and names the escape character in the SQL.
+        assertEquals("%50!% OFF%", AiOssieResource.likePattern("50% off"));
+        assertEquals("%A!_B%", AiOssieResource.likePattern("a_b"));
+        assertEquals("%X!!Y%", AiOssieResource.likePattern("x!y"));
+        assertEquals("%BACK\\SLASH%", AiOssieResource.likePattern("back\\slash"));
+    }
+
+    @Test
     public void rowPredicateScopesTheQueryWithAndWithoutSearchTerm() {
         String scoped = AiOssieResource.buildValuesSearchSql("country", "\"geography\"", null, 20, "REGION = 'APAC'");
         assertEquals("SELECT DISTINCT country FROM \"geography\" WHERE (REGION = 'APAC') LIMIT 20", scoped);
@@ -184,7 +195,7 @@ public class SearchValuesSqlFuzzTest {
         String searched = AiOssieResource.buildValuesSearchSql("country", "\"geography\"", "au", 20, "REGION = 'APAC'");
         assertEquals(
                 "SELECT DISTINCT country FROM \"geography\" WHERE (REGION = 'APAC') AND UPPER(CAST(country AS VARCHAR))"
-                        + " LIKE ? LIMIT 20",
+                        + " LIKE ? ESCAPE '!' LIMIT 20",
                 searched);
     }
 

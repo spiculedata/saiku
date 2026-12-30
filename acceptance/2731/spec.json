@@ -6,7 +6,7 @@
     {
       "id": "C1",
       "given": "the root pom and saiku-bom",
-      "then": "ossie.version is 0.2.0 and saiku-bom still manages commons-lang3"
+      "then": "ossie.version is 0.2.0 and saiku-bom manages commons-lang3 at 3.22.0"
     },
     {
       "id": "C2",
@@ -32,8 +32,16 @@
       "id": "C6",
       "given": "a 0.3.0.dev0 field that declares a datatype",
       "then": "the datatype reaches OssieModelDto.Field, and a numeric shelf filter on a field declared Integer works end to end"
+    },
+    {
+      "id": "C7",
+      "given": "a values-search term containing %, _ or the escape character (Ossie 0.2.0 pushes LIKE down without a default escape)",
+      "then": "AiOssieResource escapes them itself and the SQL names the escape character (LIKE ? ESCAPE '!'), so they match literally"
     }
   ],
-  "command": ["node", "check.mjs"],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
   "timeoutSeconds": 60
 }
