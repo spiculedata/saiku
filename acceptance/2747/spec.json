@@ -1,0 +1,22 @@
+{
+  "issue": 2747,
+  "title": "Figures load again after a load was interrupted",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a segment load that is interrupted",
+      "then": "Mondrian reports it as failed, so the next query loads the figures again (tested in mondrian-saiku#151)"
+    },
+    {
+      "id": "C2",
+      "given": "a slow query on one key",
+      "then": "queries on other keys do not wait for it"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

@@ -7,7 +7,7 @@ default in the fork and therefore the default in Saiku.
 ## Source + install
 
 - Upstream: https://github.com/spiculedata/mondrian-saiku
-- Published artifact: `pentaho:mondrian:4.8.1.34` on GitHub Packages
+- Published artifact: `pentaho:mondrian:4.8.1.35` on GitHub Packages
   (`https://maven.pkg.github.com/spiculedata/mondrian-saiku`). The Saiku root
   pom registers this repo; you need a `<server id="github-mondrian-saiku">`
   entry in `~/.m2/settings.xml` with a GitHub username + PAT
@@ -60,32 +60,25 @@ datasource only; other datasources keep the Calcite backend.
 Extending `mondrian.calcite.CalciteDialectMap` — adding a Tier-1 entry, not
 Tier 2 — is the path for further dialect coverage.
 
-### Known defect: MySQL / MariaDB on the Calcite path (saiku#1886)
+### Known defect: MySQL views that use JSON operators (saiku#1886)
 
-Reported against `pentaho:mondrian:4.8.1.33`/`.34` on MySQL 8.3. Two
-independent causes, **both of them in `spiculedata/mondrian-saiku`, not
-here** — Saiku only consumes the published `pentaho:mondrian` artifact, so a
-fix requires a new fork build and a `saiku-bom` version bump here.
+A `<View>` whose SQL uses MySQL's JSON operators (`->>`, `->`) fails to parse
+on the Calcite path with `ParseException: Encountered "->"`, even when the view
+is declared `dialect="generic"` and the statement will be executed by MySQL,
+not by Calcite. The cause is in `spiculedata/mondrian-saiku`, so a fix needs a
+new fork build.
 
-1. A `<View>` whose SQL uses MySQL's JSON operators (`->>`, `->`) fails to
-   parse on the Calcite path with `ParseException: Encountered "->"`, even
-   when the view is declared `dialect="generic"` and the statement will be
-   executed by MySQL, not by Calcite.
-2. `forceQuoting()` strips the auto-detected product dialect, so generated
-   SQL carries ANSI `"` quoting and `NULLS LAST` that MySQL rejects.
+Workarounds until then:
 
-Workarounds until a fork build carries the fix:
+- `-Dmondrian.calcite.strict=false` lets the parse failure fall back to the
+  legacy builder instead of propagating. It relaxes *every* Calcite failure,
+  not just this statement.
+- `-Dmondrian.backend=legacy` routes every Mondrian datasource back to the
+  legacy SQL builder.
 
-- `-Dmondrian.calcite.strict=false` — lets the parse failure fall back to
-  the legacy builder instead of propagating. It is global and blunt (it
-  relaxes *every* Calcite failure, not just this statement), so prefer the
-  fork fix over carrying it.
-- `-Dmondrian.backend=legacy` — routes the whole datasource back to the
-  legacy SQL builder. The user-side workaround of patching
-  `CalciteDialectMap` to return `null` for `mysql` is equivalent to this for
-  that datasource.
-
-Tracking: saiku#1886 (Saiku side), reported to the fork maintainer.
+The other half of saiku#1886, ANSI `"` quoting and `NULLS LAST` in SQL sent to
+MySQL, is fixed in `4.8.1.35`. MariaDB still has that problem; use the legacy
+backend there.
 
 ## Classpath impact
 

@@ -1,0 +1,22 @@
+{
+  "issue": 2755,
+  "title": "Queries beside a reload or XMLA requests do not run out of iterations",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "queries beside datasource reloads",
+      "then": "none fails"
+    },
+    {
+      "id": "C2",
+      "given": "queries beside XMLA requests",
+      "then": "none fails"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}
