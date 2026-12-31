@@ -19,6 +19,7 @@ import java.nio.file.Files;
 import java.util.Map;
 import org.saiku.datasources.connection.ISaikuConnection;
 import org.saiku.datasources.datasource.SaikuDatasource;
+import org.saiku.repository.AtomicFiles;
 import org.saiku.service.datasource.DatasourceService;
 import org.saiku.service.datasource.OssieModelPathGuard;
 import org.saiku.service.history.SchemaHistoryService;
@@ -139,7 +140,7 @@ public class OssieSchemaResource {
             }
         }
         try {
-            Files.writeString(yamlPath, body, StandardCharsets.UTF_8);
+            AtomicFiles.write(yamlPath, body);
         } catch (IOException e) {
             log.error("failed to write Ossie YAML for {}", datasourceId, e);
             return Response.status(Response.Status.INTERNAL_SERVER_ERROR)

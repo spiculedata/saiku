@@ -1,0 +1,22 @@
+{
+  "issue": 2748,
+  "title": "A repository file is replaced in one step",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a file read while it is being saved",
+      "then": "the reader gets one complete version"
+    },
+    {
+      "id": "C2",
+      "given": "a write that fails half way",
+      "then": "the old content is kept"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

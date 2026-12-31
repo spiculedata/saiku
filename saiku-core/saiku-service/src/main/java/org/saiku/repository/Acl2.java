@@ -38,6 +38,12 @@ class Acl2 {
 
     private static final Logger LOG = LoggerFactory.getLogger(Acl2.class);
 
+    /**
+     * Held around every read-change-write of an {@code acl.json}, from the load (the constructor)
+     * to {@link #serialize}. Two unguarded changes in one folder lose one another's entries.
+     */
+    static final Object SIDECAR_LOCK = new Object();
+
     private List<String> adminRoles;
 
     /**
@@ -242,8 +248,7 @@ class Acl2 {
                 home = n;
             }
             File f = new File(home, "acl.json");
-            ObjectMapper mapper = new ObjectMapper();
-            mapper.writeValue(f, acl);
+            AtomicFiles.write(f.toPath(), new ObjectMapper().writeValueAsString(acl));
         } catch (Exception e) {
             LOG.info("Error while writing ACL files at path: " + n.getPath(), e.getCause());
         }
@@ -505,7 +510,9 @@ class Acl2 {
         if (dir == null || depth > 64 || !dir.isDirectory()) {
             return;
         }
-        rekeyOneAclFile(new File(dir, "acl.json"), oldPrefix, newPrefix);
+        synchronized (SIDECAR_LOCK) {
+            rekeyOneAclFile(new File(dir, "acl.json"), oldPrefix, newPrefix);
+        }
         File[] children = dir.listFiles();
         if (children == null) {
             return;
@@ -548,7 +555,7 @@ class Acl2 {
                 rekeyed.put(nk, e.getValue());
             }
             if (changed) {
-                mapper.writeValue(aclFile, rekeyed);
+                AtomicFiles.write(aclFile.toPath(), mapper.writeValueAsString(rekeyed));
             }
         } catch (Exception ignored) {
             // Best-effort: createUser re-stamps the root folder entry regardless.

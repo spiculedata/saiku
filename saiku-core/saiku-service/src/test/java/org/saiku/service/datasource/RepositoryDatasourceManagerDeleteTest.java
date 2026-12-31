@@ -29,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Collections;
+import java.util.List;
 import java.util.Properties;
 import org.junit.After;
 import org.junit.Before;
@@ -275,5 +276,103 @@ public class RepositoryDatasourceManagerDeleteTest {
         Field ref = FilesystemRepositoryManager.class.getDeclaredField("ref");
         ref.setAccessible(true);
         ref.set(null, null);
+    }
+
+    /** The real repository, with a pause after each step that used to leave a gap. */
+    private void widenTheGaps() {
+        rdManager.setRepositoryManager(
+                (org.saiku.repository.IRepositoryManager) java.lang.reflect.Proxy.newProxyInstance(
+                        getClass().getClassLoader(),
+                        new Class<?>[] {org.saiku.repository.IRepositoryManager.class},
+                        (proxy, method, args) -> {
+                            try {
+                                Object result = method.invoke(frm, args);
+                                if (List.of("getAllDataSources", "deleteFile").contains(method.getName())) {
+                                    Thread.sleep(5);
+                                }
+                                return result;
+                            } catch (java.lang.reflect.InvocationTargetException e) {
+                                throw e.getCause();
+                            }
+                        }));
+    }
+
+    private void reload() throws Exception {
+        java.lang.reflect.Method load =
+                RepositoryDatasourceManager.class.getDeclaredMethod("loadDatasources", Properties.class);
+        load.setAccessible(true);
+        load.invoke(rdManager, new Properties());
+    }
+
+    private Object save(String name, String id) throws Exception {
+        DatasourceService service = new DatasourceService();
+        Field manager = DatasourceService.class.getDeclaredField("datasources");
+        manager.setAccessible(true);
+        manager.set(service, rdManager);
+        service.addDatasource(
+                new SaikuDatasource(name, SaikuDatasource.Type.OLAP, props(id)), true, new String[] {"ROLE_ADMIN"});
+        return null;
+    }
+
+    /** saiku#2744 and saiku#2756. */
+    @Test
+    public void a_save_beside_a_reload_or_another_save_never_fails_or_loses_the_datasource() throws Exception {
+        rdManager.addDatasource(new SaikuDatasource("busy", SaikuDatasource.Type.OLAP, props("busy-id")));
+        reload();
+        widenTheGaps();
+        for (int round = 0; round < 25; round++) {
+            org.saiku.service.util.Overlap.run(
+                    List.of(() -> save("busy", "busy-id"), () -> save("busy", "busy-id"), () -> {
+                        reload();
+                        return null;
+                    }));
+            assertNotNull("lost in round " + round, rdManager.getDatasource("busy"));
+            assertTrue(new File(repoRoot, "datasources/busy.sds").exists());
+        }
+    }
+
+    @Test
+    public void a_replaced_datasource_has_the_new_settings_under_every_spelling() throws Exception {
+        rdManager.addDatasource(new SaikuDatasource("swap", SaikuDatasource.Type.OLAP, props("swap-id")));
+        reload();
+        Properties changed = props("swap-id");
+        changed.setProperty("location", "jdbc:changed");
+        connectionManager.removedConnections.clear();
+        rdManager.replaceDatasource("swap-id", new SaikuDatasource("swap", SaikuDatasource.Type.OLAP, changed));
+        for (String name : new String[] {"swap", "unknown_swap"}) {
+            assertEquals(
+                    "jdbc:changed",
+                    rdManager.getDatasource(name).getProperties().getProperty("location"));
+            assertTrue(connectionManager.removedConnections.contains(name));
+        }
+        reload();
+        assertEquals(
+                "jdbc:changed", rdManager.getDatasource("swap").getProperties().getProperty("location"));
+    }
+
+    /** A descriptor whose file is not named after its datasource must not leave a duplicate behind. */
+    @Test
+    public void replacing_a_descriptor_stored_under_another_file_name_leaves_one() throws Exception {
+        rdManager.addDatasource(new SaikuDatasource("odd", SaikuDatasource.Type.OLAP, props("odd-id")));
+        File dir = new File(repoRoot, "datasources");
+        Files.move(new File(dir, "odd.sds").toPath(), new File(dir, "hand-placed.sds").toPath());
+        reload();
+        rdManager.replaceDatasource("odd-id", new SaikuDatasource("odd", SaikuDatasource.Type.OLAP, props("odd-id")));
+        assertTrue(new File(dir, "odd.sds").exists());
+        assertFalse(new File(dir, "hand-placed.sds").exists());
+    }
+
+    @Test
+    public void a_replacement_that_cannot_be_saved_keeps_the_old_datasource() throws Exception {
+        rdManager.addDatasource(new SaikuDatasource("keep", SaikuDatasource.Type.OLAP, props("keep-id")));
+        try {
+            rdManager.replaceDatasource(
+                    "keep-id", new SaikuDatasource("../keep", SaikuDatasource.Type.OLAP, props("keep-id")));
+            fail("an illegal name must be refused");
+        } catch (IllegalArgumentException expected) {
+            // expected
+        }
+        assertTrue(new File(repoRoot, "datasources/keep.sds").exists());
+        assertNotNull(rdManager.getDatasource("keep"));
     }
 }

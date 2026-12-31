@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.UUID;
 import org.saiku.service.datasource.DatasourceService;
 import org.saiku.service.util.DashboardSidecars;
+import org.saiku.service.util.KeyedLocks;
 import org.saiku.service.util.StorageLimits;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,8 +26,8 @@ import org.slf4j.LoggerFactory;
  * {@link #RETENTION} are kept (prune-on-append). Mechanics only — the REST
  * layer owns identity + the dashboard canRead/canWrite gate.
  *
- * <p>Read-modify-write (no append primitive); single-node-safe, not
- * concurrency-guarded — see the PR note.
+ * <p>Read-modify-write (no append primitive), under a lock per dashboard. Safe
+ * on one node; nothing guards several nodes that share a datadir.
  */
 public class DashboardHistoryService {
 
@@ -35,6 +36,9 @@ public class DashboardHistoryService {
 
     /** Versions retained per dashboard. */
     static final int RETENTION = 50;
+
+    /** Held from reading a dashboard's history to writing it back. */
+    private final KeyedLocks locks = new KeyedLocks();
 
     private DatasourceService datasourceService;
 
@@ -67,13 +71,15 @@ public class DashboardHistoryService {
         v.author = author;
         v.dashboard = dashboardJson;
 
-        List<DashboardVersion> all = readAll(dashboardPath);
-        all.add(v);
-        // Keep the most recent RETENTION (drop oldest from the front).
-        while (all.size() > RETENTION) {
-            all.remove(0);
+        synchronized (locks.forKey(dashboardPath)) {
+            List<DashboardVersion> all = readAll(dashboardPath);
+            all.add(v);
+            // Keep the most recent RETENTION (drop oldest from the front).
+            while (all.size() > RETENTION) {
+                all.remove(0);
+            }
+            writeAll(dashboardPath, all);
         }
-        writeAll(dashboardPath, all);
         return v;
     }
 

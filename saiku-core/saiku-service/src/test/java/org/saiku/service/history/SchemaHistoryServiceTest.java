@@ -10,12 +10,15 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import org.junit.Before;
 import org.junit.Test;
 import org.saiku.service.datasource.DatasourceService;
+import org.saiku.service.util.Overlap;
 
 /**
  * Unit coverage for {@link SchemaHistoryService} (issue #1121, Phase 1): archive → list
@@ -125,5 +128,37 @@ public class SchemaHistoryServiceTest {
         assertTrue(evil.startsWith("saiku-schema-history-"));
         assertFalse(evil.contains(".."));
         assertFalse(evil.contains("/") || evil.contains("\\"));
+    }
+
+    /** saiku#2749: the same read-change-write as the comments. */
+    @Test
+    public void versions_archived_at_once_are_all_kept() throws Exception {
+        java.util.Map<String, String> store = new java.util.concurrent.ConcurrentHashMap<>();
+        SchemaHistoryService history = new SchemaHistoryService();
+        history.setDatasourceService(new org.saiku.service.datasource.DatasourceService() {
+            @Override
+            public String saveInternalFile(String path, String content, String type) {
+                store.put(path, content);
+                return "Save Okay";
+            }
+
+            @Override
+            public String getInternalFileData(String path) {
+                String read = store.getOrDefault(path, "");
+                try {
+                    Thread.sleep(5);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return read;
+            }
+        });
+        List<Callable<?>> tasks = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            String json = "{\"n\":" + i + "}";
+            tasks.add(() -> history.archive("model", null, json, "admin"));
+        }
+        Overlap.run(tasks);
+        assertEquals(8, history.list("model").size());
     }
 }

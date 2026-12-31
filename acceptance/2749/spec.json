@@ -1,0 +1,22 @@
+{
+  "issue": 2749,
+  "title": "Comments and dashboard versions saved at the same moment are all kept",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "comments added and deleted at once on one dashboard",
+      "then": "none is lost"
+    },
+    {
+      "id": "C2",
+      "given": "versions archived at once",
+      "then": "none is lost"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

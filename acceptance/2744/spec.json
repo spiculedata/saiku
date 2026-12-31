@@ -1,0 +1,22 @@
+{
+  "issue": 2744,
+  "title": "A datasource being saved stays available during a reload",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a datasource save beside a reload",
+      "then": "the datasource is never missing from the list or the disk"
+    },
+    {
+      "id": "C2",
+      "given": "a save that fails",
+      "then": "the old datasource is kept"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}
