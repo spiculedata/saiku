@@ -233,6 +233,107 @@ public class FilesystemRepositoryManagerAclSidecarTest {
         }
     }
 
+    // ---- spellings that only become the sidecar once the path is resolved ------------------
+
+    /** Every one of these resolves to {@code <folder>/acl.json}. */
+    private static String[] unresolvedSpellings(String folder) {
+        return new String[] {
+            folder + "/acl.json/.",
+            folder + "/acl.json/./",
+            folder + "/acl.json//.//",
+            folder + "/acl.json/x/..",
+            folder + "/acl.json/x/../",
+            folder + "/acl.json/x/y/../..",
+            folder + "/ACL.json/x/./..",
+            folder + "/x/../acl.json/.",
+        };
+    }
+
+    private interface Door {
+        void open(String path) throws Exception;
+    }
+
+    private static void assertRefused(String door, String path, Door attempt) throws Exception {
+        try {
+            attempt.open(path);
+        } catch (SaikuServiceException expected) {
+            assertTrue(
+                    door + " " + path + ": " + expected.getMessage(),
+                    expected.getMessage().contains("reserved"));
+            return;
+        }
+        fail(door + " must refuse the sidecar spelled " + path);
+    }
+
+    @Test
+    public void unresolved_spelling_is_not_readable_by_a_plain_user() throws Exception {
+        seedSkeleton();
+        for (String path : unresolvedSpellings("/legacyreports")) {
+            assertRefused("getFile", path, p -> manager.getFile(p, "bob", ROLES_USER));
+            assertRefused("getInternalFile", path, p -> manager.getInternalFile(p));
+            assertRefused("getBinaryInternalFile", path, p -> manager.getBinaryInternalFile(p));
+            assertRefused(
+                    "getAllFiles",
+                    path,
+                    p -> manager.getAllFiles(Collections.singletonList(".json"), "bob", ROLES_USER, p));
+            assertRefused("getACL", path, p -> manager.getACL(p, "admin", ROLES_ADMIN));
+        }
+    }
+
+    @Test
+    public void unresolved_spelling_is_not_writable_by_a_write_only_user() throws Exception {
+        seedSkeleton();
+        File shared = sharedFolderForBob();
+        String before = sidecarContent(shared);
+        manager.saveFile("x", "/homes/admin/shared/ordinary.txt", "bob", "nt:saikufiles", ROLES_USER);
+        for (String path : unresolvedSpellings("/homes/admin/shared")) {
+            assertRefused("saveFile", path, p -> manager.saveFile("{}", p, "bob", "nt:saikufiles", ROLES_USER));
+            assertRefused("saveInternalFile", path, p -> manager.saveInternalFile("{}", p, "nt:saikufiles"));
+            assertRefused(
+                    "saveBinaryInternalFile",
+                    path,
+                    p -> manager.saveBinaryInternalFile(
+                            new java.io.ByteArrayInputStream(new byte[] {1}), p, "nt:saikufiles"));
+            assertRefused("removeFile", path, p -> manager.removeFile(p, "bob", ROLES_USER));
+            assertRefused("removeInternalFile", path, p -> manager.removeInternalFile(p));
+            assertRefused("deleteFolder", path, p -> manager.deleteFolder(p));
+            assertRefused("deleteFile", path, p -> manager.deleteFile(p));
+            assertRefused("setACL", path, p -> manager.setACL(p, "{}", "admin", ROLES_ADMIN));
+            assertRefused(
+                    "moveFile source",
+                    path,
+                    p -> manager.moveFile(p, "/homes/admin/shared/taken.json", "bob", ROLES_USER));
+            assertRefused(
+                    "moveFile target",
+                    path,
+                    p -> manager.moveFile("/homes/admin/shared/ordinary.txt", p, "bob", ROLES_USER));
+            assertEquals("the sidecar must be untouched after " + path, before, sidecarContent(shared));
+        }
+    }
+
+    /**
+     * A name the filesystem treats as the sidecar without it being spelled {@code acl.json} (a
+     * Windows 8.3 short name; a link stands in for one here) is the sidecar too.
+     */
+    @Test
+    public void on_disk_alias_of_the_sidecar_is_refused() throws Exception {
+        Files.createLink(new File(adminHomeDir, "ACL~1.JSO").toPath(), new File(adminHomeDir, "acl.json").toPath());
+        assertRefused("getFile", "/homes/admin/ACL~1.JSO", p -> manager.getFile(p, "admin", ROLES_ADMIN));
+    }
+
+    /** Only the resolved name counts: a path that merely passes through the name is not the sidecar. */
+    @Test
+    public void paths_that_resolve_elsewhere_still_work() throws Exception {
+        manager.saveFile("ok", "/homes/admin/acl.json/../report.txt/.", "admin", "nt:saikufiles", ROLES_ADMIN);
+        assertEquals("ok", manager.getFile("/homes/admin/./report.txt", "admin", ROLES_ADMIN));
+        assertFalse(FilesystemRepositoryManager.isAclSidecarPath("/homes/admin/acl.json/.."));
+        assertFalse(FilesystemRepositoryManager.isAclSidecarPath("/homes/admin/my-acl.json"));
+        assertFalse(FilesystemRepositoryManager.isAclSidecarPath("/"));
+        for (String path : unresolvedSpellings("/homes/admin")) {
+            assertTrue(path, FilesystemRepositoryManager.isAclSidecarPath(path));
+        }
+    }
+
     // ---- the ACL API is the only way to change ACLs ---------------------------------------
 
     @Test

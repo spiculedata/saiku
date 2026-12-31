@@ -516,28 +516,30 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
      */
     /**
      * saiku#2525: is {@code path} the reserved ACL sidecar ({@code acl.json})? Judged on the final
-     * segment of the repository path — case-insensitive, after normalising separators, trailing
-     * slashes and the Windows filename tail (alternate-data-stream suffix, trailing dots/spaces)
-     * — so {@code /a/b/ACL.json}, {@code /a/b/acl.json/} and {@code /a/b/acl.json::$DATA} all
-     * count. The resolved-file variant ({@link #isAclSidecarFile}) is what the guards inside this
-     * class use; this path form is public so the REST resource can answer the contracted 403
-     * before the service layer is reached.
+     * segment of the repository path — case-insensitive, after normalising separators, empty,
+     * {@code .} and {@code ..} segments and the Windows filename tail (alternate-data-stream
+     * suffix, trailing dots/spaces) — so {@code /a/b/ACL.json}, {@code /a/b/acl.json/.} and
+     * {@code /a/b/acl.json::$DATA} all count. This path form is public so the REST resource can
+     * answer the contracted 403 before the service layer is reached; it is lexical only. The hard
+     * stop is {@link #refuseAclSidecarPath}, which also judges the file the path resolves to.
      */
     public static boolean isAclSidecarPath(String path) {
         if (path == null) {
             return false;
         }
-        String p = path.replace('\\', '/').trim();
-        while (p.startsWith("./")) {
-            p = p.substring(2);
+        Deque<String> segments = new ArrayDeque<>();
+        for (String segment : path.replace('\\', '/').trim().split("/")) {
+            if (segment.isEmpty() || segment.equals(".")) {
+                continue;
+            }
+            if (segment.equals("..")) {
+                segments.pollLast();
+            } else {
+                segments.addLast(segment);
+            }
         }
-        while (p.endsWith("/")) {
-            p = p.substring(0, p.length() - 1);
-        }
-        p = stripWindowsFilenameTail(p);
-        int idx = p.lastIndexOf('/');
-        String name = idx >= 0 ? p.substring(idx + 1) : p;
-        return ACL_SIDECAR_FILENAME.equalsIgnoreCase(name);
+        return !segments.isEmpty()
+                && ACL_SIDECAR_FILENAME.equalsIgnoreCase(stripWindowsFilenameTail(segments.getLast()));
     }
 
     /** saiku#2525: is {@code f} the reserved ACL sidecar, judged on its resolved name? */
@@ -552,11 +554,42 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
      * it reaches REST error bodies and log lines, and the caller path is attacker input.
      */
     private void refuseAclSidecarPath(String path) {
-        if (isAclSidecarPath(path)) {
+        if (isAclSidecarPath(path) || resolvesToAclSidecar(path)) {
             log.warn("Refused direct access to the reserved ACL sidecar (saiku#2525)");
             throw new SaikuServiceException(
                     "acl.json is a reserved ACL sidecar: it cannot be read, written or deleted as repository"
                             + " content; use the ACL API instead");
+        }
+    }
+
+    /**
+     * Does {@code path} land on a sidecar once resolved the way the operation itself resolves it?
+     * Besides the resolved name, compares file identity with the folder's real sidecar, so a name
+     * the filesystem merely aliases to it (a Windows 8.3 short name) counts. A path that does not
+     * resolve is not judged here: the operation resolves it again and rejects it itself.
+     */
+    private boolean resolvesToAclSidecar(String path) {
+        if (path == null) {
+            return false;
+        }
+        File resolved;
+        try {
+            resolved = resolveWithinDatadir(fixPath(path)).toFile();
+        } catch (RepositoryException | InvalidPathException e) {
+            return false;
+        }
+        if (isAclSidecarFile(resolved)) {
+            return true;
+        }
+        File sidecar = new File(resolved.getParentFile(), ACL_SIDECAR_FILENAME);
+        if (!resolved.isFile() || !sidecar.exists()) {
+            return false;
+        }
+        try {
+            return Files.isSameFile(resolved.toPath(), sidecar.toPath());
+        } catch (IOException e) {
+            log.debug("Could not compare a path with its folder's sidecar", e);
+            return true;
         }
     }
 

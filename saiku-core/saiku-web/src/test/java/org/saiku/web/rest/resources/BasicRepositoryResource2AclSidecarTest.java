@@ -87,6 +87,25 @@ public class BasicRepositoryResource2AclSidecarTest {
         assertTrue(FilesystemRepositoryManager.isAclSidecarPath("./homes/admin/shared/ACL.json"));
     }
 
+    @Test
+    public void sidecar_refusal_sees_through_dot_segments() {
+        loginAs("bob", "ROLE_USER");
+        for (String path : new String[] {SIDECAR + "/.", SIDECAR + "/./", SIDECAR + "/x/.."}) {
+            assertEquals(path, 403, resource.getResource(path).getStatus());
+            assertEquals(path, 403, resource.saveResource(path, "{}").getStatus());
+            assertEquals(path, 403, resource.deleteResource(path).getStatus());
+            assertEquals(
+                    path,
+                    403,
+                    resource.moveResource(path, "/homes/admin/x.json").getStatus());
+            assertEquals(
+                    path,
+                    403,
+                    resource.moveResource("/homes/admin/x.json", path).getStatus());
+        }
+        assertEquals("the service layer must not be reached", 0, files.saves + files.moves);
+    }
+
     /* ---------------------------------------------------------------- positive controls */
 
     @Test

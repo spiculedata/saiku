@@ -5,6 +5,14 @@ All notable changes to Saiku are documented here. This project follows
 
 ## Unreleased
 
+## 4.13.2 — 2026-12-31
+
+A security release. We recommend it to everyone, and especially to servers where people share folders. There are no other changes and no upgrade steps.
+
+### Security
+
+- **The check that protects a folder's permissions now looks at the file a path leads to**, not only at how the path is written. It applies to reading, saving, deleting, moving and listing files, and to the permissions API. Affects 4.13.1 and earlier. Thanks to Ugur Celik ([@ucsurf](https://github.com/ucsurf)) for reporting it privately.
+
 ## 4.13.1 — 2026-12-30
 
 Saiku now builds on Ossie 0.2.1, which fixes wrong or warehouse-dependent results in Ossie models. Only Ossie datasources are affected.
