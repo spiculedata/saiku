@@ -1,0 +1,22 @@
+{
+  "issue": 2746,
+  "title": "An XMLA request never closes the connection other requests use",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a successful XMLA query",
+      "then": "the shared connection is still open"
+    },
+    {
+      "id": "C2",
+      "given": "XMLA requests beside ordinary queries on one datasource",
+      "then": "none fails"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

@@ -31,7 +31,8 @@ public class XmlaSharedConnectionIT {
                 + "with member [Measures].[X] as [Measures].[Unit Sales] + " + n
                 + " select {[Measures].[X]} on columns, [Product].[Products].[Product Family].Members on rows"
                 + " from [Sales]</Statement></Command><Properties><PropertyList>"
-                + "<DataSourceInfo>unknown_foodmart</DataSourceInfo><Catalog>FoodMart</Catalog><Format>" + format + "</Format>"
+                + "<DataSourceInfo>unknown_foodmart</DataSourceInfo><Catalog>FoodMart</Catalog><Format>" + format
+                + "</Format>"
                 + "<AxisFormat>TupleFormat</AxisFormat></PropertyList></Properties></Execute>"
                 + "</SOAP-ENV:Body></SOAP-ENV:Envelope>";
     }
