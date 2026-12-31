@@ -1,0 +1,22 @@
+{
+  "issue": 2753,
+  "title": "Drill-through headings match their columns",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a drill-through with and without returns",
+      "then": "each heading names the column below it"
+    },
+    {
+      "id": "C2",
+      "given": "the CSV export of the same drill-through",
+      "then": "it has the same headings"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}
