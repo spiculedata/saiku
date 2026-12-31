@@ -1,0 +1,22 @@
+{
+  "issue": 2760,
+  "title": "A shared dashboard opens whatever settings its tiles have",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a tile with refreshInterval, chartOptions or conditionalFormat",
+      "then": "the guest sees the dashboard, with its display settings"
+    },
+    {
+      "id": "C2",
+      "given": "a setting the server does not know",
+      "then": "the dashboard still opens"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

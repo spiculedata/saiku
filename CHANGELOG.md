@@ -12,6 +12,7 @@ A bug-fix release for busy servers, where several people query, save or share at
 ### Upgrade notes (read before upgrading)
 
 - **Some headings in the CSV export of a drill-through change.** They now match the headings in the drill-through window. Check anything that reads those files by column name (saiku#2753).
+- **Making a share link, embed token or public embed needs an account in the admin user list.** Links made by someone who is only in `users.properties` or an external directory never opened. Saiku now refuses to make them and says why (saiku#2762).
 
 ### Fixed
 
@@ -32,8 +33,14 @@ A bug-fix release for busy servers, where several people query, save or share at
 **Saving and sharing**
 
 - **Files are replaced in one step.** Someone who reads a file during a save gets the old or the new version, never an empty or half-written one, and a failed save keeps the old version (saiku#2748).
-- **Changes made at the same moment are all kept:** comments and dashboard versions (saiku#2749), preferences (saiku#2750), and folder permissions.
+- **Changes made at the same moment are all kept:** comments and dashboard versions (saiku#2749), preferences (saiku#2750), and folder permissions. A permission change that can't be stored now gives an error.
 - **A datasource stays available while it's saved**, and two saves at once both succeed (saiku#2744, saiku#2756).
+
+**Shared dashboards and embeds**
+
+- **Shared dashboards** open for guests when a tile has auto-refresh, chart options or conditional formatting (saiku#2760).
+- **Embed tokens** work with or without a leading slash in the path, and when they're made with a plain Basic login, so the quickstart's example works as written (saiku#2761).
+- **Changes to share links and embed tokens** made at the same moment are all kept.
 
 **Logins**
 

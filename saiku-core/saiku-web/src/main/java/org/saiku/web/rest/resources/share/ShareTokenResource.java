@@ -22,6 +22,7 @@ import org.saiku.repository.AclEntry;
 import org.saiku.service.datasource.DatasourceService;
 import org.saiku.service.user.UserService;
 import org.saiku.service.util.security.Usernames;
+import org.saiku.web.schedule.OwnerIdentityResolver;
 import org.saiku.web.service.SessionService;
 import org.saiku.web.share.ContentBinding;
 import org.saiku.web.share.ShareToken;
@@ -78,6 +79,29 @@ public class ShareTokenResource {
         this.userService = s;
     }
 
+    /** Resolves the owner the way the guest filter does each time a link is opened. */
+    private OwnerIdentityResolver ownerResolver;
+
+    public void setOwnerResolver(OwnerIdentityResolver r) {
+        this.ownerResolver = r;
+    }
+
+    /** The guest filter refuses a share link whose owner is not an enabled account in the user list. */
+    private Response ownerError(String username) {
+        if (ownerResolver == null || ownerResolver.resolve(username).present()) {
+            return null;
+        }
+        return Response.status(Response.Status.CONFLICT)
+                .entity(Map.of(
+                        "status",
+                        "NO_ACCOUNT",
+                        "error",
+                        "Share links need an account in the user list. Ask an administrator to add one"
+                                + " with your username."))
+                .type(MediaType.APPLICATION_JSON)
+                .build();
+    }
+
     public static class MintRequest {
         /** Repository path of the resource to share — a {@code .saikudash}
          *  dashboard or (issue #1108) a {@code .saikunb} notebook. */
@@ -117,6 +141,11 @@ public class ShareTokenResource {
                     .entity(Map.of("status", "FORBIDDEN", "error", "You don't have permission to share this dashboard"))
                     .type(MediaType.APPLICATION_JSON)
                     .build();
+        }
+
+        Response ownerError = ownerError(username);
+        if (ownerError != null) {
+            return ownerError;
         }
 
         long ttlHours = body.ttlHours == null ? DEFAULT_TTL_HOURS : body.ttlHours;
@@ -257,7 +286,8 @@ public class ShareTokenResource {
     private String currentUsername() {
         if (sessionService == null) return null;
         Object u = sessionService.getAllSessionObjects().get("username");
-        return u == null ? null : u.toString();
+        // A plain Basic request has no Saiku session, so the session has no username for it.
+        return u == null ? org.saiku.web.rest.util.SessionRoles.currentUsername() : u.toString();
     }
 
     // saiku#1752: roles come from the single authoritative SecurityContextHolder reader, not the

@@ -27,6 +27,7 @@ import org.saiku.web.embed.EmbedPublicGrant;
 import org.saiku.web.embed.EmbedPublicRegistry;
 import org.saiku.web.embed.EmbedToken;
 import org.saiku.web.embed.EmbedTokenStore;
+import org.saiku.web.schedule.OwnerIdentityResolver;
 import org.saiku.web.service.SessionService;
 import org.saiku.web.share.ContentBinding;
 import org.slf4j.Logger;
@@ -105,6 +106,35 @@ public class EmbedTokenResource {
 
     /* ---------------------------- tokens ---------------------------- */
 
+    /** Resolves the owner the way the guest filter does each time a link is opened. */
+    private OwnerIdentityResolver ownerResolver;
+
+    public void setOwnerResolver(OwnerIdentityResolver r) {
+        this.ownerResolver = r;
+    }
+
+    /** The guest filter refuses a embed token whose owner is not an enabled account in the user list. */
+    private Response ownerError(String username) {
+        if (ownerResolver == null || ownerResolver.resolve(username).present()) {
+            return null;
+        }
+        return Response.status(Response.Status.CONFLICT)
+                .entity(Map.of(
+                        "status",
+                        "NO_ACCOUNT",
+                        "error",
+                        "Embed tokens need an account in the user list. Ask an administrator to add one"
+                                + " with your username."))
+                .type(MediaType.APPLICATION_JSON)
+                .build();
+    }
+
+    /** Repository paths start with a slash, and the guest filter compares them that way. A cube id does not. */
+    private static String storedPath(String kind, String path) {
+        boolean file = "query".equals(kind) || "dashboard".equals(kind) || "app".equals(kind);
+        return file && path != null && !path.isBlank() && !path.startsWith("/") ? "/" + path : path;
+    }
+
     public static class MintRequest {
         public String resourceKind;
         public String resourcePath;
@@ -126,7 +156,7 @@ public class EmbedTokenResource {
             return badRequest("body", "request body required");
         }
         String kind = body.resourceKind;
-        String path = body.resourcePath;
+        String path = storedPath(kind, body.resourcePath);
         // saiku#1435: an authoring token without a usable tenantId has no
         // derivable write scope, so the mint fails HERE rather than at request
         // time — a token that cannot scope itself should never reach the store.
@@ -150,6 +180,11 @@ public class EmbedTokenResource {
             }
         } else if (!hasGrant(path, username, roles)) {
             return forbidden("You don't have permission to embed this resource");
+        }
+
+        Response ownerError = ownerError(username);
+        if (ownerError != null) {
+            return ownerError;
         }
 
         long ttlHours = body.ttlHours == null ? DEFAULT_TTL_HOURS : body.ttlHours;
@@ -309,7 +344,7 @@ public class EmbedTokenResource {
             return badRequest("body", "request body required");
         }
         String kind = body.resourceKind;
-        String path = body.resourcePath;
+        String path = storedPath(kind, body.resourcePath);
         // saiku#1435: Creator Mode is never public. An authoring grant would hand
         // anonymous visitors a write scope with no tenant to attribute it to.
         if ("authoring".equals(kind)) {
@@ -322,6 +357,10 @@ public class EmbedTokenResource {
         List<String> roles = currentRoles();
         if (!hasGrant(path, username, roles)) {
             return forbidden("You don't have permission to make this resource public");
+        }
+        Response ownerError = ownerError(username);
+        if (ownerError != null) {
+            return ownerError;
         }
 
         // saiku-cloud#940 — refuse public grants on PII-touching resources.
@@ -396,6 +435,10 @@ public class EmbedTokenResource {
     public Response revokePublic(@QueryParam("kind") String kind, @QueryParam("path") String path) {
         Response kindError = validateKindAndPath(kind, path);
         if (kindError != null) return kindError;
+        // A grant made before 4.13.3 can still be stored without the leading slash.
+        if (publicRegistry.lookup(kind, path) == null) {
+            path = storedPath(kind, path);
+        }
         EmbedPublicGrant existing = publicRegistry.lookup(kind, path);
         if (existing == null) {
             return Response.status(Response.Status.NOT_FOUND)
@@ -513,7 +556,8 @@ public class EmbedTokenResource {
     private String currentUsername() {
         if (sessionService == null) return null;
         Object u = sessionService.getAllSessionObjects().get("username");
-        return u == null ? null : u.toString();
+        // A plain Basic request has no Saiku session, so the session has no username for it.
+        return u == null ? org.saiku.web.rest.util.SessionRoles.currentUsername() : u.toString();
     }
 
     // saiku#1752: roles come from the single authoritative SecurityContextHolder reader, not the
