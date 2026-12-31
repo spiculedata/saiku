@@ -31,7 +31,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import org.junit.Test;
+import org.olap4j.CellSet;
 import org.olap4j.OlapConnection;
+import org.olap4j.OlapStatement;
+import org.olap4j.PreparedOlapStatement;
 
 /**
  * saiku#1969 reversion guard for {@link NonClosingOlapConnection} — the borrowed view of a shared
@@ -121,6 +124,64 @@ public class NonClosingOlapConnectionTest {
         assertFalse("close() must not reach the shared connection (saiku#1969)", delegate.closed);
         assertFalse("the wrapper must not report itself closed", borrowed.isClosed());
         assertFalse("delegate.close() must never have been invoked", delegate.calls.contains("close"));
+    }
+
+    /**
+     * saiku#2746: after a successful query the XMLA handler closes the connection it reaches through
+     * the result. Every step of that path must stay on the borrowed view.
+     */
+    @Test
+    public void theConnectionReachedThroughAResultIsTheBorrowedView() throws Exception {
+        List<String> closed = new ArrayList<>();
+        CellSet cellSet = stub(CellSet.class, null, null, closed);
+        PreparedOlapStatement prepared = stub(PreparedOlapStatement.class, "executeQuery", cellSet, closed);
+        OlapStatement plain = stub(OlapStatement.class, "executeOlapQuery", cellSet, closed);
+        OlapConnection shared = (OlapConnection) Proxy.newProxyInstance(
+                getClass().getClassLoader(), new Class<?>[] {OlapConnection.class}, (p, method, args) -> {
+                    switch (method.getName()) {
+                        case "prepareOlapStatement":
+                            return prepared;
+                        case "createStatement":
+                            return plain;
+                        case "close":
+                            closed.add("connection");
+                            return null;
+                        default:
+                            return defaultValue(method.getReturnType());
+                    }
+                });
+        NonClosingOlapConnection borrowed = new NonClosingOlapConnection(shared);
+
+        PreparedOlapStatement statement = borrowed.prepareOlapStatement("select");
+        assertSame(borrowed, statement.getConnection());
+        assertSame(statement, statement.executeQuery().getStatement());
+        assertSame(
+                borrowed,
+                borrowed.createStatement()
+                        .executeOlapQuery("select")
+                        .getStatement()
+                        .getConnection());
+        assertTrue(closed.isEmpty());
+
+        statement.executeQuery().getStatement().getConnection().close();
+
+        assertEquals(
+                "the statements end with the request, the shared connection does not",
+                Arrays.asList("PreparedOlapStatement", "OlapStatement"),
+                closed);
+    }
+
+    private static <T> T stub(Class<T> type, String query, Object result, List<String> closed) {
+        return type.cast(Proxy.newProxyInstance(
+                NonClosingOlapConnectionTest.class.getClassLoader(), new Class<?>[] {type}, (p, method, args) -> {
+                    if (method.getName().equals(query)) {
+                        return result;
+                    }
+                    if ("close".equals(method.getName())) {
+                        closed.add(type.getSimpleName());
+                    }
+                    return defaultValue(method.getReturnType());
+                }));
     }
 
     /** Repeated closes (retry, drill-through, then a plain query) are equally harmless. */
