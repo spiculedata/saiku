@@ -29,12 +29,20 @@ public class OlapResultSetUtil {
         return cellSet2Matrix(cellSet, formatter);
     }
 
+    /**
+     * Reading a cell's properties moves Mondrian's evaluator for that result, so only one thread at a
+     * time may read it (saiku#2745). Identical queries share a {@link CellSet}: anything else that
+     * reads cells must hold the same lock.
+     */
     public static CellDataSet cellSet2Matrix(final CellSet cellSet, ICellSetFormatter formatter) {
         if (cellSet == null) {
             return new CellDataSet(0, 0);
         }
 
-        final Matrix matrix = formatter.format(cellSet);
+        final Matrix matrix;
+        synchronized (cellSet) {
+            matrix = formatter.format(cellSet);
+        }
         final CellDataSet cds = new CellDataSet(matrix.getMatrixWidth(), matrix.getMatrixHeight());
 
         int z = 0;

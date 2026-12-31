@@ -195,6 +195,68 @@ public class SessionServiceSessionPersistenceTest {
                 alice.reads.contains(SessionService.SESSION_MAP_ATTRIBUTE));
     }
 
+    // ---- one user, several logins (saiku#2751) ------------------------
+
+    private static void browse(FakeSession session, String username) {
+        SecurityContextHolder.clearContext();
+        authenticateAs(username);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request(session)));
+    }
+
+    private static FakeSession logIn(SessionService svc, String id) {
+        FakeSession session = new FakeSession(id);
+        browse(session, "alice");
+        svc.login(request(session), "alice", "pw");
+        return session;
+    }
+
+    private static void assertStillLoggedIn(SessionService svc, FakeSession session) {
+        browse(session, "alice");
+        assertEquals("alice", svc.getSession().get("username"));
+        assertEquals("alice", svc.getAllSessionObjects().get("username"));
+        assertNotNull("a pass-through datasource still needs the credential", svc.passthroughCredential());
+    }
+
+    @Test
+    public void logging_out_in_one_browser_leaves_the_other_logged_in() {
+        SessionService svc = newService();
+        FakeSession first = logIn(svc, "first");
+        FakeSession second = logIn(svc, "second");
+
+        browse(first, "alice");
+        svc.logout(request(first));
+
+        assertStillLoggedIn(svc, second);
+
+        svc.logout(request(second));
+        browse(new FakeSession("third"), "alice");
+        assertNull("the credential goes with the last login", svc.passthroughCredential());
+        assertTrue(svc.getSession().isEmpty());
+    }
+
+    @Test
+    public void a_timeout_of_the_latest_login_leaves_the_earlier_one_logged_in() {
+        SessionService svc = newService();
+        FakeSession first = logIn(svc, "first");
+        logIn(svc, "second");
+
+        svc.httpSessionDestroyed("second");
+
+        assertStillLoggedIn(svc, first);
+    }
+
+    @Test
+    public void every_login_can_be_restored_after_a_restart() {
+        SessionService svc = newService();
+        logIn(svc, "first");
+        FakeSession second = logIn(svc, "second");
+
+        SessionService afterRestart = newService();
+        browse(second, "alice");
+
+        assertEquals("alice", afterRestart.getSession().get("username"));
+    }
+
     // ---- helpers ------------------------------------------------------
 
     private static SessionService newService() {
@@ -253,8 +315,17 @@ public class SessionServiceSessionPersistenceTest {
      * keeps this clear of the deprecated {@code HttpSessionContext} method.
      */
     private static final class FakeSession {
+        private final String id;
         private final Map<String, Object> attributes = new HashMap<>();
         private final List<String> reads = new ArrayList<>();
+
+        FakeSession() {
+            this("test-session-id");
+        }
+
+        FakeSession(String id) {
+            this.id = id;
+        }
 
         HttpSession proxy() {
             return (HttpSession) Proxy.newProxyInstance(
@@ -263,7 +334,7 @@ public class SessionServiceSessionPersistenceTest {
                     (proxy, method, args) -> {
                         switch (method.getName()) {
                             case "getId":
-                                return "test-session-id";
+                                return id;
                             case "getAttribute":
                                 reads.add((String) args[0]);
                                 return attributes.get((String) args[0]);

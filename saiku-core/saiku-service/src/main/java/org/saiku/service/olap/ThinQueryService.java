@@ -20,6 +20,7 @@ import java.io.Serializable;
 import java.io.StringWriter;
 import java.io.Writer;
 import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
@@ -58,7 +59,6 @@ import org.saiku.olap.dto.SaikuHierarchy;
 import org.saiku.olap.dto.SaikuLevel;
 import org.saiku.olap.dto.SaikuMember;
 import org.saiku.olap.dto.SimpleCubeElement;
-import org.saiku.olap.dto.resultset.AbstractBaseCell;
 import org.saiku.olap.dto.resultset.CellDataSet;
 import org.saiku.olap.query.IQuery;
 import org.saiku.olap.query.IQuery.QueryType;
@@ -304,7 +304,7 @@ public class ThinQueryService implements Serializable {
      * executions dedupe and a role-masked result is never shared across roles
      * (the #1114 hazard). Formatter is intentionally NOT in the key: coalescing
      * is on the formatter-independent CellSet (Mondrian execution); each caller
-     * formats its own copy afterwards. Returns null (⇒ no coalescing) if a key
+     * formats that shared CellSet afterwards, one at a time. Returns null (⇒ no coalescing) if a key
      * can't be built, so a keying failure never breaks the query.
      */
     private String coalesceKey(ThinQuery tq) {
@@ -349,7 +349,11 @@ public class ThinQueryService implements Serializable {
                 context.containsKey(tq.getName()) ? context.get(tq.getName()).getOlapQuery() : tq;
         java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
         try {
-            new ArrowCellsetWriter().write(cellSet, tqAfter, baos);
+            // Reads cells, and the query's context already holds this result: see
+            // OlapResultSetUtil.cellSet2Matrix.
+            synchronized (cellSet) {
+                new ArrowCellsetWriter().write(cellSet, tqAfter, baos);
+            }
         } catch (java.io.IOException e) {
             throw new SaikuServiceException("Failed to serialise CellSet to Arrow for " + tq.getName(), e);
         }
@@ -1035,44 +1039,54 @@ public class ThinQueryService implements Serializable {
         }
     }
 
+    /**
+     * saiku#2753: the engine decides which columns come back and in which order, so each heading
+     * starts from its column's own name. {@code returns} and the query's result only supply captions.
+     */
     private DrillThroughResult withCaptions(
             ResultSet drillthrough, SaikuCube saikuCube, List<SaikuMember> measures, CellSet cs, String returns) {
-        int width;
+        Map<String, String> captions = StringUtils.isBlank(returns)
+                ? DrillthroughUtils.levelCaptions(cs)
+                : captionsOf(DrillthroughUtils.extractResultInfo(returns), saikuCube, measures);
+        for (SaikuMember measure : measures) {
+            captions.putIfAbsent(measure.getName(), measure.getCaption());
+        }
         try {
-            width = drillthrough.getMetaData().getColumnCount();
+            ResultSetMetaData columns = drillthrough.getMetaData();
+            String[] headers = new String[columns.getColumnCount()];
+            for (int i = 0; i < headers.length; i++) {
+                String name = columns.getColumnLabel(i + 1);
+                headers[i] = StringUtils.defaultIfBlank(captions.get(name), name);
+            }
+            return new DrillThroughResult(drillthrough, headers);
         } catch (SQLException e) {
             throw new IllegalStateException(e);
         }
-        String[] simpleHeader = new String[width];
-        AbstractBaseCell[][] cellHeaders = null;
-        if (StringUtils.isBlank(returns)) {
-            CellDataSet result = OlapResultSetUtil.cellSet2Matrix(cs, cff.forName(StringUtils.EMPTY));
-            cellHeaders = result.getCellSetHeaders();
-        } else {
-            List<ResultInfo> results = DrillthroughUtils.extractResultInfo(returns);
-            for (int i = 0; i < results.size(); i++) {
-                final ResultInfo ri = results.get(i);
-                if (ri instanceof MeasureResultInfo) {
-                    simpleHeader[i] = DrillthroughUtils.findMeasure(measures, ((MeasureResultInfo) ri).getName())
-                            .getCaption();
-                } else if (ri instanceof DimensionResultInfo) {
-                    final DimensionResultInfo dri = (DimensionResultInfo) ri;
-                    List<SaikuHierarchy> hierarchies = olapDiscoverService
-                            .getDimension(saikuCube, dri.getDimension())
-                            .getHierarchies();
-                    SaikuHierarchy hierarchy = null;
-                    try {
-                        hierarchy = DrillthroughUtils.findHierarchy(hierarchies, dri.getHierarchy());
-                    } catch (Exception e) {
-                        hierarchy = DrillthroughUtils.findHierarchy(
-                                hierarchies, dri.getDimension() + "." + dri.getHierarchy());
-                    }
-                    SaikuLevel level = DrillthroughUtils.findLevel(hierarchy.getLevels(), dri.getLevel());
-                    simpleHeader[i] = level.getCaption();
+    }
+
+    private Map<String, String> captionsOf(List<ResultInfo> returned, SaikuCube saikuCube, List<SaikuMember> measures) {
+        Map<String, String> captions = new HashMap<>();
+        for (ResultInfo info : returned) {
+            if (info instanceof MeasureResultInfo) {
+                SaikuMember measure = DrillthroughUtils.findMeasure(measures, ((MeasureResultInfo) info).getName());
+                DrillthroughUtils.addCaption(captions, measure.getName(), measure.getCaption());
+            } else if (info instanceof DimensionResultInfo) {
+                final DimensionResultInfo dri = (DimensionResultInfo) info;
+                List<SaikuHierarchy> hierarchies = olapDiscoverService
+                        .getDimension(saikuCube, dri.getDimension())
+                        .getHierarchies();
+                SaikuHierarchy hierarchy;
+                try {
+                    hierarchy = DrillthroughUtils.findHierarchy(hierarchies, dri.getHierarchy());
+                } catch (Exception e) {
+                    hierarchy =
+                            DrillthroughUtils.findHierarchy(hierarchies, dri.getDimension() + "." + dri.getHierarchy());
                 }
+                SaikuLevel level = DrillthroughUtils.findLevel(hierarchy.getLevels(), dri.getLevel());
+                DrillthroughUtils.addCaption(captions, level.getName(), level.getCaption());
             }
         }
-        return new DrillThroughResult(drillthrough, simpleHeader, cellHeaders);
+        return captions;
     }
 
     public ResultSet drillthrough(String queryName, List<Integer> cellPosition, Integer maxrows, String returns) {
@@ -1237,42 +1251,45 @@ public class ThinQueryService implements Serializable {
 
             result.setSelectedMeasures(selectedMeasures);
 
-            int rowsIndex = 0;
-            if (!cellSet.getAxes().get(0).getAxisOrdinal().equals(Axis.ROWS)) {
-                rowsIndex = (rowsIndex + 1) & 1;
-            }
-
-            final AxisInfo[] axisInfos = new AxisInfo[] {
-                new AxisInfo(cellSet.getAxes().get(rowsIndex)),
-                new AxisInfo(cellSet.getAxes().get((rowsIndex + 1) & 1))
-            };
-            List<TotalNode>[][] totals = new List[2][];
-            TotalsListsBuilder builder = null;
-
-            for (int index = 0; index < 2; index++) {
-                final int second = (index + 1) & 1;
-                TotalAggregator[] aggregators = new TotalAggregator[axisInfos[second].maxDepth + 1];
-
-                for (int i = 1; i < aggregators.length - 1; i++) {
-                    List<String> aggs = query.getAggregators(axisInfos[second].uniqueLevelNames.get(i - 1));
-                    String totalFunctionName = aggs != null && aggs.size() > 0 ? aggs.get(0) : null;
-                    aggregators[i] = StringUtils.isNotBlank(totalFunctionName)
-                            ? TotalAggregator.newInstanceByFunctionName(totalFunctionName)
-                            : null;
+            // Reads cells: see OlapResultSetUtil.cellSet2Matrix.
+            synchronized (cellSet) {
+                int rowsIndex = 0;
+                if (!cellSet.getAxes().get(0).getAxisOrdinal().equals(Axis.ROWS)) {
+                    rowsIndex = (rowsIndex + 1) & 1;
                 }
 
-                List<String> aggs = query.getAggregators(
-                        axisInfos[second].axis.getAxisOrdinal().name());
-                String totalFunctionName = aggs != null && aggs.size() > 0 ? aggs.get(0) : null;
-                aggregators[0] = TotalAggregator.newInstanceByFunctionName(totalFunctionName);
-                builder = new TotalsListsBuilder(
-                        selectedMeasures, aggregators, cellSet, axisInfos[index], axisInfos[second], tq);
-                totals[index] = builder.buildTotalsLists();
-            }
+                final AxisInfo[] axisInfos = new AxisInfo[] {
+                    new AxisInfo(cellSet.getAxes().get(rowsIndex)),
+                    new AxisInfo(cellSet.getAxes().get((rowsIndex + 1) & 1))
+                };
+                List<TotalNode>[][] totals = new List[2][];
+                TotalsListsBuilder builder = null;
 
-            result.setLeftOffset(axisInfos[0].maxDepth);
-            result.setRowTotalsLists(totals[1]);
-            result.setColTotalsLists(totals[0]);
+                for (int index = 0; index < 2; index++) {
+                    final int second = (index + 1) & 1;
+                    TotalAggregator[] aggregators = new TotalAggregator[axisInfos[second].maxDepth + 1];
+
+                    for (int i = 1; i < aggregators.length - 1; i++) {
+                        List<String> aggs = query.getAggregators(axisInfos[second].uniqueLevelNames.get(i - 1));
+                        String totalFunctionName = aggs != null && aggs.size() > 0 ? aggs.get(0) : null;
+                        aggregators[i] = StringUtils.isNotBlank(totalFunctionName)
+                                ? TotalAggregator.newInstanceByFunctionName(totalFunctionName)
+                                : null;
+                    }
+
+                    List<String> aggs = query.getAggregators(
+                            axisInfos[second].axis.getAxisOrdinal().name());
+                    String totalFunctionName = aggs != null && aggs.size() > 0 ? aggs.get(0) : null;
+                    aggregators[0] = TotalAggregator.newInstanceByFunctionName(totalFunctionName);
+                    builder = new TotalsListsBuilder(
+                            selectedMeasures, aggregators, cellSet, axisInfos[index], axisInfos[second], tq);
+                    totals[index] = builder.buildTotalsLists();
+                }
+
+                result.setLeftOffset(axisInfos[0].maxDepth);
+                result.setRowTotalsLists(totals[1]);
+                result.setColTotalsLists(totals[0]);
+            }
         }
     }
 

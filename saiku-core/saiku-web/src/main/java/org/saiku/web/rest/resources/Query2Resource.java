@@ -46,9 +46,7 @@ import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.olap4j.CellSet;
 import org.olap4j.OlapException;
 import org.saiku.olap.dto.SimpleCubeElement;
-import org.saiku.olap.dto.resultset.AbstractBaseCell;
 import org.saiku.olap.dto.resultset.CellDataSet;
-import org.saiku.olap.dto.resultset.MemberCell;
 import org.saiku.olap.query2.ThinNamedSet;
 import org.saiku.olap.query2.ThinQuery;
 import org.saiku.olap.result.ArrowCellsetWriter;
@@ -1267,7 +1265,8 @@ public class Query2Resource {
     }
 
     private Response drillthroughArrow(ResultSet rs, DrillThroughResult dtr, long startMs) throws Exception {
-        String[] captions = extractCaptions(rs, dtr);
+        // Without a DrillThroughResult the writer falls back to the JDBC column labels.
+        String[] captions = dtr == null ? null : dtr.getSimpleHeaders();
         java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
         ArrowDrillthroughWriter.WriteResult wr = new ArrowDrillthroughWriter().write(rs, captions, baos);
         final byte[] bytes = baos.toByteArray();
@@ -1282,38 +1281,6 @@ public class Query2Resource {
                 .header("X-Saiku-Runtime-Ms", String.valueOf(runtime))
                 .header("X-Saiku-Row-Count", String.valueOf(wr.rowCount))
                 .build();
-    }
-
-    private static String[] extractCaptions(ResultSet rs, DrillThroughResult dtr) {
-        if (dtr == null) {
-            return null; // let the writer fall back to JDBC column labels
-        }
-        int width;
-        try {
-            width = rs.getMetaData().getColumnCount();
-        } catch (SQLException ex) {
-            return dtr.getSimpleHeaders();
-        }
-        // Prefer rich cellHeaders (last row = leaf captions) when present,
-        // else the flat simpleHeaders array populated from the "returns" list.
-        AbstractBaseCell[][] cellHeaders = dtr.getCellHeaders();
-        if (cellHeaders != null && cellHeaders.length > 0) {
-            AbstractBaseCell[] last = cellHeaders[cellHeaders.length - 1];
-            if (last != null && last.length >= width) {
-                String[] out = new String[width];
-                for (int i = 0; i < width; i++) {
-                    AbstractBaseCell c = last[i];
-                    if (c instanceof MemberCell) {
-                        String cap = ((MemberCell) c).getFormattedValue();
-                        out[i] = cap != null ? cap : "";
-                    } else {
-                        out[i] = "";
-                    }
-                }
-                return out;
-            }
-        }
-        return dtr.getSimpleHeaders();
     }
 
     /**

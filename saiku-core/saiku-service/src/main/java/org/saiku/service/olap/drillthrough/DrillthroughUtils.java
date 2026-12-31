@@ -7,7 +7,13 @@ package org.saiku.service.olap.drillthrough;
 import com.google.common.base.Predicate;
 import com.google.common.collect.Iterables;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import org.olap4j.CellSet;
+import org.olap4j.CellSetAxis;
+import org.olap4j.metadata.Hierarchy;
+import org.olap4j.metadata.Level;
 import org.saiku.olap.dto.SaikuHierarchy;
 import org.saiku.olap.dto.SaikuLevel;
 import org.saiku.olap.dto.SaikuMember;
@@ -39,6 +45,26 @@ public class DrillthroughUtils {
                 return input.getName().equals(levelName);
             }
         });
+    }
+
+    /** The captions of the levels on a result's axes, by level name. */
+    public static Map<String, String> levelCaptions(CellSet cellSet) {
+        Map<String, String> captions = new HashMap<>();
+        if (cellSet != null) {
+            for (CellSetAxis axis : cellSet.getAxes()) {
+                for (Hierarchy hierarchy : axis.getAxisMetaData().getHierarchies()) {
+                    for (Level level : hierarchy.getLevels()) {
+                        addCaption(captions, level.getName(), level.getCaption());
+                    }
+                }
+            }
+        }
+        return captions;
+    }
+
+    /** Two levels can share a name. A name with two captions keeps the name itself as its heading. */
+    public static void addCaption(Map<String, String> captions, String name, String caption) {
+        captions.merge(name, caption == null ? name : caption, (known, other) -> known.equals(other) ? known : name);
     }
 
     public static List<ResultInfo> extractResultInfo(String returns) {

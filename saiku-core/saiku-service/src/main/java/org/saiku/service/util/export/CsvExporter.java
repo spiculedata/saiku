@@ -144,7 +144,7 @@ public class CsvExporter {
                         } else {
                             header = "";
                         }
-                        header += enclosing + escapeCsvCell(rs.getMetaData().getColumnName(s + 1)) + enclosing;
+                        header += enclosing + escapeCsvCell(rs.getMetaData().getColumnLabel(s + 1)) + enclosing;
                     }
                     if (header != null && printHeader) {
                         header += "\r\n";
