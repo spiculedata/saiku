@@ -71,6 +71,14 @@ public class RepositoryDatasourceManager implements IDatasourceManager, Applicat
     private final Map<String, Map<String, SaikuDatasource>> tenantDatasources = new ConcurrentHashMap<>();
 
     /**
+     * Held while the descriptors on disk and {@link #tenantDatasources} change together: a save, a
+     * delete and a reload. A reload that overlapped a save used to publish a list without the
+     * datasource being saved (saiku#2744). Never held while a connection is opened or closed, which
+     * can take as long as the warehouse does.
+     */
+    private final Object datasourcesLock = new Object();
+
+    /**
      * Default workspace name when no session attribute is set (boot, scheduled
      * tasks, single-tenant deployments with {@code workspaces=false}). Mirrors
      * the legacy {@code unknown} directory the engine has always used as the
@@ -243,6 +251,78 @@ public class RepositoryDatasourceManager implements IDatasourceManager, Applicat
     }
 
     public SaikuDatasource addDatasource(SaikuDatasource datasource) throws Exception {
+        synchronized (datasourcesLock) {
+            storeDatasource(datasource);
+        }
+        connectCsvDatasource(datasource);
+        return datasource;
+    }
+
+    /**
+     * saiku#2744 / saiku#2756: write the new descriptor over the old one instead of deleting first,
+     * so the datasource is never missing on disk or in the list, and a failed save keeps the old one.
+     */
+    @Override
+    public SaikuDatasource replaceDatasource(String existingId, SaikuDatasource datasource) throws Exception {
+        List<String> replacedNames = new ArrayList<>();
+        synchronized (datasourcesLock) {
+            DataSource old = findStoredById(existingId);
+            storeDatasource(datasource);
+            if (old != null && old.getName() != null) {
+                String storedName = storedName(datasource.getName());
+                Map<String, SaikuDatasource> cache = datasourcesForCurrentWorkspace();
+                for (String name : List.of(old.getName(), decoratedName(old.getName()))) {
+                    replacedNames.add(name);
+                    // The save caches the decorated name. Any other spelling still holds the old settings.
+                    if (!name.equals(decoratedName(storedName))) {
+                        cache.remove(name);
+                    }
+                }
+                if (isStoredElsewhere(storedName, old.getPath())) {
+                    irm.deleteFile(old.getPath());
+                }
+            }
+        }
+        // The pooled connection was opened with the old settings.
+        if (connectionManager != null) {
+            replacedNames.forEach(connectionManager::removeConnection);
+        }
+        connectCsvDatasource(datasource);
+        return datasource;
+    }
+
+    private DataSource findStoredById(String id) throws RepositoryException {
+        for (DataSource data : irm.getAllDataSources()) {
+            if (id != null && id.equals(data.getId())) {
+                return data;
+            }
+        }
+        return null;
+    }
+
+    /** Is there a descriptor for {@code storedName} other than the one at {@code path}? */
+    private boolean isStoredElsewhere(String storedName, String path) throws RepositoryException {
+        for (DataSource data : irm.getAllDataSources()) {
+            if (storedName.equals(storedName(data.getName())) && !Objects.equals(path, data.getPath())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The name a datasource's descriptor file carries: NFC, without the workspace decoration. */
+    private String storedName(String name) {
+        return DatasourceNameDecoration.undecorate(normalizeNameToNfc(name), currentWorkspaceKey());
+    }
+
+    private void connectCsvDatasource(SaikuDatasource datasource) {
+        if ("true".equals(new DataSource(datasource).getCsv())) {
+            // In a workspace environment it is necessary to prefix the datasource name with the workspace name
+            connectionManager.refreshConnection(decoratedName(storedName(datasource.getName())));
+        }
+    }
+
+    private void storeDatasource(SaikuDatasource datasource) throws Exception {
         DataSource ds = new DataSource(datasource);
         // saiku#1906: defence-in-depth behind FilesystemRepositoryManager's own path-traversal
         // guard — reject the name here, at the one chokepoint every write below (csv json,
@@ -319,18 +399,6 @@ public class RepositoryDatasourceManager implements IDatasourceManager, Applicat
 
             irm.saveDataSource(ds, separator + "datasources" + separator + ds.getName() + ".sds", "fixme");
 
-            // Cache under the decorated name — the key a reload would produce (saiku#1864).
-            String name = decoratedName(ds.getName());
-
-            // Adding the connection before refreshing it
-            // Preserve the incoming type (OLAP/OSSIE) rather than hard-coding OLAP — Ossie
-            // datasources need their type carried through so the connection factory picks the
-            // right ISaikuConnection subclass.
-            SaikuDatasource sds = new SaikuDatasource(name, datasource.getType(), datasource.getProperties());
-            datasourcesForCurrentWorkspace().put(name, sds);
-
-            // In a workspace environment it is necessary to prefix the datasource name with the workspace name
-            connectionManager.refreshConnection(name);
         } else {
             irm.saveDataSource(ds, separator + "datasources" + separator + ds.getName() + ".sds", "fixme");
         }
@@ -344,8 +412,6 @@ public class RepositoryDatasourceManager implements IDatasourceManager, Applicat
         // Cache per-workspace — see datasourcesForCurrentWorkspace() for the
         // tenant-scoping rationale.
         datasourcesForCurrentWorkspace().put(name, sds);
-
-        return datasource;
     }
 
     /**
@@ -445,6 +511,26 @@ public class RepositoryDatasourceManager implements IDatasourceManager, Applicat
      */
     @Override
     public boolean removeDatasource(String datasourceId) {
+        String removed;
+        synchronized (datasourcesLock) {
+            removed = deleteStoredDatasource(datasourceId);
+        }
+        if (removed == null) {
+            return false;
+        }
+        // saiku#2533: the connection manager may still hold a live connection for
+        // the deleted datasource (credentials stay usable otherwise). Eviction is
+        // best-effort: implementations without a pool simply do nothing (default
+        // no-op), and a failure to close is logged by the implementation.
+        if (connectionManager != null) {
+            connectionManager.removeConnection(removed);
+            connectionManager.removeConnection(decoratedName(removed));
+        }
+        return true;
+    }
+
+    /** The deleted datasource's name, or null when no datasource has this id. */
+    private String deleteStoredDatasource(String datasourceId) {
         List<DataSource> ds = null;
         try {
             ds = irm.getAllDataSources();
@@ -476,20 +562,11 @@ public class RepositoryDatasourceManager implements IDatasourceManager, Applicat
                     Map<String, SaikuDatasource> cache = datasourcesForCurrentWorkspace();
                     cache.remove(data.getName());
                     cache.remove(decoratedName(data.getName()));
-
-                    // saiku#2533: the connection manager may still hold a live connection for
-                    // the deleted datasource (credentials stay usable otherwise). Eviction is
-                    // best-effort: implementations without a pool simply do nothing (default
-                    // no-op), and a failure to close is logged by the implementation.
-                    if (connectionManager != null) {
-                        connectionManager.removeConnection(data.getName());
-                        connectionManager.removeConnection(decoratedName(data.getName()));
-                    }
-                    return true;
+                    return data.getName();
                 }
             }
         }
-        return false;
+        return null;
     }
 
     public boolean removeSchema(String schemaName) {
@@ -1302,8 +1379,9 @@ public class RepositoryDatasourceManager implements IDatasourceManager, Applicat
      */
     private void loadDatasources(Properties ext) {
         String workspace = currentWorkspaceKey();
-        Map<String, SaikuDatasource> fresh = loadDatasourcesFor(workspace, ext);
-        tenantDatasources.put(workspace, fresh);
+        synchronized (datasourcesLock) {
+            tenantDatasources.put(workspace, loadDatasourcesFor(workspace, ext));
+        }
     }
 
     /**

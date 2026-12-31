@@ -15,12 +15,14 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import org.junit.Before;
 import org.junit.Test;
 import org.saiku.repository.IRepositoryObject;
 import org.saiku.repository.RepositoryFileObject;
 import org.saiku.service.datasource.DatasourceService;
 import org.saiku.service.util.DashboardSidecars;
+import org.saiku.service.util.Overlap;
 import org.saiku.service.util.StorageLimits;
 
 /**
@@ -222,5 +224,37 @@ public class DashboardHistoryServiceTest {
         } finally {
             System.clearProperty(StorageLimits.KEY_HISTORY_ENTRY_BYTES);
         }
+    }
+
+    /** saiku#2749: the same read-change-write as the comments. */
+    @Test
+    public void versions_archived_at_once_are_all_kept() throws Exception {
+        java.util.Map<String, String> store = new java.util.concurrent.ConcurrentHashMap<>();
+        DashboardHistoryService history = new DashboardHistoryService();
+        history.setDatasourceService(new org.saiku.service.datasource.DatasourceService() {
+            @Override
+            public String saveInternalFile(String path, String content, String type) {
+                store.put(path, content);
+                return "Save Okay";
+            }
+
+            @Override
+            public String getInternalFileData(String path) {
+                String read = store.getOrDefault(path, "");
+                try {
+                    Thread.sleep(5);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return read;
+            }
+        });
+        List<Callable<?>> tasks = new ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            String json = "{\"n\":" + i + "}";
+            tasks.add(() -> history.archive("dashboards/x.saikudash", json, "admin"));
+        }
+        Overlap.run(tasks);
+        assertEquals(8, history.list("dashboards/x.saikudash").size());
     }
 }

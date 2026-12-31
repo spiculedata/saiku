@@ -175,4 +175,47 @@ public class UserPreferencesResourceTest {
 
         assertEquals(413, resource.put(big).getStatus());
     }
+
+    /** saiku#2750: two tabs that each save a different key at the same moment. */
+    @Test
+    public void differentKeysSavedAtOnceAreAllKept() throws Exception {
+        Map<String, String> slow = new java.util.concurrent.ConcurrentHashMap<>();
+        resource.setDatasourceManager(
+                (org.saiku.service.datasource.IDatasourceManager) java.lang.reflect.Proxy.newProxyInstance(
+                        getClass().getClassLoader(),
+                        new Class<?>[] {org.saiku.service.datasource.IDatasourceManager.class},
+                        (proxy, method, args) -> switch (method.getName()) {
+                            case "getInternalFileData" -> {
+                                String read = slow.getOrDefault((String) args[0], "");
+                                Thread.sleep(5);
+                                yield read;
+                            }
+                            case "saveInternalFile" -> {
+                                slow.put((String) args[0], String.valueOf(args[1]));
+                                yield null;
+                            }
+                            default -> null;
+                        }));
+        java.util.concurrent.CyclicBarrier start = new java.util.concurrent.CyclicBarrier(8);
+        java.util.List<Thread> tabs = new java.util.ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            String body = "{\"key" + i + "\":true}";
+            Thread tab = new Thread(() -> {
+                loginAs("admin");
+                try {
+                    start.await();
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+                resource.put(body);
+            });
+            tabs.add(tab);
+            tab.start();
+        }
+        for (Thread tab : tabs) {
+            tab.join();
+        }
+        loginAs("admin");
+        assertEquals(8, MAPPER.readTree((String) resource.get().getEntity()).size());
+    }
 }

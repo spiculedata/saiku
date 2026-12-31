@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import org.saiku.service.datasource.DatasourceService;
+import org.saiku.service.util.KeyedLocks;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -25,8 +26,8 @@ import org.slf4j.LoggerFactory;
  * {@code DashboardHistoryService} (#947). One version per line, chronological; the most recent
  * {@link #RETENTION} are kept (prune-on-append).
  *
- * <p>Read-modify-write (no append primitive); single-node-safe, not concurrency-guarded — same
- * caveat as the dashboard history service.
+ * <p>Read-modify-write (no append primitive), under a lock per target. Safe on one node; nothing
+ * guards several nodes that share a datadir.
  */
 public class SchemaHistoryService {
 
@@ -35,6 +36,9 @@ public class SchemaHistoryService {
 
     /** Versions retained per target. */
     static final int RETENTION = 50;
+
+    /** Held from reading a target's history to writing it back. */
+    private final KeyedLocks locks = new KeyedLocks();
 
     private DatasourceService datasourceService;
 
@@ -61,13 +65,15 @@ public class SchemaHistoryService {
         v.oldYaml = oldYaml;
         v.newYaml = newYaml;
 
-        List<SchemaVersion> all = readAll(target);
-        all.add(v);
-        // Keep the most recent RETENTION (drop oldest from the front).
-        while (all.size() > RETENTION) {
-            all.remove(0);
+        synchronized (locks.forKey(historyPath(target))) {
+            List<SchemaVersion> all = readAll(target);
+            all.add(v);
+            // Keep the most recent RETENTION (drop oldest from the front).
+            while (all.size() > RETENTION) {
+                all.remove(0);
+            }
+            writeAll(target, all);
         }
-        writeAll(target, all);
         return v;
     }
 

@@ -37,6 +37,15 @@ public interface IDatasourceManager {
 
     SaikuDatasource setDatasource(SaikuDatasource datasource) throws Exception;
 
+    /**
+     * Store {@code datasource} in place of the one with id {@code existingId}. An implementation
+     * should make this one step, so the datasource is never missing in between.
+     */
+    default SaikuDatasource replaceDatasource(String existingId, SaikuDatasource datasource) throws Exception {
+        removeDatasource(existingId);
+        return addDatasource(datasource);
+    }
+
     List<SaikuDatasource> addDatasources(List<SaikuDatasource> datasources);
 
     boolean removeDatasource(String datasourceName);

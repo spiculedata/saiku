@@ -14,6 +14,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.saiku.service.datasource.DatasourceService;
 import org.saiku.service.util.DashboardSidecars;
+import org.saiku.service.util.KeyedLocks;
 import org.saiku.service.util.StorageLimits;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,14 +31,18 @@ import org.slf4j.LoggerFactory;
  * so access is governed solely by that dashboard check — not by where the
  * comments file happens to sit.
  *
- * <p>Writes are full-file read-modify-write (no append primitive exists); this
- * is single-node-safe but not concurrency-guarded — see the PR note.
+ * <p>Writes are full-file read-modify-write (no append primitive exists), under a
+ * lock per dashboard (saiku#2749). Safe on one node; nothing guards several nodes
+ * that share a datadir.
  */
 public class CommentService {
 
     private static final Logger log = LoggerFactory.getLogger(CommentService.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final Pattern MENTION = Pattern.compile("@([A-Za-z0-9._-]+)");
+
+    /** Held from reading a dashboard's comments to writing them back. */
+    private final KeyedLocks locks = new KeyedLocks();
 
     private DatasourceService datasourceService;
 
@@ -80,6 +85,12 @@ public class CommentService {
      *
      *  @throws CommentLimitExceededException when either cap is breached. */
     public Comment add(String dashboardPath, String tileId, String author, String body) {
+        synchronized (locks.forKey(dashboardPath)) {
+            return addLocked(dashboardPath, tileId, author, body);
+        }
+    }
+
+    private Comment addLocked(String dashboardPath, String tileId, String author, String body) {
         long maxBodyBytes = StorageLimits.commentBodyBytes();
         long bodyBytes = body == null ? 0 : body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
         if (bodyBytes > maxBodyBytes) {
@@ -126,6 +137,12 @@ public class CommentService {
 
     /** Soft-delete a comment. Returns false if not found. */
     public boolean softDelete(String dashboardPath, String commentId) {
+        synchronized (locks.forKey(dashboardPath)) {
+            return softDeleteLocked(dashboardPath, commentId);
+        }
+    }
+
+    private boolean softDeleteLocked(String dashboardPath, String commentId) {
         List<Comment> all = readAll(dashboardPath);
         boolean found = false;
         for (Comment c : all) {
