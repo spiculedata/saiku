@@ -1,0 +1,17 @@
+{
+  "issue": 2754,
+  "title": "Tabular XMLA requests work for a restricted role",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a role that sees part of a hierarchy, and a Tabular XMLA request",
+      "then": "the rows the role allows come back, and no others"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}
