@@ -4,7 +4,11 @@
  */
 package org.saiku.web.rest.resources.share;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
@@ -12,6 +16,7 @@ import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import java.util.List;
 import java.util.Map;
 import org.saiku.service.datasource.DatasourceService;
 import org.saiku.service.olap.ai.AiSavedQueryRequest;
@@ -58,7 +63,13 @@ import org.springframework.security.core.context.SecurityContextHolder;
 public class ShareViewResource {
 
     private static final Logger log = LoggerFactory.getLogger(ShareViewResource.class);
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final ObjectMapper MAPPER =
+            new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+
+    /** Settings the back end does not interpret but the guest's page draws with. Not the refresh
+     *  interval: the page loads each tile once. */
+    private static final List<String> DISPLAY_SETTINGS =
+            List.of("chartOptions", "conditionalFormat", "columnFormats", "sparkline");
 
     private DatasourceService datasourceService;
     private SessionService sessionService;
@@ -96,7 +107,7 @@ public class ShareViewResource {
         if (conflict != null) {
             return harden(conflict);
         }
-        Dashboard dash = loadDashboard(g);
+        JsonNode dash = loadLayout(g);
         if (dash == null) {
             return harden(Response.status(Response.Status.NOT_FOUND)
                     .entity(Map.of("status", "NOT_FOUND", "error", "Shared dashboard is no longer available"))
@@ -234,7 +245,37 @@ public class ShareViewResource {
         return null;
     }
 
+    /** The dashboard as the guest gets it: the fields the back end knows, plus the display settings. */
+    private JsonNode loadLayout(ShareGuestDetails g) {
+        String raw = readDashboard(g);
+        Dashboard dash = parseDashboard(g, raw);
+        if (dash == null) {
+            return null;
+        }
+        JsonNode layout = MAPPER.valueToTree(dash);
+        try {
+            JsonNode stored = MAPPER.readTree(raw).path("layout").path("tiles");
+            JsonNode tiles = layout.path("layout").path("tiles");
+            for (int i = 0; i < tiles.size(); i++) {
+                for (String setting : DISPLAY_SETTINGS) {
+                    if (tiles.get(i) instanceof ObjectNode tile
+                            && stored.path(i).hasNonNull(setting)) {
+                        tile.set(setting, stored.get(i).get(setting));
+                    }
+                }
+            }
+        } catch (JsonProcessingException e) {
+            return null; // cannot happen: the same text has just been parsed
+        }
+        return layout;
+    }
+
     private Dashboard loadDashboard(ShareGuestDetails g) {
+        return parseDashboard(g, readDashboard(g));
+    }
+
+    /** The stored text of the pinned dashboard, or null. */
+    private String readDashboard(ShareGuestDetails g) {
         // Defence-in-depth: re-assert the pinned path is a dashboard at the
         // trust boundary. The suffix is enforced at mint time, but the guest
         // read path must not blindly read+parse an arbitrary stored path even
@@ -245,12 +286,14 @@ public class ShareViewResource {
         }
         // Read the dashboard file as the owner — the token authorises viewing
         // exactly this one dashboard, so the owner's ACL is the right scope.
-        String raw;
         try {
-            raw = datasourceService.getFileData(g.dashboardPath, g.ownerUser, g.ownerRoles);
+            return datasourceService.getFileData(g.dashboardPath, g.ownerUser, g.ownerRoles);
         } catch (RuntimeException e) {
             return null;
         }
+    }
+
+    private static Dashboard parseDashboard(ShareGuestDetails g, String raw) {
         if (raw == null || raw.isEmpty()) {
             return null;
         }

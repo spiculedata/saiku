@@ -601,4 +601,22 @@ public class FilesystemRepositoryManagerAclSidecarTest {
                     1 + 4 * (round + 1), readAcl(new File(shared, "acl.json")).size());
         }
     }
+
+    /** The change is answered as done only when it was stored. */
+    @Test
+    public void a_permission_change_that_cannot_be_stored_is_an_error() throws Exception {
+        seedSkeleton();
+        File shared = sharedFolderForBob();
+        Files.write(new File(shared, "f.txt").toPath(), "x".getBytes(StandardCharsets.UTF_8));
+        File sidecar = new File(shared, "acl.json");
+        Files.delete(sidecar.toPath());
+        // A folder in the place of the file: it cannot be written, whoever runs the test.
+        assertTrue(new File(sidecar, "in-the-way").mkdirs());
+        try {
+            makePrivate("/homes/admin/shared/f.txt");
+            org.junit.Assert.fail("the change was not stored");
+        } catch (org.saiku.repository.RepositoryException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("permissions"));
+        }
+    }
 }

@@ -687,4 +687,78 @@ public class EmbedTokenResourceTest {
             return new Result(pii, pii ? List.of("test-cube") : List.of(), false);
         }
     }
+
+    /** The guest filter refuses a token whose owner is not an enabled account, so making one is refused too. */
+    @Test
+    public void an_owner_without_an_account_cannot_make_a_token_that_would_never_open() {
+        session.username = "ann";
+        ds.allow("/q.saikudash");
+        EmbedTokenResource.MintRequest req = new EmbedTokenResource.MintRequest();
+        req.resourceKind = "dashboard";
+        req.resourcePath = "/q.saikudash";
+
+        resource.setOwnerResolver(username -> org.saiku.web.schedule.OwnerIdentity.absent());
+        Response refused = resource.mint(req);
+        assertEquals(409, refused.getStatus());
+        assertTrue(
+                refused.getEntity().toString(), refused.getEntity().toString().contains("user list"));
+
+        resource.setOwnerResolver(username -> org.saiku.web.schedule.OwnerIdentity.present(List.of("ROLE_USER")));
+        assertEquals(200, resource.mint(req).getStatus());
+    }
+
+    @Test
+    public void a_path_without_its_leading_slash_names_the_same_file() {
+        session.username = "admin";
+        ds.allow("/homes/admin/q.saiku");
+        for (String path : List.of("homes/admin/q.saiku", "/homes/admin/q.saiku")) {
+            EmbedTokenResource.MintRequest req = new EmbedTokenResource.MintRequest();
+            req.resourceKind = "query";
+            req.resourcePath = path;
+            Response minted = resource.mint(req);
+            assertEquals(200, minted.getStatus());
+            String token = (String) ((Map<?, ?>) minted.getEntity()).get("token");
+            assertEquals("/homes/admin/q.saiku", tokenStore.load(token).resourcePath);
+
+            EmbedTokenResource.GrantRequest grant = new EmbedTokenResource.GrantRequest();
+            grant.resourceKind = "query";
+            grant.resourcePath = path;
+            assertEquals(200, resource.grantPublic(grant).getStatus());
+            assertTrue(publicRegistry.isPublic("query", "/homes/admin/q.saiku"));
+            assertEquals(200, resource.revokePublic("query", path).getStatus());
+            assertFalse(publicRegistry.isPublic("query", "/homes/admin/q.saiku"));
+        }
+    }
+
+    @Test
+    public void a_public_grant_stored_without_the_slash_can_still_be_revoked() {
+        session.username = "admin";
+        publicRegistry.grant("query", "homes/admin/old.saiku", "admin", List.of("ROLE_USER"), null);
+        assertEquals(
+                200, resource.revokePublic("query", "homes/admin/old.saiku").getStatus());
+        assertFalse(publicRegistry.isPublic("query", "homes/admin/old.saiku"));
+    }
+
+    /** A plain Basic request has a logged-in principal but no Saiku session. */
+    @Test
+    public void a_token_made_without_a_saiku_session_still_has_its_owner() {
+        session.username = "admin";
+        ds.allow("/q.saikudash");
+        org.saiku.web.rest.resources.RoleTestSupport.authenticate("admin", List.of("ROLE_USER"));
+        resource.setSessionService(new SessionService() {
+            @Override
+            public Map<String, Object> getAllSessionObjects() {
+                return Map.of();
+            }
+        });
+        EmbedTokenResource.MintRequest req = new EmbedTokenResource.MintRequest();
+        req.resourceKind = "dashboard";
+        req.resourcePath = "/q.saikudash";
+
+        Response minted = resource.mint(req);
+
+        assertEquals(200, minted.getStatus());
+        String token = (String) ((Map<?, ?>) minted.getEntity()).get("token");
+        assertEquals("admin", tokenStore.load(token).createdBy);
+    }
 }

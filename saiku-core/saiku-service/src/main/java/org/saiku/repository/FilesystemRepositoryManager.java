@@ -1383,7 +1383,11 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
                     // enforced. The constructor pre-loaded sibling entries, so this
                     // merges instead of clobbering them (#940).
                     acl2.addEntry(node.getPath(), ae);
-                    acl2.serialize(node);
+                    try {
+                        acl2.store(node);
+                    } catch (IOException e) {
+                        throw new RepositoryException("Could not store the permissions of " + object, e);
+                    }
                 }
             }
         }

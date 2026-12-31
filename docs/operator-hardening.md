@@ -374,6 +374,13 @@ failure is logged at **ERROR** on `org.saiku.service.user.UserService` with the 
 last answer stays cached for the usual ~2s window. Watch for that line — repeated ERRORs mean
 revocation is not being enforced and the store needs attention.
 
+### Share links and embeds need an account in the user list
+
+A share link, embed token or public embed runs with the current roles of the person who made it. Saiku looks
+that person up in the H2 user store each time the link is opened, and refuses the link when they are missing
+or disabled. Someone who exists only in `users.properties` or an external directory is therefore refused with
+`409 NO_ACCOUNT` when they try to make one. Add an account with the same username in the admin console first.
+
 ### Scope, re-enabling and audit
 
 - **Roles covered.** Only the *admin* role is reconciled: removing `ROLE_ADMIN` from the row strips admin

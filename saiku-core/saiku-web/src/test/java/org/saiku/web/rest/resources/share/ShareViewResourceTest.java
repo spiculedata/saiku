@@ -199,4 +199,31 @@ public class ShareViewResourceTest {
         asGuest("d1.saikudash");
         assertEquals(404, resource.tileQuery("t1").getStatus());
     }
+
+    @Test
+    public void settings_the_back_end_does_not_know_never_hide_the_dashboard() throws Exception {
+        asGuest("d1.saikudash");
+        datasources.fileData =
+                """
+                {"id": "d1", "name": "Board", "someday": 1, "layout": {"cols": 12, "tiles": [
+                  {"id": "t0", "type": "text", "text": "plain"},
+                  {"id": "t1", "type": "text", "text": "hi", "refreshInterval": 60, "someday": {"a": 1},
+                   "chartOptions": {"legend": false}, "conditionalFormat": [{"op": "gt"}]}]}}
+                """;
+
+        Response response = resource.dashboard();
+
+        assertEquals(200, response.getStatus());
+        com.fasterxml.jackson.databind.JsonNode tiles =
+                MAPPER.valueToTree(response.getEntity()).path("layout").path("tiles");
+        assertEquals("plain", tiles.path(0).path("text").asText());
+        assertEquals(false, tiles.path(0).has("chartOptions"));
+        assertEquals("{\"legend\":false}", tiles.path(1).path("chartOptions").toString());
+        assertEquals(
+                "[{\"op\":\"gt\"}]", tiles.path(1).path("conditionalFormat").toString());
+        assertEquals(
+                "only known display settings are passed on",
+                false,
+                tiles.path(1).has("someday"));
+    }
 }

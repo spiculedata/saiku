@@ -21,7 +21,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
+import org.saiku.service.util.KeyedLocks;
 import org.saiku.service.util.security.Usernames;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -58,6 +60,9 @@ public class ShareTokenStore {
 
     /** In-memory fallback for test/no-home runs. */
     private final Map<String, ShareToken> memory = new ConcurrentHashMap<>();
+
+    /** One lock per token. A change reads the whole record and writes it back, so changes must not overlap. */
+    private final KeyedLocks locks = new KeyedLocks();
 
     public ShareTokenStore() {
         this(System.getProperty("saiku.home"));
@@ -126,21 +131,18 @@ public class ShareTokenStore {
      *  read path to bind a legacy unbound record on first use. No-op when the
      *  id is unknown. */
     public void bindContentSha256(String id, String sha256Hex) {
-        ShareToken t = load(id);
-        if (t == null) {
-            return;
-        }
-        t.contentSha256 = sha256Hex;
-        t.contentChangedByOther = false;
-        persist(t);
+        change(id, t -> {
+            t.contentSha256 = sha256Hex;
+            t.contentChangedByOther = false;
+        });
     }
 
     public void bindReferences(String id, Map<String, String> hashes) {
-        ShareToken t = load(id);
-        if (t != null && t.referenceSha256 == null) {
-            t.referenceSha256 = new HashMap<>(hashes);
-            persist(t);
-        }
+        change(id, t -> {
+            if (t.referenceSha256 == null) {
+                t.referenceSha256 = new HashMap<>(hashes);
+            }
+        });
     }
 
     /** saiku#2536 — repository save hook (called by
@@ -170,41 +172,66 @@ public class ShareTokenStore {
             if (!primary && !referenced) {
                 continue;
             }
-            boolean owner = Usernames.sameUser(writer, t.createdBy);
-            if (primary && owner) {
-                t.contentSha256 = newSha256Hex;
-                t.contentChangedByOther = false;
-                if (content != null && t.dashboardPath.endsWith(".saikudash")) {
-                    t.referenceSha256 = ContentBinding.refreshReferenceHashes(
-                            "dashboard", content, t.referenceSha256, reference -> readReference.apply(reference, t));
-                    if (t.referencesChangedByOther != null) {
-                        t.referencesChangedByOther.retainAll(t.referenceSha256.keySet());
-                    }
-                }
-            } else if (primary) {
-                t.contentChangedByOther = true;
-                log.warn(
-                        "Shared content {} was written by '{}' but its share link was minted by '{}' —"
-                                + " the link is refused until re-minted (saiku#2536)",
-                        path,
-                        writer,
-                        t.createdBy);
-            }
-            if (referenced) {
-                if (owner) {
-                    t.referenceSha256 = new HashMap<>(t.referenceSha256);
-                    t.referenceSha256.put(normalized, newSha256Hex);
-                    if (t.referencesChangedByOther != null) {
-                        t.referencesChangedByOther.remove(normalized);
-                    }
-                } else {
-                    if (t.referencesChangedByOther == null) {
-                        t.referencesChangedByOther = new HashSet<>();
-                    }
-                    t.referencesChangedByOther.add(normalized);
+            change(t.token, fresh -> applySave(fresh, normalized, path, newSha256Hex, writer, content, readReference));
+        }
+    }
+
+    private static void applySave(
+            ShareToken t,
+            String normalized,
+            String path,
+            String newSha256Hex,
+            String writer,
+            String content,
+            BiFunction<String, ShareToken, String> readReference) {
+        boolean primary = normalized.equals(ContentBinding.normalizePath(t.dashboardPath));
+        boolean referenced = t.referenceSha256 != null && t.referenceSha256.containsKey(normalized);
+        boolean owner = Usernames.sameUser(writer, t.createdBy);
+        if (primary && owner) {
+            t.contentSha256 = newSha256Hex;
+            t.contentChangedByOther = false;
+            if (content != null && t.dashboardPath.endsWith(".saikudash")) {
+                t.referenceSha256 = ContentBinding.refreshReferenceHashes(
+                        "dashboard", content, t.referenceSha256, reference -> readReference.apply(reference, t));
+                if (t.referencesChangedByOther != null) {
+                    t.referencesChangedByOther.retainAll(t.referenceSha256.keySet());
                 }
             }
+        } else if (primary) {
+            t.contentChangedByOther = true;
+            log.warn(
+                    "Shared content {} was written by '{}' but its share link was minted by '{}' —"
+                            + " the link is refused until re-minted (saiku#2536)",
+                    path,
+                    writer,
+                    t.createdBy);
+        }
+        if (referenced) {
+            if (owner) {
+                t.referenceSha256 = new HashMap<>(t.referenceSha256);
+                t.referenceSha256.put(normalized, newSha256Hex);
+                if (t.referencesChangedByOther != null) {
+                    t.referencesChangedByOther.remove(normalized);
+                }
+            } else {
+                if (t.referencesChangedByOther == null) {
+                    t.referencesChangedByOther = new HashSet<>();
+                }
+                t.referencesChangedByOther.add(normalized);
+            }
+        }
+    }
+
+    /** Apply {@code edit} to the current record and store it. False if the id is unknown. */
+    private boolean change(String id, Consumer<ShareToken> edit) {
+        synchronized (locks.forKey(id)) {
+            ShareToken t = load(id);
+            if (t == null) {
+                return false;
+            }
+            edit.accept(t);
             persist(t);
+            return true;
         }
     }
 
@@ -221,16 +248,17 @@ public class ShareTokenStore {
             boolean primary = normalized.equals(ContentBinding.normalizePath(t.dashboardPath));
             boolean referenced = t.referenceSha256 != null && t.referenceSha256.containsKey(normalized);
             if (primary || referenced) {
-                if (primary) {
-                    t.contentChangedByOther = true;
-                }
-                if (referenced) {
-                    if (t.referencesChangedByOther == null) {
-                        t.referencesChangedByOther = new HashSet<>();
+                change(t.token, fresh -> {
+                    if (primary) {
+                        fresh.contentChangedByOther = true;
                     }
-                    t.referencesChangedByOther.add(normalized);
-                }
-                persist(t);
+                    if (referenced) {
+                        if (fresh.referencesChangedByOther == null) {
+                            fresh.referencesChangedByOther = new HashSet<>();
+                        }
+                        fresh.referencesChangedByOther.add(normalized);
+                    }
+                });
             }
         }
     }
@@ -290,13 +318,7 @@ public class ShareTokenStore {
 
     /** Soft-revoke a token. Returns false if the id is unknown. Idempotent. */
     public boolean revoke(String id) {
-        ShareToken t = load(id);
-        if (t == null) {
-            return false;
-        }
-        t.revoked = true;
-        persist(t);
-        return true;
+        return change(id, t -> t.revoked = true);
     }
 
     /* --------------------------- internals --------------------------- */

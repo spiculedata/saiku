@@ -898,7 +898,7 @@ public class RepositoryDatasourceManager implements IDatasourceManager, Applicat
         try {
             irm.setACL(object, acl, username, roles);
         } catch (RepositoryException e) {
-            log.error("Set ACL Failed", e);
+            throw new SaikuServiceException("Could not set the permissions of " + object, e);
         }
     }
 

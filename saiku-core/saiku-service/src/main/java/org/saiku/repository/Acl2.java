@@ -19,6 +19,7 @@ package org.saiku.repository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -243,15 +244,19 @@ class Acl2 {
 
     public void serialize(File n) {
         try {
-            File home = aclHome(n);
-            if (home == null) {
-                home = n;
-            }
-            File f = new File(home, "acl.json");
-            AtomicFiles.write(f.toPath(), new ObjectMapper().writeValueAsString(acl));
+            store(n);
         } catch (Exception e) {
-            LOG.info("Error while writing ACL files at path: " + n.getPath(), e.getCause());
+            LOG.error("Error while writing ACL files at path: " + n.getPath(), e);
         }
+    }
+
+    /** Like {@link #serialize}, for a caller that has to know whether the entries were stored. */
+    void store(File n) throws IOException {
+        File home = aclHome(n);
+        if (home == null) {
+            home = n;
+        }
+        AtomicFiles.write(new File(home, "acl.json").toPath(), new ObjectMapper().writeValueAsString(acl));
     }
 
     public boolean canWrite(File node, String user, List<String> roles) {

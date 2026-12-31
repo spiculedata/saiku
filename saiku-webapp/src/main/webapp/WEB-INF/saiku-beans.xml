@@ -1344,6 +1344,7 @@
 
     <bean id="shareTokenResource"
           class="org.saiku.web.rest.resources.share.ShareTokenResource">
+        <property name="ownerResolver" ref="ownerIdentityResolver"/>
         <property name="store" ref="shareTokenStore"/>
         <property name="datasourceService" ref="datasourceServiceBean"/>
         <property name="sessionService" ref="sessionService"/>
@@ -1447,6 +1448,7 @@
 
     <bean id="embedTokenResource"
           class="org.saiku.web.rest.resources.embed.EmbedTokenResource">
+        <property name="ownerResolver" ref="ownerIdentityResolver"/>
         <property name="tokenStore" ref="embedTokenStore"/>
         <property name="publicRegistry" ref="embedPublicRegistry"/>
         <property name="datasourceService" ref="datasourceServiceBean"/>
