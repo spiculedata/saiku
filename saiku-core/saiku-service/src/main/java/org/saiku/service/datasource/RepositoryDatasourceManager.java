@@ -511,11 +511,11 @@ public class RepositoryDatasourceManager implements IDatasourceManager, Applicat
      */
     @Override
     public boolean removeDatasource(String datasourceId) {
-        String removed;
+        DataSource data;
         synchronized (datasourcesLock) {
-            removed = deleteStoredDatasource(datasourceId);
+            data = deleteStoredDatasource(datasourceId);
         }
-        if (removed == null) {
+        if (data == null) {
             return false;
         }
         // saiku#2533: the connection manager may still hold a live connection for
@@ -523,14 +523,14 @@ public class RepositoryDatasourceManager implements IDatasourceManager, Applicat
         // best-effort: implementations without a pool simply do nothing (default
         // no-op), and a failure to close is logged by the implementation.
         if (connectionManager != null) {
-            connectionManager.removeConnection(removed);
-            connectionManager.removeConnection(decoratedName(removed));
+            connectionManager.removeConnection(data.getName());
+            connectionManager.removeConnection(decoratedName(data.getName()));
         }
         return true;
     }
 
-    /** The deleted datasource's name, or null when no datasource has this id. */
-    private String deleteStoredDatasource(String datasourceId) {
+    /** The deleted datasource, or null when no datasource has this id. */
+    private DataSource deleteStoredDatasource(String datasourceId) {
         List<DataSource> ds = null;
         try {
             ds = irm.getAllDataSources();
@@ -562,7 +562,7 @@ public class RepositoryDatasourceManager implements IDatasourceManager, Applicat
                     Map<String, SaikuDatasource> cache = datasourcesForCurrentWorkspace();
                     cache.remove(data.getName());
                     cache.remove(decoratedName(data.getName()));
-                    return data.getName();
+                    return data;
                 }
             }
         }

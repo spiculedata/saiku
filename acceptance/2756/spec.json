@@ -1,0 +1,17 @@
+{
+  "issue": 2756,
+  "title": "Two saves of one datasource at the same moment both succeed",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "two saves of one datasource at once",
+      "then": "neither fails, and one descriptor remains"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

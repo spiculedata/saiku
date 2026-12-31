@@ -33,6 +33,8 @@ public class UserPreferencesResourceTest {
 
     @Before
     public void setUp() {
+        // Another test class can leave its login on this thread.
+        SecurityContextHolder.clearContext();
         store.clear();
         resource = new UserPreferencesResource();
         resource.setDatasourceManager(stubManager());
