@@ -1,0 +1,17 @@
+{
+  "issue": 2751,
+  "title": "Logging out in one browser leaves the user's other logins working",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "two logins of one user, and one logs out or times out",
+      "then": "the other still has its username and credential"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

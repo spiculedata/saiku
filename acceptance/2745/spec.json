@@ -1,0 +1,22 @@
+{
+  "issue": 2745,
+  "title": "Identical queries sent at the same moment all succeed",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "identical queries with a calculated measure sent at once",
+      "then": "all return 200 with the same figures"
+    },
+    {
+      "id": "C2",
+      "given": "one shared result formatted from several threads",
+      "then": "one thread at a time reads it"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

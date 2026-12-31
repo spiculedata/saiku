@@ -21,8 +21,10 @@ import jakarta.servlet.http.HttpSession;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
@@ -68,6 +70,12 @@ public class SessionService implements ISessionService, AccountStatusFilter.Sess
      * HTTP session ends ({@link #httpSessionDestroyed(String)}).
      */
     private final Map<Object, char[]> passthroughSecrets = new ConcurrentHashMap<>();
+
+    /**
+     * The HTTP sessions each principal is logged in with (saiku#2751). The record and the credential
+     * above are shared by all of them, so they go when the last one ends. Guarded by itself.
+     */
+    private final Map<Object, Set<String>> logins = new HashMap<>();
 
     /** Operator switch: {@code -Dsaiku.passthrough.retainCredential=false} never keeps the password (no pass-through datasources). */
     static final String RETAIN_CREDENTIAL_PROPERTY = "saiku.passthrough.retainCredential";
@@ -148,7 +156,7 @@ public class SessionService implements ISessionService, AccountStatusFilter.Sess
                 // authenticate()'s saveContext has already materialised it; for a
                 // manager-less anonymous login this is the first touch.)
                 HttpSession session = ((HttpServletRequest) req).getSession(true);
-                session.getId();
+                String previousId = session.getId();
                 try {
                     req.changeSessionId();
                 } catch (IllegalStateException noSession) {
@@ -157,6 +165,10 @@ public class SessionService implements ISessionService, AccountStatusFilter.Sess
                     log.debug("Session id rotation skipped: no active session", noSession);
                 }
                 createSession(auth, username, password);
+                if (previousId != null && !previousId.equals(session.getId())) {
+                    // This browser was already logged in, and its earlier login ends here.
+                    httpSessionDestroyed(previousId);
+                }
                 Map<String, Object> created = sessionHolder.get(p);
                 return created == null ? null : withoutSecrets(created);
             } else {
@@ -180,9 +192,12 @@ public class SessionService implements ISessionService, AccountStatusFilter.Sess
         boolean isAnonOk = (!isAnonymous || (isAnonymous && anonymous));
 
         if (isAnonOk && auth.isAuthenticated() && p != null) {
-            rememberPassthroughSecret(p, isAnonymous ? null : password);
-        }
-        if (isAnonOk && auth.isAuthenticated() && p != null && !sessionHolder.containsKey(p)) {
+            Map<String, Object> existing = rememberLogin(p, isAnonymous ? null : password);
+            if (existing != null) {
+                // Every HTTP session carries its own copy, so it can outlive the login that made it.
+                persistSessionMap(existing);
+                return;
+            }
             Map<String, Object> session = new HashMap<>();
 
             if (isAnonymous) {
@@ -309,8 +324,11 @@ public class SessionService implements ISessionService, AccountStatusFilter.Sess
             return null;
         }
 
-        Map<String, Object> raced = sessionHolder.putIfAbsent(principal, restored);
-        return raced != null ? raced : restored;
+        synchronized (logins) {
+            logins.computeIfAbsent(principal, k -> new HashSet<>()).add(httpSession.getId());
+            Map<String, Object> raced = sessionHolder.putIfAbsent(principal, restored);
+            return raced != null ? raced : restored;
+        }
     }
 
     /** @return the current request's {@link HttpSession}, or {@code null} outside a request */
@@ -341,7 +359,8 @@ public class SessionService implements ISessionService, AccountStatusFilter.Sess
         if (SecurityContextHolder.getContext() != null
                 && SecurityContextHolder.getContext().getAuthentication() != null) {
             Object p = SecurityContextHolder.getContext().getAuthentication().getPrincipal();
-            forgetPrincipal(p);
+            HttpSession ending = req.getSession(false);
+            endLogin(p, ending == null ? null : ending.getId());
         }
 
         SecurityContextHolder.getContext().setAuthentication(null);
@@ -479,9 +498,36 @@ public class SessionService implements ISessionService, AccountStatusFilter.Sess
         }
     }
 
+    /** The principal's record from another login that is still active, or null. */
+    private Map<String, Object> rememberLogin(Object principal, String password) {
+        synchronized (logins) {
+            logins.computeIfAbsent(principal, k -> new HashSet<>())
+                    .add(RequestContextHolder.currentRequestAttributes().getSessionId());
+            rememberPassthroughSecret(principal, password);
+            return sessionHolder.get(principal);
+        }
+    }
+
+    /** One login ended. The record and the credential stay while the principal has another. */
+    private void endLogin(Object principal, String httpSessionId) {
+        synchronized (logins) {
+            Set<String> active = logins.get(principal);
+            if (active != null) {
+                active.remove(httpSessionId);
+                if (!active.isEmpty()) {
+                    return;
+                }
+            }
+            forgetPrincipal(principal);
+        }
+    }
+
     private void forgetPrincipal(Object principal) {
-        sessionHolder.remove(principal);
-        wipe(passthroughSecrets.remove(principal));
+        synchronized (logins) {
+            logins.remove(principal);
+            sessionHolder.remove(principal);
+            wipe(passthroughSecrets.remove(principal));
+        }
     }
 
     private static void wipe(char[] secret) {
@@ -494,10 +540,14 @@ public class SessionService implements ISessionService, AccountStatusFilter.Sess
      */
     public void httpSessionDestroyed(String httpSessionId) {
         if (httpSessionId == null) return;
-        for (Map.Entry<Object, Map<String, Object>> e : sessionHolder.entrySet()) {
-            if (httpSessionId.equals(e.getValue().get("authid"))) {
-                forgetPrincipal(e.getKey());
-            }
+        List<Object> principals = new ArrayList<>();
+        synchronized (logins) {
+            logins.forEach((principal, ids) -> {
+                if (ids.contains(httpSessionId)) principals.add(principal);
+            });
+        }
+        for (Object principal : principals) {
+            endLogin(principal, httpSessionId);
         }
     }
 

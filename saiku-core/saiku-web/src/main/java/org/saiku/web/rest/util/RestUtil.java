@@ -186,24 +186,17 @@ public class RestUtil {
         Integer height = 0;
         ResultSetHelper rsch = new ResultSetHelper();
         ArrayList<Cell[]> rows = new ArrayList<>();
-        AbstractBaseCell[][] cellHeaders = drillthrough.getCellHeaders();
         String[] simpleHeaders = drillthrough.getSimpleHeaders();
         ResultSet rs = drillthrough.getResultSet();
         Integer width = 0;
 
         try {
             width = rs.getMetaData().getColumnCount();
-            if (cellHeaders != null) {
-                for (AbstractBaseCell headerRow[] : cellHeaders) {
-                    rows.add(convert(headerRow, Cell.Type.COLUMN_HEADER));
-                }
-            } else {
-                Cell[] headerRow = new Cell[width];
-                for (int s = 0; s < width; s++) {
-                    headerRow[s] = new Cell(simpleHeaders[s], Cell.Type.COLUMN_HEADER);
-                }
-                rows.add(headerRow);
+            Cell[] headerRow = new Cell[width];
+            for (int s = 0; s < width; s++) {
+                headerRow[s] = new Cell(simpleHeaders[s], Cell.Type.COLUMN_HEADER);
             }
+            rows.add(headerRow);
             while (rs.next()) {
                 Cell[] row = new Cell[width];
                 for (int i = 0; i < width; i++) {

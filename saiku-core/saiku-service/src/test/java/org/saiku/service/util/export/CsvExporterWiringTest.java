@@ -100,7 +100,7 @@ public class CsvExporterWiringTest {
                     switch (method.getName()) {
                         case "getColumnCount":
                             return 1;
-                        case "getColumnName":
+                        case "getColumnLabel":
                             return columnName;
                         case "getColumnType":
                             return Types.VARCHAR;
