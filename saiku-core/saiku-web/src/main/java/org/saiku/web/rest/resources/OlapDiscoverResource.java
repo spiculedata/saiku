@@ -36,6 +36,7 @@ import org.saiku.service.olap.OlapDiscoverService;
 import org.saiku.service.ossie.OssieDiscoverService;
 import org.saiku.service.ossie.OssieModelDto;
 import org.saiku.service.ossie.OssieRoleContext;
+import org.saiku.service.util.exception.SaikuAccessDeniedException;
 import org.saiku.web.rest.util.SessionRoles;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -110,9 +111,13 @@ public class OlapDiscoverResource implements Serializable {
             return Response.status(Response.Status.NOT_FOUND)
                     .entity(e.getMessage())
                     .build();
+        } catch (SaikuAccessDeniedException e) {
+            throw e; // 403, by GenericExceptionMapper
         } catch (Exception e) {
             log.error("Failed to resolve Ossie model for connection " + connectionName, e);
-            return Response.serverError().entity(e.getMessage()).build();
+            return Response.serverError()
+                    .entity("The Ossie model is not available")
+                    .build();
         }
     }
 

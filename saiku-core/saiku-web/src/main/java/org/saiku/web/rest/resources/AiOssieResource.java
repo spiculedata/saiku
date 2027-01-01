@@ -22,8 +22,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import org.saiku.datasources.connection.ISaikuConnection;
-import org.saiku.datasources.connection.SaikuOssieConnection;
-import org.saiku.datasources.datasource.SaikuDatasource;
 import org.saiku.olap.dto.SaikuConnection;
 import org.saiku.olap.dto.resultset.AbstractBaseCell;
 import org.saiku.olap.dto.resultset.CellDataSet;
@@ -31,7 +29,6 @@ import org.saiku.olap.dto.resultset.DataCell;
 import org.saiku.olap.dto.resultset.MemberCell;
 import org.saiku.olap.query2.OssieQueryModel;
 import org.saiku.olap.query2.ThinQuery;
-import org.saiku.service.datasource.IDatasourceManager;
 import org.saiku.service.olap.OlapDiscoverService;
 import org.saiku.service.olap.ai.KAnonymityFilter;
 import org.saiku.service.ossie.OssieDiscoverService;
@@ -45,6 +42,7 @@ import org.saiku.service.ossie.ai.OssieAiSchemaProjector;
 import org.saiku.service.ossie.ai.OssieAiValidationException;
 import org.saiku.service.ossie.ai.OssieAiValidator;
 import org.saiku.service.ossie.ai.OssieAsyncQueryService;
+import org.saiku.service.util.exception.SaikuAccessDeniedException;
 import org.saiku.web.rest.util.SessionRoles;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -81,7 +79,6 @@ public class AiOssieResource {
     private OssieQueryService ossieQueryService;
     private org.saiku.service.ossie.OssieGraphService ossieGraphService;
     private OlapDiscoverService olapDiscoverService;
-    private IDatasourceManager datasourceManager;
     private OssieAsyncQueryService asyncQueryService;
     /**
      * Optional k-anonymity filter. When set + enabled, records-format responses suppress metric
@@ -112,10 +109,6 @@ public class AiOssieResource {
 
     public void setOlapDiscoverService(OlapDiscoverService s) {
         this.olapDiscoverService = s;
-    }
-
-    public void setDatasourceManager(IDatasourceManager m) {
-        this.datasourceManager = m;
     }
 
     public void setAsyncQueryService(OssieAsyncQueryService s) {
@@ -267,7 +260,7 @@ public class AiOssieResource {
                 Map<String, Object> summary = new LinkedHashMap<>();
                 summary.put("connectionName", c.getName());
                 try {
-                    OssieModelDto model = ossieDiscoverService.getModel(c.getName());
+                    OssieModelDto model = visibleModel(c.getName());
                     summary.put("modelName", model.getName());
                     summary.put("description", model.getDescription());
                     // Fact dataset — first dataset whose name starts with fact_, else first
@@ -454,7 +447,7 @@ public class AiOssieResource {
             return error("Ossie discover not wired");
         }
         try {
-            OssieModelDto semantic = ossieDiscoverService.getModel(connectionName);
+            OssieModelDto semantic = visibleModel(connectionName);
             if (semantic.getName() == null || !semantic.getName().equalsIgnoreCase(modelName)) {
                 return badRequest(
                         "model",
@@ -464,7 +457,6 @@ public class AiOssieResource {
             // saiku#1393 — strip fields/metrics the caller's roles deny before the agent-facing
             // schema is built, same as the workbench discover endpoint.
             Set<String> callerRoles = Set.copyOf(SessionRoles.currentRoles());
-            semantic = OssieRoleContext.filterHidden(semantic, callerRoles);
             // #1404 — ?refresh=true drops the projector's cached samples for this model so the
             // next fetch re-runs the SELECT DISTINCTs against the warehouse.
             if (Boolean.TRUE.equals(refresh)) {
@@ -476,8 +468,7 @@ public class AiOssieResource {
         } catch (IllegalArgumentException e) {
             return badRequest("connection", e.getMessage(), List.of());
         } catch (Exception e) {
-            log.error("Ossie schema fetch failed for {}/{}", connectionName, modelName, e);
-            return error("schema fetch failed");
+            return serverError("schema fetch", e);
         }
     }
 
@@ -512,8 +503,7 @@ public class AiOssieResource {
             // saiku#2526 — resolve the caller's role-filtered view first, same as /schema: the
             // ontology block itself carries concept/relationship metadata with no physical
             // columns, but this surface must never become a side door to the unfiltered model.
-            OssieModelDto semantic = OssieRoleContext.filterHidden(
-                    ossieDiscoverService.getModel(connectionName), Set.copyOf(SessionRoles.currentRoles()));
+            OssieModelDto semantic = visibleModel(connectionName);
             if (semantic.getName() == null || !semantic.getName().equalsIgnoreCase(modelName)) {
                 return badRequest(
                         "model",
@@ -529,8 +519,7 @@ public class AiOssieResource {
         } catch (IllegalArgumentException e) {
             return badRequest("connection", e.getMessage(), List.of());
         } catch (Exception e) {
-            log.error("Ossie ontology fetch failed for {}/{}", connectionName, modelName, e);
-            return error("ontology fetch failed");
+            return serverError("ontology fetch", e);
         }
     }
 
@@ -560,8 +549,7 @@ public class AiOssieResource {
             return error("Ossie discover not wired");
         }
         try {
-            OssieModelDto semantic = ossieDiscoverService.getModel(connectionName);
-            semantic = OssieRoleContext.filterHidden(semantic, Set.copyOf(SessionRoles.currentRoles()));
+            OssieModelDto semantic = visibleModel(connectionName);
             org.saiku.service.export.semantic.SemanticExportResult result =
                     semanticExportService.export(semantic, tool);
             return Response.ok(result.getContent())
@@ -599,6 +587,7 @@ public class AiOssieResource {
             // saiku#2540: the audit entry for this call carries the model.
             auditEnrichModel(req.getConnection(), req.getModel());
         }
+        checkRawRows(req);
         try {
             if (req == null) {
                 return badRequest("body", "request body required", List.of());
@@ -606,7 +595,7 @@ public class AiOssieResource {
             if (req.getConnection() == null || req.getConnection().isBlank()) {
                 return badRequest("connection", "connection is required", List.of());
             }
-            OssieModelDto semantic = ossieDiscoverService.getModel(req.getConnection());
+            OssieModelDto semantic = visibleModel(req.getConnection());
             if (req.getModel() == null || req.getModel().isBlank()) {
                 req.setModel(semantic.getName());
             } else if (!req.getModel().equalsIgnoreCase(semantic.getName())) {
@@ -761,12 +750,11 @@ public class AiOssieResource {
             }
         }
         try {
-            OssieModelDto semantic = ossieDiscoverService.getModel(connection);
+            OssieModelDto semantic = visibleModel(connection);
             if (modelName == null || modelName.isBlank()) modelName = semantic.getName();
             // saiku#2324 — same role scoping as GET /schema: denied fields (and their sample
             // values) must not reach the LLM prompt, and samples honour the row predicates.
             Set<String> callerRoles = Set.copyOf(SessionRoles.currentRoles());
-            semantic = OssieRoleContext.filterHidden(semantic, callerRoles);
             OssieAiSchema schema =
                     projector.project(connection, semantic, openWarehouseConnection(connection), callerRoles);
 
@@ -793,6 +781,7 @@ public class AiOssieResource {
                         .build();
             }
             OssieAiQueryRequest req = ar.request();
+            checkRawRows(req);
             long t0 = System.currentTimeMillis();
             OssieAiQueryResponse resp = runInternalQuery(req, t0);
             Map<String, Object> wrapped = new LinkedHashMap<>();
@@ -807,12 +796,13 @@ public class AiOssieResource {
             return Response.ok(wrapped).type(MediaType.APPLICATION_JSON).build();
         } catch (OssieAiValidationException e) {
             return badRequest(e.getField(), e.getMessage(), e.getAvailable());
+        } catch (org.saiku.service.olap.ai.AiPolicyViolation e) {
+            throw e;
         } catch (Exception e) {
             // saiku#1920: JDBC/warehouse exception text names the driver, the URL, the
             // schema and sometimes the failing SQL — none of which belongs in a client
             // response. Log it in full, return a generic reason.
-            log.error("Ossie AI ask failed", e);
-            return error("ask failed");
+            return serverError("ask", e);
         }
     }
 
@@ -850,6 +840,7 @@ public class AiOssieResource {
     public Response detectAnomalies(org.saiku.service.ossie.ai.OssieAiAnomalyRequest body) {
         // saiku#2322: anomaly series carry aggregated values — aggregated tier or higher.
         aiPolicyGuard.assertCanSend(org.saiku.service.olap.ai.AiDataKind.AGGREGATED_RESULT_VALUES);
+        checkRawRows(body == null ? null : body.getQuery());
         long start = System.currentTimeMillis();
         try {
             if (body == null) return badRequest("body", "request body required", List.of());
@@ -872,7 +863,7 @@ public class AiOssieResource {
             OssieAiQueryRequest qreq = body.getQuery();
             // Validate timeAxis against schema + query shape (#1399) before we execute — the
             // augmenter would silently sort by a phantom key otherwise.
-            OssieModelDto anomSemantic = ossieDiscoverService.getModel(qreq.getConnection());
+            OssieModelDto anomSemantic = visibleModel(qreq.getConnection());
             if (qreq.getModel() == null || qreq.getModel().isBlank()) qreq.setModel(anomSemantic.getName());
             OssieAiSchema anomSchema = projector.project(qreq.getConnection(), anomSemantic, null);
             validator.validateTimeAxis(body.getTimeAxis(), qreq, anomSchema);
@@ -899,6 +890,7 @@ public class AiOssieResource {
     public Response forecast(org.saiku.service.ossie.ai.OssieAiForecastRequest body) {
         // saiku#2322: forecast series carry aggregated values — aggregated tier or higher.
         aiPolicyGuard.assertCanSend(org.saiku.service.olap.ai.AiDataKind.AGGREGATED_RESULT_VALUES);
+        checkRawRows(body == null ? null : body.getQuery());
         long start = System.currentTimeMillis();
         try {
             if (body == null) return badRequest("body", "request body required", List.of());
@@ -924,7 +916,7 @@ public class AiOssieResource {
             }
             OssieAiQueryRequest fqreq = body.getQuery();
             // Validate timeAxis (#1399) before we execute.
-            OssieModelDto fSemantic = ossieDiscoverService.getModel(fqreq.getConnection());
+            OssieModelDto fSemantic = visibleModel(fqreq.getConnection());
             if (fqreq.getModel() == null || fqreq.getModel().isBlank()) fqreq.setModel(fSemantic.getName());
             OssieAiSchema fSchema = projector.project(fqreq.getConnection(), fSemantic, null);
             validator.validateTimeAxis(body.getTimeAxis(), fqreq, fSchema);
@@ -962,12 +954,12 @@ public class AiOssieResource {
             if (req.getConnection() == null) {
                 return badRequest("connection", "connection is required", List.of());
             }
-            int cap = maxrows == null ? 100 : Math.max(1, Math.min(maxrows, 10_000));
+            int cap = maxrows == null ? 100 : Math.max(1, Math.min(maxrows, MAX_RAW_ROWS));
             // Force the raw-rowset shape: keep the dim fields on rows/columns, strip metrics,
             // apply the row-detail cap.
             req.setValues(new ArrayList<>());
             req.setLimit(cap);
-            OssieModelDto semantic = ossieDiscoverService.getModel(req.getConnection());
+            OssieModelDto semantic = visibleModel(req.getConnection());
             if (req.getModel() == null || req.getModel().isBlank()) req.setModel(semantic.getName());
             OssieAiSchema schema = projector.project(req.getConnection(), semantic, null);
             validator.validate(req, schema);
@@ -1003,7 +995,7 @@ public class AiOssieResource {
         if (req.getConnection() == null) {
             throw new OssieAiValidationException("query.connection", "connection is required", List.of());
         }
-        OssieModelDto semantic = ossieDiscoverService.getModel(req.getConnection());
+        OssieModelDto semantic = visibleModel(req.getConnection());
         if (req.getModel() == null || req.getModel().isBlank()) req.setModel(semantic.getName());
         OssieAiSchema schema = projector.project(req.getConnection(), semantic, null);
         validator.validate(req, schema);
@@ -1035,6 +1027,7 @@ public class AiOssieResource {
         // saiku#2322: async submit is the same data-return surface as the sync /query — gate it
         // here so a policy that forbids aggregated values can't be walked around via execute-async.
         aiPolicyGuard.assertCanSend(org.saiku.service.olap.ai.AiDataKind.AGGREGATED_RESULT_VALUES);
+        checkRawRows(req);
         if (asyncQueryService == null) {
             return error("async service not configured");
         }
@@ -1042,13 +1035,12 @@ public class AiOssieResource {
             if (req == null || req.getConnection() == null) {
                 return badRequest("connection", "connection is required", List.of());
             }
-            OssieModelDto semantic = ossieDiscoverService.getModel(req.getConnection());
+            OssieModelDto semantic = visibleModel(req.getConnection());
             if (req.getModel() == null || req.getModel().isBlank()) req.setModel(semantic.getName());
             // saiku#2323 (CWE-863) — validate against the role-filtered model, same as the AI
             // schema endpoint, so a field/metric the caller's roles deny is rejected with the
             // VALIDATION_ERROR envelope at submit time instead of failing (or, worse, succeeding
             // unscoped) on the worker.
-            semantic = OssieRoleContext.filterHidden(semantic, Set.copyOf(SessionRoles.currentRoles()));
             OssieAiSchema schema = projector.project(req.getConnection(), semantic, null);
             validator.validate(req, schema);
             OssieQueryModel internal = toInternal(req, semantic);
@@ -1100,6 +1092,9 @@ public class AiOssieResource {
         if (asyncQueryService == null) return error("async service not configured");
         OssieAsyncQueryService.Handle h = asyncQueryService.getOwned(queryId, currentPrincipal(), currentUserIsAdmin());
         if (h == null) return Response.status(Response.Status.NOT_FOUND).build();
+        if (h.getQuery() != null && h.getQuery().getOssieQueryModel() != null) {
+            checkRawRows(translateBackToAiRequest(h.getQuery().getOssieQueryModel()));
+        }
         switch (h.getStatus()) {
             case PENDING:
             case RUNNING:
@@ -1130,7 +1125,7 @@ public class AiOssieResource {
                             : 0L;
                     OssieAiQueryRequest submitted =
                             translateBackToAiRequest(h.getQuery().getOssieQueryModel());
-                    OssieModelDto semantic = ossieDiscoverService.getModel(submitted.getConnection());
+                    OssieModelDto semantic = visibleModel(submitted.getConnection());
                     OssieAiSchema schema = projector.project(submitted.getConnection(), semantic, null);
                     if ("matrix".equalsIgnoreCase(format)) {
                         Map<String, Object> matrix = toMatrixResponse(queryId, runtime, cds, schema, submitted);
@@ -1248,7 +1243,7 @@ public class AiOssieResource {
             if (req.getConnection() == null || req.getConnection().isBlank()) {
                 return badRequest("connection", "connection is required", List.of());
             }
-            OssieModelDto semantic = ossieDiscoverService.getModel(req.getConnection());
+            OssieModelDto semantic = visibleModel(req.getConnection());
             if (req.getModel() == null || req.getModel().isBlank()) req.setModel(semantic.getName());
             OssieAiSchema schema = projector.project(req.getConnection(), semantic, null);
             validator.validate(req, schema);
@@ -1319,7 +1314,7 @@ public class AiOssieResource {
             }
             int cap = limit == null ? 20 : Math.max(1, Math.min(limit, 200));
 
-            OssieModelDto semantic = ossieDiscoverService.getModel(connectionName);
+            OssieModelDto semantic = visibleModel(connectionName);
             if (modelName != null && !modelName.isBlank() && !modelName.equalsIgnoreCase(semantic.getName())) {
                 return badRequest("model", "unknown model '" + modelName + "'", List.of(semantic.getName()));
             }
@@ -1327,7 +1322,6 @@ public class AiOssieResource {
             // is "unknown", same as in GET /schema) and scope the query to their row predicates.
             Set<String> callerRoles = Set.copyOf(SessionRoles.currentRoles());
             OssieRoleContext roleContext = OssieRoleContext.resolve(callerRoles, semantic);
-            semantic = OssieRoleContext.filterHidden(semantic, callerRoles);
             OssieModelDto.Dataset ds = null;
             for (OssieModelDto.Dataset d : semantic.getDatasets()) {
                 if (d.getName().equalsIgnoreCase(datasetName)) {
@@ -1359,24 +1353,17 @@ public class AiOssieResource {
             if (jdbc == null) {
                 return error("could not open warehouse connection for '" + connectionName + "'");
             }
-            try {
-                List<String> matches =
-                        runValuesSearch(jdbc, ds, field, q, cap, roleContext.combinedRowPredicateFor(ds.getName()));
-                Map<String, Object> body = new LinkedHashMap<>();
-                body.put("connection", connectionName);
-                body.put("model", semantic.getName());
-                body.put("dataset", ds.getName());
-                body.put("field", field.getName());
-                body.put("q", q);
-                body.put("limit", cap);
-                body.put("matches", matches);
-                return Response.ok(body).type(MediaType.APPLICATION_JSON).build();
-            } finally {
-                try {
-                    jdbc.close();
-                } catch (Exception ignored) {
-                }
-            }
+            List<String> matches =
+                    runValuesSearch(jdbc, ds, field, q, cap, roleContext.combinedRowPredicateFor(ds.getName()));
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("connection", connectionName);
+            body.put("model", semantic.getName());
+            body.put("dataset", ds.getName());
+            body.put("field", field.getName());
+            body.put("q", q);
+            body.put("limit", cap);
+            body.put("matches", matches);
+            return Response.ok(body).type(MediaType.APPLICATION_JSON).build();
         } catch (IllegalArgumentException e) {
             return badRequest("body", e.getMessage(), List.of());
         } catch (Exception e) {
@@ -1809,23 +1796,37 @@ public class AiOssieResource {
     }
 
     /**
-     * Best-effort JDBC unwrap for the connection whose sample values we need. Returns null on
-     * anything unexpected — the projector treats a null connection as "skip samples" so the
-     * schema endpoint still works.
+     * The connection whose sample values we need: the shared one of the connection manager, which checks
+     * the caller's access. It stays open. Null if there is none; the projector then leaves samples out.
      */
-    private Connection openWarehouseConnection(String connectionName) {
-        if (datasourceManager == null) return null;
-        SaikuDatasource ds = datasourceManager.getDatasource(connectionName);
-        if (ds == null || ds.getType() != SaikuDatasource.Type.OSSIE) return null;
-        try {
-            SaikuOssieConnection conn = new SaikuOssieConnection(connectionName, ds.getProperties());
-            if (!conn.connect()) return null;
-            Object raw = conn.getConnection();
-            if (raw instanceof Connection c) return c;
-        } catch (Exception e) {
-            log.debug("openWarehouseConnection failed for {}: {}", connectionName, e.getMessage());
+    private Connection openWarehouseConnection(String connectionName) throws Exception {
+        if (olapDiscoverService == null) return null;
+        ISaikuConnection connection = olapDiscoverService.getConnectionManager().getConnection(connectionName);
+        return connection != null && connection.getConnection() instanceof Connection jdbc ? jdbc : null;
+    }
+
+    /** The model as the caller's roles allow them to see it. */
+    private OssieModelDto visibleModel(String connectionName) {
+        return OssieRoleContext.filterHidden(
+                ossieDiscoverService.getModel(connectionName), Set.copyOf(SessionRoles.currentRoles()));
+    }
+
+    /** The most rows of a query without values, which returns rows of the warehouse as they are. */
+    private static final int MAX_RAW_ROWS = 10_000;
+
+    /** A query without values is a row detail: it needs the same policy and gets the same limit. */
+    private void checkRawRows(OssieAiQueryRequest req) {
+        if (req == null || req.getValues() != null && !req.getValues().isEmpty()) return;
+        // Without rows and columns either it is not a query at all, which the validation says.
+        if (isEmpty(req.getRows()) && isEmpty(req.getColumns())) return;
+        aiPolicyGuard.assertCanSend(org.saiku.service.olap.ai.AiDataKind.RAW_ROW_DATA);
+        if (req.getLimit() == null || req.getLimit() <= 0 || req.getLimit() > MAX_RAW_ROWS) {
+            req.setLimit(MAX_RAW_ROWS);
         }
-        return null;
+    }
+
+    private static boolean isEmpty(List<?> list) {
+        return list == null || list.isEmpty();
     }
 
     // -------------------------------------------------------------------
@@ -1851,6 +1852,15 @@ public class AiOssieResource {
      * in the same log line.
      */
     private Response serverError(String op, Exception e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof SaikuAccessDeniedException) {
+                log.warn("Ossie AI {} refused: {}", op, t.getMessage());
+                return Response.status(Response.Status.FORBIDDEN)
+                        .entity(Map.of("error", "FORBIDDEN", "message", "Access denied"))
+                        .type(MediaType.APPLICATION_JSON)
+                        .build();
+            }
+        }
         String ref = UUID.randomUUID().toString().substring(0, 8);
         log.error("Ossie AI {} failed [ref={}]", op, ref, e);
         Map<String, Object> body = new LinkedHashMap<>();

@@ -246,8 +246,7 @@ public final class OssieShelfSqlTranslator {
 
     /** OR-combined role predicates for one dataset, or the empty string when the caller has none. */
     private static String combinedRowPredicates(List<String> rowPredicates) {
-        if (rowPredicates.isEmpty()) return "";
-        return rowPredicates.size() == 1 ? rowPredicates.get(0) : "(" + String.join(" OR ", rowPredicates) + ")";
+        return rowPredicates.isEmpty() ? "" : OssieRoleContext.anyOf(rowPredicates);
     }
 
     /**

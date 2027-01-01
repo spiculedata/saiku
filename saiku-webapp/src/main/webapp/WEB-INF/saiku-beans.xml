@@ -703,7 +703,6 @@
         <property name="ossieQueryService" ref="ossieQueryServiceBean"/>
         <property name="ossieGraphService" ref="ossieGraphServiceBean"/>
         <property name="olapDiscoverService" ref="olapDiscoverServiceBean"/>
-        <property name="datasourceManager" ref="repositoryDsManager"/>
         <property name="asyncQueryService" ref="ossieAsyncQueryServiceBean"/>
         <property name="kAnonymityFilter" ref="kAnonymityFilter"/>
         <property name="askService" ref="ossieAiAskServiceBean"/>

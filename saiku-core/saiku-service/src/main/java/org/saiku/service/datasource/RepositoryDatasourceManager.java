@@ -407,7 +407,8 @@ public class RepositoryDatasourceManager implements IDatasourceManager, Applicat
         // has to be keyed the way a reload would key it — decorated — or every lookup between now
         // and the next restart misses (saiku#1864).
         String name = decoratedName(ds.getName());
-        SaikuDatasource sds = new SaikuDatasource(name, SaikuDatasource.Type.OLAP, datasource.getProperties());
+        SaikuDatasource.Type type = datasource.getType() == null ? SaikuDatasource.Type.OLAP : datasource.getType();
+        SaikuDatasource sds = new SaikuDatasource(name, type, datasource.getProperties());
 
         // Cache per-workspace — see datasourcesForCurrentWorkspace() for the
         // tenant-scoping rationale.
@@ -658,8 +659,10 @@ public class RepositoryDatasourceManager implements IDatasourceManager, Applicat
         switch (mode) {
             case DISABLED:
             case PASSTHROUGH:
-            case ONE2ONE:
                 return true;
+            case ONE2ONE:
+                // An Ossie model has no Mondrian roles, so the connection denies every non-admin.
+                return datasource.getType() != SaikuDatasource.Type.OSSIE;
             case UNKNOWN:
                 // saiku#1972: connection time denies a non-admin outright — don't offer it either.
                 return false;
