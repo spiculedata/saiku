@@ -24,7 +24,9 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.StreamingOutput;
 import java.io.*;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import org.apache.commons.io.IOUtils;
 import org.glassfish.jersey.media.multipart.FormDataContentDisposition;
@@ -174,7 +176,12 @@ public class AdminResource {
         }
 
         try {
-            datasourceService.addDatasource(json.toSaikuDataSource(), true, userService.getCurrentUserRoles());
+            SaikuDatasource edited = json.toSaikuDataSource(
+                    () -> datasourceService.getDatasources(userService.getCurrentUserRoles()).values().stream()
+                            .filter(d -> id.equals(d.getProperties().getProperty("id")))
+                            .findFirst()
+                            .orElse(null));
+            datasourceService.addDatasource(edited, true, userService.getCurrentUserRoles());
             return Response.ok().type("application/json").entity(json).build();
         } catch (IllegalArgumentException validation) {
             // Typed 400 for request-level rejections (Ossie model path outside the model
@@ -286,10 +293,11 @@ public class AdminResource {
                         .type("text/plain")
                         .build();
             }
-            return Response.ok()
-                    .type("application/json")
-                    .entity(datasourceService.getDatasources(userService.getCurrentUserRoles()))
-                    .build();
+            Map<String, DataSourceMapper> remaining = new LinkedHashMap<>();
+            datasourceService
+                    .getDatasources(userService.getCurrentUserRoles())
+                    .forEach((name, d) -> remaining.put(name, new DataSourceMapper(d)));
+            return Response.ok().type("application/json").entity(remaining).build();
         } catch (SaikuServiceException e) {
             log.error(this.getClass().getName(), e);
             return Response.status(Response.Status.INTERNAL_SERVER_ERROR)

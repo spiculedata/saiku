@@ -1470,6 +1470,11 @@ public class RepositoryDatasourceManager implements IDatasourceManager, Applicat
             props.put("password", p);
         }
 
+        // Only still there if the password could not be decrypted. Connecting then fails.
+        if (file.getEncryptpassword() != null && file.getPropertyKey() == null) {
+            props.put(ISaikuConnection.PASSWORD_ENCRYPT_KEY, file.getEncryptpassword());
+        }
+
         // DataSource path
         if (file.getPath() != null) {
             props.put("path", file.getPath());

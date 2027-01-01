@@ -20,6 +20,10 @@ import java.io.ObjectInputStream;
 import java.io.Serializable;
 import java.sql.Connection;
 import java.util.*;
+import java.util.Properties;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 import mondrian.olap4j.SaikuMondrianHelper;
 import org.apache.commons.lang3.StringUtils;
 import org.olap4j.OlapConnection;
@@ -90,9 +94,9 @@ public class SecurityAwareConnectionManager extends AbstractConnectionManager
         return ds.length() + ":" + ds + KEY_FIELD_SEPARATOR + user;
     }
 
-    private transient Map<String, ISaikuConnection> connections = new HashMap<>();
+    private transient Map<String, ISaikuConnection> connections = new ConcurrentHashMap<>();
 
-    private final List<String> errorConnections = new ArrayList<>();
+    private final Set<String> errorConnections = ConcurrentHashMap.newKeySet();
 
     private ISessionService sessionService;
 
@@ -105,7 +109,8 @@ public class SecurityAwareConnectionManager extends AbstractConnectionManager
     @Override
     public void init() {
         try {
-            this.connections = getAllConnections();
+            // Fills the cache; the result has other keys than the cache.
+            getAllConnections();
         } catch (SaikuOlapException e) {
             log.error("Error getting connections", e);
         }
@@ -138,7 +143,6 @@ public class SecurityAwareConnectionManager extends AbstractConnectionManager
             return null;
         }
 
-        ISaikuConnection con = null;
         if (isDatasourceSecurity(datasource, ISaikuConnection.SECURITY_TYPE_PASSTHROUGH_VALUE)
                 && sessionService != null) {
             datasource = handlePassThrough(datasource);
@@ -151,23 +155,25 @@ public class SecurityAwareConnectionManager extends AbstractConnectionManager
         // case) leaves a closed instance in the map that every later caller would be handed, with
         // no health check in between — so subsequent queries on that datasource fail until an admin
         // refresh. Evict a closed OLAP connection and rebuild it instead of serving it.
-        if (connections.containsKey(newName) && isClosedOlapConnection(connections.get(newName))) {
+        ISaikuConnection con = connections.get(newName);
+        if (con != null && isClosedOlapConnection(con)) {
             log.warn("saiku#1969: cached OLAP connection \"{}\" is closed — evicting and reconnecting", newName);
-            connections.remove(newName);
+            connections.remove(newName, con);
+            con = null;
         }
 
-        if (!connections.containsKey(newName)) {
+        if (con == null) {
             con = connect(name, datasource);
             if (con != null) {
-                connections.put(newName, con);
-            } else {
-                if (!errorConnections.contains(newName)) {
-                    errorConnections.add(newName);
+                ISaikuConnection other = connections.putIfAbsent(newName, con);
+                if (other != null) {
+                    // Another request connected first. Everybody uses that connection.
+                    close(con);
+                    con = other;
                 }
+            } else {
+                errorConnections.add(newName);
             }
-
-        } else {
-            con = connections.get(newName);
         }
         if (con != null && !isDatasourceSecurity(datasource, ISaikuConnection.SECURITY_TYPE_PASSTHROUGH_VALUE)) {
             con = applySecurity(con, datasource);
@@ -218,15 +224,18 @@ public class SecurityAwareConnectionManager extends AbstractConnectionManager
                 continue;
             }
             it.remove();
-            ISaikuConnection con = entry.getValue();
-            try {
-                Connection c = con == null ? null : con.getConnection();
-                if (c != null && !c.isClosed()) {
-                    c.close();
-                }
-            } catch (Exception e) {
-                log.error("Error closing connection of deleted datasource {}", name, e);
+            close(entry.getValue());
+        }
+    }
+
+    private static void close(ISaikuConnection con) {
+        try {
+            Connection c = con == null ? null : con.getConnection();
+            if (c != null && !c.isClosed()) {
+                c.close();
             }
+        } catch (Exception e) {
+            log.error("Error closing connection {}", con.getName(), e);
         }
     }
 
@@ -280,6 +289,10 @@ public class SecurityAwareConnectionManager extends AbstractConnectionManager
      * datasource still resolves to the bare {@code name} for everyone — {@code applySecurity} never
      * sets a role there, so there is nothing to isolate.
      *
+     * <p>saiku#2799: one user can have two role sets at the same time, for example in their own
+     * session and in a scheduled job or a share with the roles of an earlier day. A connection has one
+     * role, so where Saiku sets it, the roles are part of the key too.
+     *
      * <p>Package-private so the reversion guard can assert the keying directly.
      */
     String resolveConnectionKey(String name, SaikuDatasource datasource) {
@@ -287,7 +300,7 @@ public class SecurityAwareConnectionManager extends AbstractConnectionManager
             Map<String, Object> session = sessionService.getAllSessionObjects();
             String username = session == null ? null : (String) session.get("username");
             if (username != null) {
-                return connectionCacheKey(name, Usernames.canonicalize(username));
+                return connectionCacheKey(name, Usernames.canonicalize(username)) + roleKey(datasource);
             }
             // saiku#1970: the session "username" is the #1907-canonical (lower-cased) identity, so
             // the principal fallback is canonicalised the same way — otherwise the SAME user
@@ -297,10 +310,22 @@ public class SecurityAwareConnectionManager extends AbstractConnectionManager
             // avoidable and the canonical form is the single identity Saiku compares on elsewhere.
             String principal = currentPrincipalName();
             if (principal != null) {
-                return connectionCacheKey(name, Usernames.canonicalize(principal));
+                return connectionCacheKey(name, Usernames.canonicalize(principal)) + roleKey(datasource);
             }
         }
         return name;
+    }
+
+    /** The caller's authorities, which decide the role of the connection. Empty for pass-through: it has no role. */
+    private String roleKey(SaikuDatasource datasource) {
+        if (isDatasourceSecurity(datasource, ISaikuConnection.SECURITY_TYPE_PASSTHROUGH_VALUE)) {
+            return "";
+        }
+        StringBuilder key = new StringBuilder();
+        for (String role : new TreeSet<>(getSpringRoles())) {
+            key.append(KEY_FIELD_SEPARATOR).append(role);
+        }
+        return key.toString();
     }
 
     /**
@@ -709,6 +734,6 @@ public class SecurityAwareConnectionManager extends AbstractConnectionManager
     private void readObject(ObjectInputStream stream) throws IOException, ClassNotFoundException {
 
         stream.defaultReadObject();
-        connections = new HashMap<>();
+        connections = new ConcurrentHashMap<>();
     }
 }

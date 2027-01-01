@@ -36,8 +36,10 @@ import java.nio.file.Paths;
 import java.util.*;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.FilenameUtils;
+import org.apache.commons.lang3.StringUtils;
 import org.saiku.database.dto.MondrianSchema;
 import org.saiku.datasources.connection.RepositoryFile;
+import org.saiku.datasources.connection.encrypt.CryptoUtil;
 import org.saiku.service.user.UserService;
 import org.saiku.service.util.exception.SaikuServiceException;
 import org.saiku.service.util.security.Usernames;
@@ -1464,6 +1466,7 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
             }
 
             if (d != null) {
+                decryptPassword(d, file);
                 d.setPath(file.getPath());
                 if (file.getParentFile().isDirectory()) {
                     String p = file.getParent();
@@ -1499,8 +1502,50 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
         return ds;
     }
 
-    public void saveDataSource(DataSource ds, String path, String user) throws RepositoryException {
+    /**
+     * Gives a loaded descriptor its password in plain text. A descriptor from before saiku#2781 has it in
+     * plain text on disk as well, and is written again with an encrypted one.
+     */
+    private static void decryptPassword(DataSource ds, File file) {
+        if (StringUtils.isBlank(ds.getPassword())) {
+            return;
+        }
+        if (Boolean.parseBoolean(ds.getEncryptpassword())) {
+            String stored = ds.getPassword();
+            try {
+                ds.setPassword(CryptoUtil.decrypt(stored));
+                ds.setEncryptpassword(null);
+                if (stored.startsWith("v2:")) {
+                    return;
+                }
+                // An older format: write it again.
+            } catch (RuntimeException e) {
+                if (stored.startsWith("v2:")) {
+                    // Left as it is, so that saving it does not lose it.
+                    log.error("The password in {} cannot be decrypted. Is this the key of this installation?", file, e);
+                    return;
+                }
+                // Until saiku#2781 nothing read the flag, so the password can be plain text after all.
+                ds.setEncryptpassword(null);
+            }
+        }
+        try {
+            AtomicFiles.write(file.toPath(), toXml(ds));
+            log.info("Encrypted the password in {}", file);
+        } catch (IOException | RuntimeException e) {
+            log.warn("The password in {} is still in plain text: the file could not be written", file, e);
+        }
+    }
+
+    /** The descriptor file, with the password encrypted. */
+    private static String toXml(DataSource ds) {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        String password = ds.getPassword();
+        String encrypted = ds.getEncryptpassword();
+        if (StringUtils.isNotBlank(password) && !Boolean.parseBoolean(encrypted)) {
+            ds.setPassword(CryptoUtil.encrypt(password));
+            ds.setEncryptpassword("true");
+        }
         try {
             JAXBContext jaxbContext = JAXBContext.newInstance(DataSource.class);
             Marshaller jaxbMarshaller = jaxbContext.createMarshaller();
@@ -1511,8 +1556,16 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
             jaxbMarshaller.marshal(ds, baos);
 
         } catch (JAXBException e) {
-            log.error("Could not read XML", e);
+            throw new IllegalStateException("Could not write the datasource as XML", e);
+        } finally {
+            ds.setPassword(password);
+            ds.setEncryptpassword(encrypted);
         }
+        return baos.toString(StandardCharsets.UTF_8);
+    }
+
+    public void saveDataSource(DataSource ds, String path, String user) throws RepositoryException {
+        String xml = toXml(ds);
 
         int pos = path.lastIndexOf(sep);
         // File n = getFolder(path.substring(0, pos));
@@ -1525,7 +1578,7 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
         // datasource name in the .sds descriptor would be re-encoded into mojibake and the
         // name read back on the next load would not match the file it was stored under.
         try {
-            AtomicFiles.write(f.toPath(), baos.toString(StandardCharsets.UTF_8));
+            AtomicFiles.write(f.toPath(), xml);
         } catch (IOException e) {
             log.error("Failed to save datasource file", e);
         }
