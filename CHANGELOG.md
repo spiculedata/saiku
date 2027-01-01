@@ -5,6 +5,26 @@ All notable changes to Saiku are documented here. This project follows
 
 ## Unreleased
 
+## 4.13.4 — 2027-01-01
+
+This release makes Mondrian roles apply in the same way to every query. We recommend it to everyone who uses roles to limit what people see. It includes Mondrian 4.8.1.36.
+
+### Upgrade notes (read before upgrading)
+
+These apply only to users with a restricted Mondrian role. For everyone else, nothing changes.
+
+- **Some numbers change.** Sets, distinct counts, `Filter` and `TopCount` now use only the members that the role shows.
+- **Drill-through returns only the rows and columns that the role shows.** With the rollup policy `full`, which is the default, the rows can add up to less than the cell, because the cell still shows the full total.
+- **Some queries can be slower.** With the rollup policies `partial` and `hidden`, Mondrian evaluates `Filter` and `TopCount` itself instead of in the database. Users with a `<PredicateGrant>` no longer use aggregate tables.
+
+### Fixed
+
+- **Names given as text**, in `StrToMember`, `StrToSet` and `StrToTuple`, follow the role as names in the query do.
+- **Sets and distinct counts** are added up from the members that the role shows.
+- **`Filter` and `TopCount`** compare the totals that the role shows.
+- **Drill-through** follows the role, also for the columns in its `RETURN` clause.
+- **Row security (`<PredicateGrant>`)** applies when aggregate tables are on.
+
 ## 4.13.3 — 2026-12-31
 
 A bug-fix release for busy servers, where several people query, save or share at the same moment. We recommend it to everyone, and especially to servers where people share folders. It includes Mondrian 4.8.1.35.
