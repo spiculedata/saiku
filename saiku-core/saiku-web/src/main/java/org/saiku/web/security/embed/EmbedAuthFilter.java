@@ -712,6 +712,11 @@ public class EmbedAuthFilter extends OncePerRequestFilter {
             this.tenantId = tenantId;
         }
 
+        /** True if the token limits which rows its guest may see. */
+        public boolean hasForcedFilters() {
+            return forcedFiltersJson != null && !forcedFiltersJson.isBlank() && !"[]".equals(forcedFiltersJson.trim());
+        }
+
         /** saiku#1435 — true for a Creator Mode identity (the only kind that may
          *  reach a write endpoint). */
         public boolean isAuthoring() {

@@ -228,9 +228,18 @@ public class DatasourceService implements Serializable {
     }
 
     public String saveFile(String content, String path, String name, List<String> roles) {
+        return saveFile(content, path, name, roles, name);
+    }
+
+    /**
+     * Save with the rights of {@code name}, and tell the listeners that {@code writer} wrote it. The
+     * two differ when a guest with an authoring token saves: the rights are the token owner's, the
+     * content is not.
+     */
+    public String saveFile(String content, String path, String name, List<String> roles, String writer) {
         String resp = datasources.saveFile(path, content, name, roles);
         if ("Save Okay".equals(resp)) {
-            notifyFileSaved(path, content, name);
+            notifyFileSaved(path, content, writer);
         }
         return resp;
     }
@@ -266,9 +275,14 @@ public class DatasourceService implements Serializable {
     }
 
     public String removeFile(String path, String name, List<String> roles) {
+        return removeFile(path, name, roles, name);
+    }
+
+    /** See {@link #saveFile(String, String, String, List, String)}. */
+    public String removeFile(String path, String name, List<String> roles, String writer) {
         String resp = datasources.removeFile(path, name, roles);
         if ("Remove Okay".equals(resp)) {
-            notifyFileChangedWithoutSave(path, name);
+            notifyFileChangedWithoutSave(path, writer);
         }
         return resp;
     }

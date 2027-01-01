@@ -664,17 +664,54 @@ public class EmbedViewResource {
                     .build());
         }
         final DashboardTile pinned = tile;
+        final java.util.List<AiFilterSelection> allForced;
+        try {
+            allForced = parseForcedFilters(g);
+        } catch (RuntimeException e) {
+            audit(g, endpoint, AiAuditEntry.OUTCOME_DENIED);
+            return forcedFilterUnsupported("a member list");
+        }
+        final int max = Math.max(1, Math.min(limit, 500));
         try {
             Response result = sessionService.runAs(g.ownerUser, g.ownerRoles, () -> {
+                AiFilterSelection target = new AiFilterSelection(
+                        pinned.target.dimension,
+                        pinned.target.hierarchy,
+                        pinned.target.level,
+                        java.util.Collections.emptyList());
+                // The token's row filters hold for the list of members too.
+                java.util.List<AiFilterSelection> forced = new java.util.ArrayList<>();
+                for (AiFilterSelection f : allForced) {
+                    if (f == null || f.getDimension() == null) {
+                        return forcedFilterUnsupported("a member list");
+                    }
+                    if (aiQueryResource.isOnForcedHierarchy(pinned.cube, target, f)) {
+                        if (!org.saiku.web.embed.ForcedMembers.isMemberList(f)) {
+                            return forcedFilterUnsupported("a member list");
+                        }
+                        forced.add(f);
+                    }
+                }
                 String cubeId = pinned.cube.getConnectionName() + "/" + pinned.cube.getCatalog() + "/"
                         + pinned.cube.getSchema() + "/" + pinned.cube.getCubeName();
-                return aiQueryResource.searchMembers(
+                Response found = aiQueryResource.searchMembers(
                         cubeId,
                         pinned.target.dimension,
                         pinned.target.hierarchy,
                         pinned.target.level,
                         q,
-                        Math.max(1, Math.min(limit, 500)));
+                        forced.isEmpty() ? max : 500);
+                if (forced.isEmpty() || found.getStatus() != 200) {
+                    return found;
+                }
+                @SuppressWarnings("unchecked")
+                java.util.List<org.saiku.olap.dto.SimpleCubeElement> members =
+                        (java.util.List<org.saiku.olap.dto.SimpleCubeElement>) found.getEntity();
+                boolean sameLevel =
+                        forced.stream().allMatch(f -> norm(f.getLevel()).equals(norm(pinned.target.level)));
+                return Response.ok(org.saiku.web.embed.ForcedMembers.visible(members, forced, sameLevel, q, max))
+                        .type(MediaType.APPLICATION_JSON)
+                        .build();
             });
             audit(g, endpoint, outcomeFor(result.getStatus()));
             return withPolicyHeader(harden(result), g);
@@ -727,6 +764,12 @@ public class EmbedViewResource {
         // looks like the token OWNER (runAs below), and without the stamp every guest's ask
         // would key and charge on the owner's identity, letting one anonymous viewer of the
         // widget exhaust the owner's per-minute bucket and daily AI allowance.
+        if (g.hasForcedFilters()) {
+            // The model's answer is free: a query, or a text about the whole cube. The token's row
+            // filters cannot be applied to all of that, so a token that has them is refused.
+            audit(g, "/saiku/api/embed/ai/ask", AiAuditEntry.OUTCOME_DENIED);
+            return forcedFilterUnsupported("an AI question");
+        }
         stampEmbedAiBucket(g);
         try {
             Response result = sessionService.runAs(g.ownerUser, g.ownerRoles, () -> {
@@ -744,6 +787,7 @@ public class EmbedViewResource {
                         new org.saiku.service.olap.ai.ask.AiAskApi.AskRequest();
                 req.setQuestion(body.question);
                 req.setCube(ref);
+                req.setCubePinned(true);
                 if (body.history != null) req.setHistory(body.history);
                 // saiku#1440: when the guest names an Agent Space persona, route through
                 // askInSpace so the space's system prompt, skill filter, and cube allowlist
@@ -756,6 +800,7 @@ public class EmbedViewResource {
                 }
                 return aiQueryResource.ask(req);
             });
+            hideCandidates(result);
             audit(g, "/saiku/api/embed/ai/ask", outcomeFor(result.getStatus()));
             return withPolicyHeader(harden(result), g);
         } catch (RuntimeException e) {
@@ -1400,13 +1445,25 @@ public class EmbedViewResource {
         }
     }
 
+    /** A guest does not get the list of names that a validation error suggests. */
+    private static void hideCandidates(Response result) {
+        if (result.getEntity() instanceof org.saiku.service.olap.ai.ask.AiAskApi.AskResponse answer
+                && answer.getResponse() != null) {
+            answer.getResponse().setAvailable(null);
+        }
+    }
+
     private static Response forcedFilterUnsupported() {
+        return forcedFilterUnsupported("a saved query");
+    }
+
+    private static Response forcedFilterUnsupported(String what) {
         return harden(Response.status(Response.Status.FORBIDDEN)
                 .entity(Map.of(
                         "status",
                         "EMBED_RLS_UNSUPPORTED",
                         "error",
-                        "This embed enforces row-level filters that cannot be applied to a saved query."))
+                        "This embed enforces row-level filters that cannot be applied to " + what + "."))
                 .type(MediaType.APPLICATION_JSON)
                 .build());
     }

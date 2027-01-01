@@ -442,6 +442,124 @@ public class EmbedAuthoringResourceTest {
         assertEquals("dashboard", ((Map<?, ?>) r.getEntity()).get("type"));
     }
 
+    private int saveTile(String tile) throws Exception {
+        ds.lastSavePath = null;
+        JsonNode dash = MAPPER.readTree("{\"layout\":{\"tiles\":[" + tile + "]}}");
+        int status = resource.saveDashboard("foodmart", "foodmart", "foodmart", "Sales", dashBody("d", dash))
+                .getStatus();
+        assertEquals(tile, status == 200, ds.lastSavePath != null);
+        return status;
+    }
+
+    @Test
+    public void saveDashboard_keeps_a_tile_on_the_tenants_own_query() throws Exception {
+        String own = "{\"kind\":\"reference\",\"path\":\"/homes/admin/embed-guest-tenant-1/q.saiku\"}";
+        assertEquals(200, saveTile("{\"id\":\"t\",\"query\":" + own + "}"));
+        assertEquals(
+                200,
+                saveTile("{\"id\":\"t\",\"cube\":{\"connectionName\":\"foodmart\",\"catalog\":\"foodmart\","
+                        + "\"schema\":\"foodmart\",\"cubeName\":\"Sales\"},\"query\":" + own + "}"));
+        assertEquals(200, saveTile("{\"id\":\"t\",\"type\":\"text\",\"text\":\"hello\"}"));
+    }
+
+    @Test
+    public void saveDashboard_refuses_a_tile_that_reads_anything_else() throws Exception {
+        for (String path : new String[] {
+            "/homes/admin/secret.saiku",
+            "/homes/admin/embed-guest-tenant-1/../secret.saiku",
+            "/homes/admin/embed-guest-tenant-2/q.saiku",
+            "/homes/admin/embed-guest-tenant-10/q.saiku",
+            "/homes/admin/embed-guest-tenant-1/q.saikudash"
+        }) {
+            assertEquals(
+                    path, 400, saveTile("{\"id\":\"t\",\"query\":{\"kind\":\"reference\",\"path\":\"" + path + "\"}}"));
+        }
+        String hr = "{\"connectionName\":\"foodmart\",\"catalog\":\"foodmart\",\"schema\":\"foodmart\","
+                + "\"cubeName\":\"HR\"}";
+        assertEquals(400, saveTile("{\"id\":\"t\",\"query\":{\"kind\":\"inline\",\"body\":{\"cube\":" + hr + "}}}"));
+        assertEquals(
+                400,
+                saveTile("{\"id\":\"t\",\"type\":\"filter\",\"cube\":" + hr
+                        + ",\"target\":{\"dimension\":\"Employee\",\"level\":\"Employee\"}}"));
+    }
+
+    /** Not the owner: otherwise a share link would take the tenant's text as the owner's own. */
+    @Test
+    public void everything_saved_or_deleted_here_is_written_by_the_tenant() throws Exception {
+        assertEquals(200, saveTile("{\"id\":\"t\"}"));
+        assertEquals("embed-author:tenant-1", ds.lastWriter);
+        assertEquals("admin", ds.lastSaveUser);
+        ds.lastWriter = null;
+        assertEquals(
+                200,
+                resource.saveQuery("foodmart", "foodmart", "foodmart", "Sales", body("q", validQueryDoc()))
+                        .getStatus());
+        assertEquals("embed-author:tenant-1", ds.lastWriter);
+        ds.lastWriter = null;
+        assertEquals(
+                200,
+                resource.deleteObject("foodmart", "foodmart", "foodmart", "Sales", "q.saiku")
+                        .getStatus());
+        assertEquals("embed-author:tenant-1", ds.lastWriter);
+    }
+
+    /** The unique name is checked, but the name selects the measure. */
+    @Test
+    public void the_measure_that_runs_is_the_one_that_was_checked() throws Exception {
+        ThinQuery q = validQuery();
+        q.getQueryModel()
+                .getDetails()
+                .getMeasures()
+                .set(
+                        0,
+                        new org.saiku.olap.query2.ThinMeasure(
+                                "Hidden Margin",
+                                "[Measures].[Unit Sales]",
+                                "Unit Sales",
+                                org.saiku.olap.query2.ThinMeasure.Type.EXACT));
+        assertEquals(
+                200,
+                resource.saveQuery("foodmart", "foodmart", "foodmart", "Sales", body("q", MAPPER.valueToTree(q)))
+                        .getStatus());
+        JsonNode measure = MAPPER.readTree(ds.lastSaveContent)
+                .path("queryModel")
+                .path("details")
+                .path("measures")
+                .path(0);
+        assertEquals("[Measures].[Unit Sales]", measure.path("name").asText());
+    }
+
+    @Test
+    public void a_token_with_row_filters_cannot_author() {
+        EmbedGuestDetails details = new EmbedGuestDetails(
+                "token-xyz",
+                EmbedAuthFilter.AUTHORING_KIND,
+                PINNED,
+                "admin",
+                List.of("ROLE_ADMIN"),
+                org.saiku.web.embed.EmbedToken.RedactionPolicy.TENANT_DEFAULT,
+                "sub-123",
+                "[{\"dimension\":\"Store\",\"level\":\"Store\",\"members\":[\"[Store].[USA]\"]}]",
+                "tenant-1");
+        PreAuthenticatedAuthenticationToken auth = new PreAuthenticatedAuthenticationToken(
+                "embed-guest", details, List.of(new SimpleGrantedAuthority("ROLE_EMBED_GUEST")));
+        auth.setDetails(details);
+        SecurityContextHolder.getContext().setAuthentication(auth);
+
+        assertEquals(
+                403,
+                resource.context("foodmart", "foodmart", "foodmart", "Sales").getStatus());
+        assertEquals(
+                403,
+                resource.preview("foodmart", "foodmart", "foodmart", "Sales", null, body("q", validQueryDoc()))
+                        .getStatus());
+        assertEquals(
+                403,
+                resource.saveQuery("foodmart", "foodmart", "foodmart", "Sales", body("q", validQueryDoc()))
+                        .getStatus());
+        assertNull(ds.lastSavePath);
+    }
+
     /* ---------------------------- objects ---------------------------- */
 
     private static RepositoryFileObject file(String name, String owner, long modified) {
@@ -601,6 +719,19 @@ public class EmbedAuthoringResourceTest {
             lastSaveUser = name;
             lastSaveRoles = roles;
             return saveResponse;
+        }
+
+        String lastWriter;
+
+        // No @Override: the version before the fix has no writer.
+        public String saveFile(String content, String path, String name, List<String> roles, String writer) {
+            lastWriter = writer;
+            return saveFile(content, path, name, roles);
+        }
+
+        public String removeFile(String path, String name, List<String> roles, String writer) {
+            lastWriter = writer;
+            return removeFile(path, name, roles);
         }
 
         @Override

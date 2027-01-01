@@ -37,6 +37,7 @@ import org.saiku.service.olap.ai.AiCell;
 import org.saiku.service.olap.ai.AiCubeMetadataService;
 import org.saiku.service.olap.ai.AiCubeRef;
 import org.saiku.service.olap.ai.AiCubeSummary;
+import org.saiku.service.olap.ai.AiFilterSelection;
 import org.saiku.service.olap.ai.AiPiiException;
 import org.saiku.service.olap.ai.AiQueryMetadata;
 import org.saiku.service.olap.ai.AiQueryRequest;
@@ -1498,6 +1499,12 @@ public class AiQueryResource {
         // INSIGHT / VIEW_CHANGE surface their artefact and QUERY is actually executed — previously
         // this path echoed only {model, request} and silently dropped insight/view-change answers.
         chargeAsk(outcome);
+        if (!staysOnPinnedCube(body, outcome)) {
+            AiAskApi.AskResponse out = new AiAskApi.AskResponse();
+            out.setDegraded(true);
+            out.setReason("The answer is not available for this cube.");
+            return Response.ok(out).type(MediaType.APPLICATION_JSON).build();
+        }
         return buildAskSuccessResponse(outcome);
     }
 
@@ -1534,6 +1541,12 @@ public class AiQueryResource {
         }
 
         chargeAsk(outcome);
+        if (!staysOnPinnedCube(body, outcome)) {
+            AiAskApi.AskResponse out = new AiAskApi.AskResponse();
+            out.setDegraded(true);
+            out.setReason("The answer is not available for this cube.");
+            return Response.ok(out).type(MediaType.APPLICATION_JSON).build();
+        }
         return buildAskSuccessResponse(outcome);
     }
 
@@ -4220,6 +4233,44 @@ public class AiQueryResource {
                     .build();
         }
         return null;
+    }
+
+    /**
+     * Keep the answer to a pinned ask on its cube. A query that the model wrote is set to that cube,
+     * as the dashboard builder does; an approved query on another cube is not run.
+     */
+    private static boolean staysOnPinnedCube(AiAskApi.AskRequest body, AiAskService.AskOutcome outcome) {
+        if (!body.isCubePinned()) {
+            return true;
+        }
+        AiCubeRef pinned = body.getCube();
+        if (outcome.kind() == AiAskService.AskOutcome.Kind.CERTIFIED) {
+            org.saiku.olap.dto.SaikuCube cube = outcome.certifiedQuery().query().getCube();
+            return cube != null
+                    && pinned.getConnectionName().equalsIgnoreCase(cube.getConnection())
+                    && pinned.getCatalog().equalsIgnoreCase(cube.getCatalog())
+                    && pinned.getSchema().equalsIgnoreCase(cube.getSchema())
+                    && pinned.getCubeName().equalsIgnoreCase(cube.getName());
+        }
+        if (outcome.request() != null) {
+            outcome.request().setCube(pinned);
+        }
+        return true;
+    }
+
+    /**
+     * True if {@code target} is on the hierarchy that {@code forced} restricts, whatever names or
+     * aliases the two use. Also true if the cube cannot be read, so that the caller stays careful.
+     */
+    public boolean isOnForcedHierarchy(AiCubeRef cube, AiFilterSelection target, AiFilterSelection forced) {
+        try {
+            return org.saiku.service.olap.ai.ThinQueryFilterMerge.dropClientFiltersCollidingWithForced(
+                            List.of(target), List.of(forced), cubeMetadataService.getSchema(cube))
+                    .isEmpty();
+        } catch (RuntimeException e) {
+            log.warn("could not compare a member list with the token's filters", e);
+            return true;
+        }
     }
 
     /**
