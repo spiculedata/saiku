@@ -5,6 +5,7 @@
 package org.saiku.service.ossie;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -300,6 +301,35 @@ public final class OssieRoleContext {
             }
         }
         return false;
+    }
+
+    /**
+     * Refuses a column that the caller may not read: one of a field that their roles hide, or that is PII.
+     * A column that the model does not declare is allowed.
+     */
+    void assertReadable(OssieModelDto.Dataset ds, String... columns) {
+        for (OssieModelDto.Field f : ds.getFields()) {
+            if (!f.isPii() && permits(f.getAllowRoles(), f.getDenyRoles(), callerRoles)) continue;
+            String expression =
+                    f.getExpression() == null ? "" : f.getExpression().replace("\"", "");
+            for (String column : columns) {
+                if (column.equalsIgnoreCase(f.getName()) || column.equalsIgnoreCase(expression)) {
+                    throw new SaikuAccessDeniedException(
+                            "Access denied: '" + ds.getName() + "." + column + "' is hidden from the caller or PII");
+                }
+            }
+        }
+    }
+
+    /** Refuses a caller whose rows are limited on a dataset outside {@code applied}. */
+    void assertNoOtherRowPredicates(OssieModelDto.Dataset... applied) {
+        for (OssieModelDto.Dataset ds : semantic.getDatasets()) {
+            if (!Arrays.asList(applied).contains(ds)
+                    && !rowPredicatesFor(ds.getName()).isEmpty()) {
+                throw new SaikuAccessDeniedException("Access denied: the row-level security of dataset '" + ds.getName()
+                        + "' cannot be applied here");
+            }
+        }
     }
 
     /** Shared allow/deny decision, reusing {@link SaikuWellKnownExtensions.Roles#permits}. */

@@ -311,6 +311,8 @@ public class AiOssieResource {
             @PathParam("model") String modelName,
             @jakarta.ws.rs.QueryParam("root") String root,
             @jakarta.ws.rs.DefaultValue("4") @jakarta.ws.rs.QueryParam("depth") int depth) {
+        aiPolicyGuard.assertCanSend(org.saiku.service.olap.ai.AiDataKind.RAW_ROW_DATA);
+        auditEnrichModel(connectionName, modelName);
         if (ossieGraphService == null) {
             return error("Ossie graph not wired");
         }
@@ -318,6 +320,8 @@ public class AiOssieResource {
             return badRequest("root", "root entity id required (?root=…)", List.of());
         }
         try {
+            Response unknown = unknownModel(connectionName, modelName);
+            if (unknown != null) return unknown;
             org.saiku.service.ossie.OssieGraphService.GraphResult g =
                     ossieGraphService.ownershipGraph(connectionName, root, depth);
             return Response.ok(g).type(MediaType.APPLICATION_JSON).build();
@@ -341,6 +345,8 @@ public class AiOssieResource {
             @PathParam("model") String modelName,
             @jakarta.ws.rs.QueryParam("q") String q,
             @jakarta.ws.rs.DefaultValue("12") @jakarta.ws.rs.QueryParam("limit") int limit) {
+        aiPolicyGuard.assertCanSend(org.saiku.service.olap.ai.AiDataKind.RAW_ROW_DATA);
+        auditEnrichModel(connectionName, modelName);
         if (ossieGraphService == null) {
             return error("Ossie graph not wired");
         }
@@ -348,6 +354,8 @@ public class AiOssieResource {
             return Response.ok(List.of()).type(MediaType.APPLICATION_JSON).build();
         }
         try {
+            Response unknown = unknownModel(connectionName, modelName);
+            if (unknown != null) return unknown;
             return Response.ok(ossieGraphService.searchEntities(connectionName, q.trim(), limit))
                     .type(MediaType.APPLICATION_JSON)
                     .build();
@@ -369,6 +377,8 @@ public class AiOssieResource {
             @PathParam("connection") String connectionName,
             @PathParam("model") String modelName,
             @jakarta.ws.rs.QueryParam("id") String id) {
+        aiPolicyGuard.assertCanSend(org.saiku.service.olap.ai.AiDataKind.RAW_ROW_DATA);
+        auditEnrichModel(connectionName, modelName);
         if (ossieGraphService == null) {
             return error("Ossie graph not wired");
         }
@@ -376,6 +386,8 @@ public class AiOssieResource {
             return badRequest("id", "entity id required (?id=…)", List.of());
         }
         try {
+            Response unknown = unknownModel(connectionName, modelName);
+            if (unknown != null) return unknown;
             Map<String, Object> profile = ossieGraphService.entityProfile(connectionName, id);
             if (profile.isEmpty()) {
                 return Response.status(Response.Status.NOT_FOUND)
@@ -407,10 +419,14 @@ public class AiOssieResource {
             @PathParam("model") String modelName,
             @jakarta.ws.rs.QueryParam("flags") @jakarta.ws.rs.DefaultValue("60") int flagLimit,
             @jakarta.ws.rs.QueryParam("risk") @jakarta.ws.rs.DefaultValue("20") int riskLimit) {
+        aiPolicyGuard.assertCanSend(org.saiku.service.olap.ai.AiDataKind.RAW_ROW_DATA);
+        auditEnrichModel(connectionName, modelName);
         if (ossieGraphService == null) {
             return error("Ossie graph not wired");
         }
         try {
+            Response unknown = unknownModel(connectionName, modelName);
+            if (unknown != null) return unknown;
             return Response.ok(ossieGraphService.signals(connectionName, flagLimit, riskLimit))
                     .type(MediaType.APPLICATION_JSON)
                     .build();
@@ -1809,6 +1825,15 @@ public class AiOssieResource {
     private OssieModelDto visibleModel(String connectionName) {
         return OssieRoleContext.filterHidden(
                 ossieDiscoverService.getModel(connectionName), Set.copyOf(SessionRoles.currentRoles()));
+    }
+
+    /** 400 if the connection does not have this model. */
+    private Response unknownModel(String connectionName, String modelName) {
+        if (ossieDiscoverService == null) return error("Ossie discover not wired");
+        String actual = ossieDiscoverService.getModel(connectionName).getName();
+        if (modelName != null && modelName.equalsIgnoreCase(actual)) return null;
+        return badRequest(
+                "model", "model '" + modelName + "' not found on connection '" + connectionName + "'", List.of(actual));
     }
 
     /** The most rows of a query without values, which returns rows of the warehouse as they are. */
