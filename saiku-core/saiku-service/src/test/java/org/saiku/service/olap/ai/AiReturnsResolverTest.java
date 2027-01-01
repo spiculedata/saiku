@@ -253,4 +253,54 @@ public class AiReturnsResolverTest {
             assertEquals("returns", expected.getField());
         }
     }
+
+    /* saiku#2773: on a cube with PII, the default columns and the short names of Mondrian are not used. */
+
+    private void markQuarterAsPii() {
+        schema.dimensions
+                .get(AiSchema.key("Time"))
+                .hierarchies
+                .get(AiSchema.key("Time By"))
+                .levels
+                .get(AiSchema.key("Quarter"))
+                .pii = true;
+    }
+
+    @Test
+    public void cellWithoutReturns_namesEveryColumnThatIsNotPii() {
+        markQuarterAsPii();
+        for (String returns : new String[] {null, "", "  "}) {
+            assertEquals(
+                    "[Time].[Time By].[Year],[Product].[Products].[Product Family],[Measures].[Unit Sales]",
+                    AiReturnsResolver.resolveForCell(returns, schema, "[Measures].[Unit Sales]"));
+        }
+    }
+
+    @Test
+    public void cellWithoutReturns_leavesOutAPiiMeasure() {
+        schema.measures.get(AiSchema.key("Unit Sales")).pii = true;
+        String out = AiReturnsResolver.resolveForCell(null, schema, "[Measures].[Unit Sales]");
+        assertEquals("[Time].[Time By].[Year],[Time].[Time By].[Quarter],[Product].[Products].[Product Family]", out);
+    }
+
+    @Test
+    public void cellWithPii_refusesNamesThatOnlyMondrianKnows() {
+        markQuarterAsPii();
+        for (String returns : new String[] {
+            "[Time].[Quarter]", "[Time]", "[Time].[Time By] . [Quarter]", "[Time].[Time By].[1997].[Q1]"
+        }) {
+            try {
+                AiReturnsResolver.resolveForCell(returns, schema, null);
+                fail("accepted " + returns);
+            } catch (AiValidationException expected) {
+                assertEquals("returns", expected.getField());
+            }
+        }
+    }
+
+    @Test
+    public void cellWithoutPii_isUnchanged() {
+        assertNull(AiReturnsResolver.resolveForCell(null, schema, "[Measures].[Unit Sales]"));
+        assertEquals("[Time]", AiReturnsResolver.resolveForCell("[Time]", schema, null));
+    }
 }

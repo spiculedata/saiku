@@ -2832,18 +2832,17 @@ public class AiQueryResource {
         // Stage 2: rewrite the bare-caption returns clause to fully-qualified
         // MDX (saiku#782). A resolver AiValidationException short-circuits to
         // a 400; otherwise the resolved value is parked in resolvedReturns[0].
-        String[] resolvedReturns = {returns};
-        Response returnsError = rewriteDrillthroughReturns(name, returns, resolvedReturns);
-        if (returnsError != null) return returnsError;
-
-        // Stage 3: parse + validate the optional per-cell position (saiku#930)
-        // before touching the engine so a malformed value is a clean 400.
+        // The position comes first: it decides the measure that is returned by default. It is
+        // validated before touching the engine so a malformed value is a clean 400 (saiku#930).
         List<Integer>[] cellPositionHolder = parsePositionHolder();
         Response positionError = parseCellPosition(position, cellPositionHolder);
         if (positionError != null) return positionError;
         List<Integer> cellPosition = cellPositionHolder[0];
+        String[] resolvedReturns = {returns};
+        Response returnsError = rewriteDrillthroughReturns(name, cellPosition, returns, resolvedReturns);
+        if (returnsError != null) return returnsError;
 
-        // Stage 4: execute the drillthrough + serialise the response body,
+        // Stage 3: execute the drillthrough + serialise the response body,
         // translating the known failure modes to their typed envelopes.
         try {
             java.sql.ResultSet rs = cellPosition != null
@@ -2903,18 +2902,19 @@ public class AiQueryResource {
      * {@code returns} when no resolution applies). Returns a 400 Response when
      * the resolver raises {@link AiValidationException}; otherwise null.
      */
-    private Response rewriteDrillthroughReturns(String name, String returns, String[] out) {
-        if (returns == null || returns.trim().isEmpty() || cubeMetadataService == null) {
-            return null;
-        }
+    private Response rewriteDrillthroughReturns(String name, List<Integer> cellPosition, String returns, String[] out) {
+        org.saiku.service.util.QueryContext qc = thinQueryService.getContext(name);
+        // An unknown query has its own error later on.
+        if (qc == null) return null;
         try {
-            org.saiku.service.util.QueryContext qc = thinQueryService.getContext(name);
-            if (qc != null && qc.getOlapQuery() != null && qc.getOlapQuery().getCube() != null) {
+            if (qc.getOlapQuery() != null && qc.getOlapQuery().getCube() != null) {
                 org.saiku.olap.dto.SaikuCube cube = qc.getOlapQuery().getCube();
                 AiCubeRef ref =
                         new AiCubeRef(cube.getConnection(), cube.getCatalog(), cube.getSchema(), cube.getName());
                 AiSchema schema = cubeMetadataService.getSchema(ref);
-                out[0] = AiReturnsResolver.resolve(returns, schema);
+                if (schema == null) throw new IllegalStateException("no schema");
+                out[0] = AiReturnsResolver.resolveForCell(
+                        returns, schema, thinQueryService.drillthroughMeasure(name, cellPosition));
             }
         } catch (AiPiiException pe) {
             // saiku#902: distinguish PII refusal from a regular validation
@@ -2944,12 +2944,10 @@ public class AiQueryResource {
                     .entity(resp)
                     .type(MediaType.APPLICATION_JSON)
                     .build();
-        } catch (RuntimeException ignored) {
-            // Schema lookup failure shouldn't poison the drillthrough — fall
-            // through with the raw returns value and let Mondrian report
-            // whatever it reports. The 400-translation block in
-            // translateDrillthroughFailure handles the typical
-            // "in RETURN clause" message.
+        } catch (RuntimeException e) {
+            // Without the schema we cannot tell which columns are PII, so return no rows.
+            log.error("AI drillthrough: could not read the schema for {}", name, e);
+            return error("drillthrough failed");
         }
         return null;
     }
@@ -3139,60 +3137,19 @@ public class AiQueryResource {
         // copy here used the unowned get() and re-attached cross-user (IDOR,
         // saiku#1284; mirrors the JSON + columns endpoints' #1208/#1165-audit-3 fix).
         String name = resolveDrillthroughName(queryId);
-        // Resolve bare-caption returns to qualified MDX (saiku#782), mirroring
-        // the JSON endpoint so the two stay behaviourally consistent.
-        String resolvedReturns = returns;
-        if (returns != null && !returns.trim().isEmpty() && cubeMetadataService != null) {
-            try {
-                org.saiku.service.util.QueryContext qc = thinQueryService.getContext(name);
-                if (qc != null && qc.getOlapQuery() != null && qc.getOlapQuery().getCube() != null) {
-                    org.saiku.olap.dto.SaikuCube cube = qc.getOlapQuery().getCube();
-                    AiCubeRef ref =
-                            new AiCubeRef(cube.getConnection(), cube.getCatalog(), cube.getSchema(), cube.getName());
-                    AiSchema schema = cubeMetadataService.getSchema(ref);
-                    resolvedReturns = AiReturnsResolver.resolve(returns, schema);
-                }
-            } catch (AiValidationException ve) {
-                AiQueryResponse resp = new AiQueryResponse();
-                resp.setStatus(AiQueryResponse.Status.VALIDATION_ERROR);
-                resp.setError(ve.getMessage());
-                resp.setField(ve.getField());
-                if (ve.getAvailable() != null) resp.setAvailable(ve.getAvailable());
-                return Response.status(Response.Status.BAD_REQUEST)
-                        .entity(resp)
-                        .type(MediaType.APPLICATION_JSON)
-                        .build();
-            } catch (RuntimeException ignored) {
-                // Schema lookup failure shouldn't poison the export — fall
-                // through with the raw returns value (see JSON path).
-            }
-        }
-        // saiku#930: parse + validate position before touching the engine.
-        List<Integer> cellPosition = null;
-        if (position != null && !position.trim().isEmpty()) {
-            cellPosition = new ArrayList<>();
-            for (String p : position.split(":")) {
-                try {
-                    cellPosition.add(Integer.parseInt(p.trim()));
-                } catch (NumberFormatException nfe) {
-                    AiQueryResponse resp = new AiQueryResponse();
-                    resp.setStatus(AiQueryResponse.Status.VALIDATION_ERROR);
-                    resp.setError(
-                            "Malformed position '" + position
-                                    + "'. Expected \"col:row\" cell coordinates (column-axis index then row-axis index), e.g. \"2:1\".");
-                    resp.setField("position");
-                    return Response.status(Response.Status.BAD_REQUEST)
-                            .entity(resp)
-                            .type(MediaType.APPLICATION_JSON)
-                            .build();
-                }
-            }
-        }
+        // Same checks as the JSON endpoint: position (saiku#930), then returns (saiku#782).
+        List<Integer>[] cellPositionHolder = parsePositionHolder();
+        Response positionError = parseCellPosition(position, cellPositionHolder);
+        if (positionError != null) return positionError;
+        List<Integer> cellPosition = cellPositionHolder[0];
+        String[] resolvedReturns = {returns};
+        Response returnsError = rewriteDrillthroughReturns(name, cellPosition, returns, resolvedReturns);
+        if (returnsError != null) return returnsError;
         java.sql.ResultSet rs = null;
         try {
             rs = cellPosition != null
-                    ? thinQueryService.drillthrough(name, cellPosition, maxrows, resolvedReturns)
-                    : thinQueryService.drillthrough(name, maxrows, firstRowset, resolvedReturns);
+                    ? thinQueryService.drillthrough(name, cellPosition, maxrows, resolvedReturns[0])
+                    : thinQueryService.drillthrough(name, maxrows, firstRowset, resolvedReturns[0]);
             byte[] doc = thinQueryService.exportResultSetCsv(rs);
             String fileName = SaikuProperties.webExportCsvName + "-drillthrough.csv";
             return Response.ok(doc, "text/csv")
@@ -3267,7 +3224,12 @@ public class AiQueryResource {
         // drillthrough() so column discovery resolves on a different session.
         String name = resolveDrillthroughName(queryId);
         try {
-            List<Map<String, String>> cols = thinQueryService.drillthroughColumns(name);
+            String[] returns = {null};
+            Response returnsError = rewriteDrillthroughReturns(name, null, null, returns);
+            if (returnsError != null) return returnsError;
+            List<Map<String, String>> cols = returns[0] == null
+                    ? thinQueryService.drillthroughColumns(name)
+                    : thinQueryService.drillthroughColumns(name, returns[0]);
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("queryId", queryId);
             body.put("columns", cols);
