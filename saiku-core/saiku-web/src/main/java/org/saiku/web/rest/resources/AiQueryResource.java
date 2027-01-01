@@ -3822,14 +3822,41 @@ public class AiQueryResource {
             return badRequest(invalid, "not a valid MDX name for this request", null);
         }
 
+        if (!askRateLimiter.tryAcquire(askRateKey())) {
+            AiQueryResponse limited = new AiQueryResponse();
+            limited.setStatus(AiQueryResponse.Status.VALIDATION_ERROR);
+            limited.setError("Too many requests. Please retry shortly.");
+            return Response.status(429)
+                    .entity(limited)
+                    .type(MediaType.APPLICATION_JSON)
+                    .build();
+        }
+        String payerLevel = str(body.get("payerLevel"));
+        String trendLevel = str(body.get("trendLevel"));
+        String measureName;
+        // The names come from the AI schema, so that the caller's role and the PII marks apply.
+        try {
+            AiSchema schema = cubeMetadataService.getSchema(new AiCubeRef(connection, null, null, cube));
+            measureName = whatIfMeasure(schema, measure);
+            level = whatIfLevel(schema, "level", level);
+            if (payerLevel != null) payerLevel = whatIfLevel(schema, "payerLevel", payerLevel);
+            if (trendLevel != null) trendLevel = whatIfLevel(schema, "trendLevel", trendLevel);
+            // Query the cube that was checked: its connection may be stored under another spelling.
+            if (schema.canonicalCube != null) connection = schema.canonicalCube.getConnectionName();
+            cube = schema.getCubeName();
+        } catch (AiValidationException e) {
+            return badRequest(e.getField(), e.getMessage(), e.getAvailable());
+        } catch (RuntimeException e) {
+            return whatIfError(e);
+        }
+
         // A workspace alias can resolve to the same native connection as another name.
         // Lock the resolved connection itself, so both spellings serialize scenario state.
         org.olap4j.OlapConnection con;
         try {
             con = olapDiscoverService.getNativeConnection(connection);
         } catch (RuntimeException e) {
-            log.warn("Scenario what-if connection lookup failed", e);
-            return error("what-if failed: " + e.getMessage());
+            return whatIfError(e);
         }
         synchronized (con) {
             org.olap4j.Scenario prior = null;
@@ -3839,7 +3866,7 @@ public class AiQueryResource {
                 con.setScenario(scenario);
                 // The query MUST be scoped to the scenario member in the WHERE clause, or it just
                 // reads actuals — the write-back lives on [Scenario].[<id>].
-                String mdx = "SELECT {[Measures].[" + measure + "]} ON COLUMNS, " + level
+                String mdx = "SELECT {" + measureName + "} ON COLUMNS, " + level
                         + ".Members ON ROWS FROM [" + cube + "] WHERE [Scenario].[Scenario].[" + scenario.getId()
                         + "]";
                 log.info("Scenario what-if MDX: {}", mdx);
@@ -3875,17 +3902,15 @@ public class AiQueryResource {
                     // cross-dimension aggregates, so we distribute the portfolio delta across payer /
                     // month in proportion to the changed member's mix — which is exactly where the
                     // re-allocated value lands.
-                    String payerLevel = str(body.get("payerLevel"));
-                    String trendLevel = str(body.get("trendLevel"));
                     String memberSlicer = "(" + member + ")";
                     java.util.LinkedHashMap<String, Double> payerAct =
-                            payerLevel == null ? null : queryLevelAgg(st, measure, payerLevel, cube, null);
+                            payerLevel == null ? null : queryLevelAgg(st, measureName, payerLevel, cube, null);
                     java.util.LinkedHashMap<String, Double> payerMix =
-                            payerLevel == null ? null : queryLevelAgg(st, measure, payerLevel, cube, memberSlicer);
+                            payerLevel == null ? null : queryLevelAgg(st, measureName, payerLevel, cube, memberSlicer);
                     java.util.LinkedHashMap<String, Double> trendAct =
-                            trendLevel == null ? null : queryLevelAgg(st, measure, trendLevel, cube, null);
+                            trendLevel == null ? null : queryLevelAgg(st, measureName, trendLevel, cube, null);
                     java.util.LinkedHashMap<String, Double> trendMix =
-                            trendLevel == null ? null : queryLevelAgg(st, measure, trendLevel, cube, memberSlicer);
+                            trendLevel == null ? null : queryLevelAgg(st, measureName, trendLevel, cube, memberSlicer);
 
                     // 2) write the new value into the scenario (engine re-allocates the delta)
                     actual.getCell(actual.getAxes().get(0).getPositions().get(0), rows.get(targetRow))
@@ -3904,6 +3929,7 @@ public class AiQueryResource {
                         whatifTotal += w;
                     }
                     double delta = whatifTotal - actualTotal;
+                    suppressSmallCounts(measure, out);
                     java.util.Map<String, Object> resp = new java.util.LinkedHashMap<>();
                     resp.put("measure", measure);
                     resp.put("policy", policy.name());
@@ -3911,16 +3937,20 @@ public class AiQueryResource {
                     resp.put("rows", out);
                     resp.put("actualTotal", actualTotal);
                     resp.put("whatifTotal", whatifTotal);
-                    if (payerAct != null) resp.put("payer", distributeDelta(payerAct, payerMix, delta));
-                    if (trendAct != null) resp.put("trend", distributeDelta(trendAct, trendMix, delta));
+                    if (payerAct != null) {
+                        List<Map<String, Object>> payer = distributeDelta(payerAct, payerMix, delta);
+                        suppressSmallCounts(measure, payer);
+                        resp.put("payer", payer);
+                    }
+                    if (trendAct != null) {
+                        List<Map<String, Object>> trend = distributeDelta(trendAct, trendMix, delta);
+                        suppressSmallCounts(measure, trend);
+                        resp.put("trend", trend);
+                    }
                     return Response.ok(resp).type(MediaType.APPLICATION_JSON).build();
                 }
             } catch (RuntimeException | java.sql.SQLException e) {
-                log.warn("Scenario what-if failed", e);
-                Throwable root = e;
-                while (root.getCause() != null && root.getCause() != root) root = root.getCause();
-                return error("what-if failed: " + e.getMessage() + " | root: "
-                        + root.getClass().getSimpleName() + ": " + root.getMessage());
+                return whatIfError(e);
             } finally {
                 try {
                     con.setScenario(prior);
@@ -3952,6 +3982,58 @@ public class AiQueryResource {
         return null;
     }
 
+    /** Logs the exception under a reference, which is all that the caller gets. */
+    private Response whatIfError(Exception e) {
+        String reference = java.util.UUID.randomUUID().toString().substring(0, 8);
+        log.warn("Scenario what-if failed (reference {})", reference, e);
+        return error("what-if failed (reference " + reference + ")");
+    }
+
+    /** The unique name of a level of the cube that is not PII. */
+    private static String whatIfLevel(AiSchema schema, String field, String uniqueName) {
+        List<String> available = new ArrayList<>();
+        for (AiSchema.Dimension dimension : schema.dimensions.values()) {
+            for (AiSchema.Hierarchy hierarchy : dimension.hierarchies.values()) {
+                for (AiSchema.Level l : hierarchy.levels.values()) {
+                    if (l.pii) continue;
+                    if (uniqueName.equalsIgnoreCase(l.uniqueName)) return l.uniqueName;
+                    available.add(l.uniqueName);
+                }
+            }
+        }
+        throw new AiValidationException(field, "unknown level, or one that holds personal data", available);
+    }
+
+    /** The unique name of a measure of the cube that is not PII. */
+    private static String whatIfMeasure(AiSchema schema, String name) {
+        List<String> available = new ArrayList<>();
+        for (AiSchema.Measure m : schema.measures.values()) {
+            if (m.pii) continue;
+            if (name.equalsIgnoreCase(m.name) || ("[Measures].[" + name + "]").equalsIgnoreCase(m.uniqueName)) {
+                return m.uniqueName;
+            }
+            available.add(m.name);
+        }
+        throw new AiValidationException("measure", "unknown measure, or one that holds personal data", available);
+    }
+
+    /**
+     * The k-anonymity rule of {@code /ai/query} for rows of plain numbers: if the measure is a count,
+     * a row with a small one gets no numbers.
+     */
+    private void suppressSmallCounts(String measure, List<Map<String, Object>> rows) {
+        if (!org.saiku.service.olap.ai.KAnonymityFilter.COUNT_MEASURE
+                .matcher(measure)
+                .find()) return;
+        for (Map<String, Object> row : rows) {
+            if (kAnonymityFilter.shouldSuppress((int) Math.ceil((double) row.get("actual")))) {
+                row.put("actual", null);
+                row.put("whatif", null);
+                row.put("suppressed", true);
+            }
+        }
+    }
+
     private static String str(Object o) {
         return o == null ? null : String.valueOf(o).isBlank() ? null : String.valueOf(o);
     }
@@ -3964,8 +4046,8 @@ public class AiQueryResource {
     private java.util.LinkedHashMap<String, Double> queryLevelAgg(
             org.olap4j.OlapStatement st, String measure, String levelUnique, String cube, String whereClause)
             throws java.sql.SQLException {
-        String mdx = "SELECT {[Measures].[" + measure + "]} ON COLUMNS, " + levelUnique + ".Members ON ROWS FROM ["
-                + cube + "]" + (whereClause == null ? "" : " WHERE " + whereClause);
+        String mdx = "SELECT {" + measure + "} ON COLUMNS, " + levelUnique + ".Members ON ROWS FROM [" + cube + "]"
+                + (whereClause == null ? "" : " WHERE " + whereClause);
         org.olap4j.CellSet cs = st.executeOlapQuery(mdx);
         java.util.List<org.olap4j.Position> rows = cs.getAxes().get(1).getPositions();
         org.olap4j.Position col0 = cs.getAxes().get(0).getPositions().get(0);

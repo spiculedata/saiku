@@ -93,4 +93,14 @@ public class NotebookCubeResolverTest {
         ref.setCubeName("Sales");
         assertEquals(sales, NotebookCubeResolver.resolve(svc, ref));
     }
+
+    /** saiku#2773: "hr_sales" can be "sales" with an old prefix, but not if there is a real "hr_sales". */
+    @Test
+    public void resolve_prefersTheExactConnectionOverOneWithAPrefix() {
+        SaikuCube plain = cube("sales", "FoodMart", "FoodMart", "Sales");
+        SaikuCube exact = cube("hr_sales", "FoodMart", "FoodMart", "Sales");
+        AiCubeRef ref = new AiCubeRef("hr_sales", "FoodMart", "FoodMart", "Sales");
+        assertSame(exact, NotebookCubeResolver.resolve(fixedCatalogue(List.of(plain, exact)), ref));
+        assertSame(plain, NotebookCubeResolver.resolve(fixedCatalogue(List.of(plain)), ref));
+    }
 }

@@ -88,7 +88,7 @@ public final class AiReturnsResolver {
      * @param cellMeasure unique name of the cell's stored measure, or null if it has none
      */
     public static String resolveForCell(String returns, AiSchema schema, String cellMeasure) {
-        if (schema == null || !hasPii(schema)) return resolve(returns, schema);
+        if (schema == null || !schema.incomplete && !hasPii(schema)) return resolve(returns, schema);
         Set<String> allowed = new LinkedHashSet<>();
         for (AiSchema.Dimension dim : schema.dimensions.values()) {
             for (AiSchema.Hierarchy hier : dim.hierarchies.values()) {

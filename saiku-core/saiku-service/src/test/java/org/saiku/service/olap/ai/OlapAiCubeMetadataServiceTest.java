@@ -184,11 +184,30 @@ public class OlapAiCubeMetadataServiceTest {
         OlapAiCubeMetadataService brokenSvc = new OlapAiCubeMetadataService();
         brokenSvc.setDiscoverService(new BrokenMiddleDimDiscover());
         AiSchema schema = brokenSvc.getSchema(new AiCubeRef("foodmart", "FoodMart", "FoodMart", "Sales"));
+        assertTrue("a part is missing", schema.incomplete);
 
         assertTrue("Time dim survives", schema.dimensions.containsKey(AiSchema.key("Time")));
         assertTrue(
                 "Product dim survives even though Broken was in between",
                 schema.dimensions.containsKey(AiSchema.key("Product")));
+    }
+
+    /** saiku#2773: "hr_sales" must not be answered with the cube, and the PII marks, of "sales". */
+    @Test
+    public void exactConnectionWinsOverOneWithAPrefix() {
+        OlapAiCubeMetadataService twoCubes = new OlapAiCubeMetadataService();
+        twoCubes.setDiscoverService(new OlapDiscoverService() {
+            @Override
+            public List<SaikuCube> getAllCubes() {
+                return Arrays.asList(
+                        new SaikuCube("sales", "[Sales]", "Sales", "Sales", "FoodMart", "FoodMart"),
+                        new SaikuCube("hr_sales", "[Sales]", "Sales", "Sales", "FoodMart", "FoodMart"));
+            }
+        });
+        for (String connection : new String[] {"hr_sales", "sales"}) {
+            AiSchema schema = twoCubes.getSchema(new AiCubeRef(connection, "FoodMart", "FoodMart", "Sales"));
+            assertEquals(connection, schema.canonicalCube.getConnectionName());
+        }
     }
 
     /**
@@ -202,6 +221,7 @@ public class OlapAiCubeMetadataServiceTest {
         OlapAiCubeMetadataService brokenSvc = new OlapAiCubeMetadataService();
         brokenSvc.setDiscoverService(new BrokenHierarchyDiscover());
         AiSchema schema = brokenSvc.getSchema(new AiCubeRef("foodmart", "FoodMart", "FoodMart", "Sales"));
+        assertTrue("a part is missing", schema.incomplete);
 
         AiSchema.Dimension time = schema.dimensions.get(AiSchema.key("Time"));
         assertNotNull("Time dim itself still registered", time);
@@ -223,6 +243,7 @@ public class OlapAiCubeMetadataServiceTest {
                 schema.dimensions.get(AiSchema.key("Time")).hierarchies.get(AiSchema.key("Time By"));
         assertNotNull("hierarchy still registered when one level fails", timeBy);
         assertTrue("good level (Year) survives", timeBy.levels.containsKey(AiSchema.key("Year")));
+        assertTrue("its PII mark could not be read", timeBy.levels.get(AiSchema.key("Quarter")).pii);
     }
 
     /* ----- saiku#778 visible flag ----- */

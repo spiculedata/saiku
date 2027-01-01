@@ -9,16 +9,12 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Base64;
-import java.util.Map;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -26,9 +22,7 @@ import org.junit.Test;
 /** saiku#2773: no PII column in an AI drill-through. Here the name of a customer is PII. */
 public class AiDrillthroughPiiIT {
 
-    private static final String DATASOURCES = "/rest/saiku/admin/datasources";
     private static final String AI = "/rest/saiku/api/ai";
-    /** Without an underscore: Saiku takes what comes before one as the name of a workspace. */
     private static final String NAME = "piimart";
 
     private SaikuItHarness harness;
@@ -37,34 +31,11 @@ public class AiDrillthroughPiiIT {
     @Before
     public void createDatasource() throws Exception {
         harness = SaikuItHarness.shared();
-        JsonNode foodmart = null;
-        for (JsonNode entry : harness.parse(harness.getAuth(DATASOURCES))) {
-            if (entry.path("connectionname").asText().endsWith("foodmart")) {
-                foodmart = entry;
-            }
-        }
-        assertTrue("the demo datasource is listed", foodmart != null);
-        String seed;
-        try (var in = org.saiku.launcher.SaikuLauncher.class.getResourceAsStream("/seed/FoodMart4.xml")) {
-            seed = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        }
-        String level = "(<Level attribute='Name'>\\s*<Annotations>)";
-        String annotated = seed.replaceFirst(level, "$1<Annotation name='saiku.semantic.pii'>true</Annotation>");
-        assertFalse("the level of customer names is marked", seed.equals(annotated));
-        Path schema = harness.home().resolve("data").resolve("PiiFoodMart.xml");
-        Files.createDirectories(schema.getParent());
-        Files.writeString(schema, annotated);
-        String advanced = String.join(
-                "\n",
-                "name=" + NAME,
-                "driver=mondrian.olap4j.MondrianOlap4jDriver",
-                "location=jdbc:mondrian:Jdbc=" + foodmart.path("jdbcurl").asText() + ";Catalog=" + schema.toUri()
-                        + ";JdbcDrivers=" + foodmart.path("driver").asText(),
-                "username=" + foodmart.path("username").asText(),
-                "password=");
-        String body = new ObjectMapper().writeValueAsString(Map.of("id", NAME, "advanced", advanced));
-        HttpResponse<String> created = harness.postAuthJson(DATASOURCES, body);
-        assertEquals(created.body(), 200, created.statusCode());
+        FoodMartVariant.create(
+                harness,
+                NAME,
+                "(<Level attribute='Name'>\\s*<Annotations>)",
+                "$1<Annotation name='saiku.semantic.pii'>true</Annotation>");
 
         String cube = NAME + "/FoodMart/FoodMart/Sales";
         HttpResponse<String> cubeSchema = harness.getAuth(AI + "/schema/" + cube);
@@ -84,7 +55,7 @@ public class AiDrillthroughPiiIT {
 
     @After
     public void deleteDatasource() throws Exception {
-        harness.deleteAuth(DATASOURCES + "/" + NAME);
+        FoodMartVariant.delete(harness, NAME);
     }
 
     private HttpResponse<String> drill(String suffix) throws Exception {

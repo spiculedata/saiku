@@ -282,6 +282,10 @@ public class AiSchema {
      *  {@link OlapAiCubeMetadataService}. */
     public java.util.Map<String, Object> requestSchema;
 
+    /** True if a part of the cube could not be read, so that a PII column may be missing here. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean incomplete;
+
     public AiSchema(String cubeId, String cubeName, String cubeUniqueName) {
         this.cubeId = cubeId;
         this.cubeName = cubeName;

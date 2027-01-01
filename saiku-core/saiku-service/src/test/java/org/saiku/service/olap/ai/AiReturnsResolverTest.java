@@ -303,4 +303,13 @@ public class AiReturnsResolverTest {
         assertNull(AiReturnsResolver.resolveForCell(null, schema, "[Measures].[Unit Sales]"));
         assertEquals("[Time]", AiReturnsResolver.resolveForCell("[Time]", schema, null));
     }
+
+    /** A part that could not be read may hold a PII column, so the known columns are named. */
+    @Test
+    public void cellOfAnIncompleteSchema_namesTheKnownColumns() {
+        schema.incomplete = true;
+        assertEquals(
+                "[Time].[Time By].[Year],[Time].[Time By].[Quarter],[Product].[Products].[Product Family]",
+                AiReturnsResolver.resolveForCell(null, schema, null));
+    }
 }
