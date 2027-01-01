@@ -481,11 +481,16 @@ public class SecurityAwareConnectionManager extends AbstractConnectionManager
         if (username != null) {
             // saiku#2341: the credential is held outside the session map and read only here.
             char[] password = sessionService.passthroughCredential();
-            datasource.getProperties().setProperty("username", username);
+            // A copy: every user gets the same instance from the datasource manager.
+            Properties props = new Properties();
+            props.putAll(datasource.getProperties());
+            props.setProperty(ISaikuConnection.USERNAME_KEY, username);
+            props.remove(ISaikuConnection.PASSWORD_KEY);
+            props.remove(ISaikuConnection.PASSWORD_ENCRYPT_KEY);
             if (password != null) {
-                datasource.getProperties().setProperty("password", new String(password));
+                props.setProperty(ISaikuConnection.PASSWORD_KEY, new String(password));
             }
-            return datasource;
+            return new SaikuDatasource(datasource.getName(), datasource.getType(), props);
         }
 
         return null;

@@ -86,16 +86,41 @@ public class SecurityAwareConnectionManagerPassThroughTest {
         assertNull("no identity in session -> no datasource to connect with", result);
     }
 
+    @Test
+    public void passThrough_does_not_change_the_shared_datasource() throws Exception {
+        Properties props = new Properties();
+        props.setProperty("username", "stored");
+        props.setProperty("password", "stored-password");
+        props.setProperty("location", "jdbc:x");
+        SaikuDatasource shared = new SaikuDatasource("ds", SaikuDatasource.Type.OLAP, props);
+        Properties before = (Properties) props.clone();
+
+        SaikuDatasource first = invokeHandlePassThrough(Map.of("username", "first"), "one".toCharArray(), shared);
+        assertEquals("the shared instance stays as it is", before, shared.getProperties());
+        SaikuDatasource second = invokeHandlePassThrough(Map.of("username", "second"), null, shared);
+
+        assertEquals("one", first.getProperties().getProperty("password"));
+        assertEquals("first", first.getProperties().getProperty("username"));
+        assertEquals("jdbc:x", second.getProperties().getProperty("location"));
+        assertNull(
+                "a user without a credential gets no other password",
+                second.getProperties().getProperty("password"));
+    }
+
     private static SaikuDatasource invokeHandlePassThrough(Map<String, Object> session) throws Exception {
         return invokeHandlePassThrough(session, null);
     }
 
     private static SaikuDatasource invokeHandlePassThrough(Map<String, Object> session, char[] credential)
             throws Exception {
+        return invokeHandlePassThrough(
+                session, credential, new SaikuDatasource("ds", SaikuDatasource.Type.OLAP, new Properties()));
+    }
+
+    private static SaikuDatasource invokeHandlePassThrough(
+            Map<String, Object> session, char[] credential, SaikuDatasource datasource) throws Exception {
         SecurityAwareConnectionManager mgr = new SecurityAwareConnectionManager();
         mgr.setSessionService(new FakeSessionService(session, credential));
-
-        SaikuDatasource datasource = new SaikuDatasource("ds", SaikuDatasource.Type.OLAP, new Properties());
 
         Method m = SecurityAwareConnectionManager.class.getDeclaredMethod("handlePassThrough", SaikuDatasource.class);
         m.setAccessible(true);
