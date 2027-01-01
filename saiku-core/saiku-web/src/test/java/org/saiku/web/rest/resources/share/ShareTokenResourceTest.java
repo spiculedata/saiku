@@ -264,4 +264,44 @@ public class ShareTokenResourceTest {
             return adminRoles;
         }
     }
+
+    /** The guest filter refuses a token whose owner is not an enabled account, so making one is refused too. */
+    @Test
+    public void an_owner_without_an_account_cannot_make_a_token_that_would_never_open() {
+        session.username = "ann";
+        ds.allow("/q.saikudash");
+        ShareTokenResource.MintRequest req = new ShareTokenResource.MintRequest();
+        req.dashboardPath = "/q.saikudash";
+
+        resource.setOwnerResolver(username -> org.saiku.web.schedule.OwnerIdentity.absent());
+        Response refused = resource.mint(req);
+        assertEquals(409, refused.getStatus());
+        assertTrue(
+                refused.getEntity().toString(), refused.getEntity().toString().contains("user list"));
+
+        resource.setOwnerResolver(username -> org.saiku.web.schedule.OwnerIdentity.present(List.of("ROLE_USER")));
+        assertEquals(200, resource.mint(req).getStatus());
+    }
+
+    /** A plain Basic request has a logged-in principal but no Saiku session. */
+    @Test
+    public void a_token_made_without_a_saiku_session_still_has_its_owner() {
+        session.username = "admin";
+        ds.allow("/q.saikudash");
+        org.saiku.web.rest.resources.RoleTestSupport.authenticate("admin", List.of("ROLE_USER"));
+        resource.setSessionService(new SessionService() {
+            @Override
+            public Map<String, Object> getAllSessionObjects() {
+                return Map.of();
+            }
+        });
+        ShareTokenResource.MintRequest req = new ShareTokenResource.MintRequest();
+        req.dashboardPath = "/q.saikudash";
+
+        Response minted = resource.mint(req);
+
+        assertEquals(200, minted.getStatus());
+        String token = (String) ((Map<?, ?>) minted.getEntity()).get("token");
+        assertEquals("admin", store.load(token).createdBy);
+    }
 }

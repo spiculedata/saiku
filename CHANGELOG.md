@@ -5,6 +5,47 @@ All notable changes to Saiku are documented here. This project follows
 
 ## Unreleased
 
+## 4.13.3 — 2026-12-31
+
+A bug-fix release for busy servers, where several people query, save or share at the same moment. We recommend it to everyone, and especially to servers where people share folders. It includes Mondrian 4.8.1.35.
+
+### Upgrade notes (read before upgrading)
+
+- **Some headings in the CSV export of a drill-through change.** They now match the headings in the drill-through window. Check anything that reads those files by column name (saiku#2753).
+- **Making a share link, embed token or public embed needs an account in the admin user list.** Links made by someone who is only in `users.properties` or an external directory never opened. Saiku now refuses to make them and says why (saiku#2762).
+
+### Fixed
+
+**Queries**
+
+- **Identical queries sent at the same moment** all succeed. Some failed when the query had a calculated measure (saiku#2745).
+- **Queries no longer hang for up to 300 seconds** after a load was interrupted, for example by a short database outage (saiku#2747).
+- **"Query required more than 12 iterations"** no longer appears when queries run beside a datasource reload (saiku#2755).
+- **Drill-through headings** always name the column below them (saiku#2753).
+- **MySQL:** Mondrian datasources get SQL with MySQL's own quoting, which MySQL accepts. Views that use MySQL's JSON operators still fail, and MariaDB isn't fixed yet (part of saiku#1886).
+- **`TopCount` with a count of zero** returns nothing, where it could return every member.
+
+**XMLA**
+
+- **An XMLA query no longer closes the connection that other queries are using** (saiku#2746).
+- **Requests in Tabular format work for users with a restricted role** (saiku#2754).
+
+**Saving and sharing**
+
+- **Files are replaced in one step.** Someone who reads a file during a save gets the old or the new version, never an empty or half-written one, and a failed save keeps the old version (saiku#2748).
+- **Changes made at the same moment are all kept:** comments and dashboard versions (saiku#2749), preferences (saiku#2750), and folder permissions. A permission change that can't be stored now gives an error.
+- **A datasource stays available while it's saved**, and two saves at once both succeed (saiku#2744, saiku#2756).
+
+**Shared dashboards and embeds**
+
+- **Shared dashboards** open for guests when a tile has auto-refresh, chart options or conditional formatting (saiku#2760).
+- **Embed tokens** work with or without a leading slash in the path, and when they're made with a plain Basic login, so the quickstart's example works as written (saiku#2761).
+- **Changes to share links and embed tokens** made at the same moment are all kept.
+
+**Logins**
+
+- **Logging out in one browser** leaves your other logins working (saiku#2751).
+
 ## 4.13.2 — 2026-12-31
 
 A security release. We recommend it to everyone, and especially to servers where people share folders. There are no other changes and no upgrade steps.

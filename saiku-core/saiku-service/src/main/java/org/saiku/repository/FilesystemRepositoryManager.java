@@ -25,11 +25,8 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
-import java.io.FileOutputStream;
-import java.io.FileWriter;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStreamWriter;
 import java.io.UnsupportedEncodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -186,9 +183,11 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
 
     /** Write an {@link AclEntry} to {@code folder/acl.json}. */
     private void seedAcl(File folder, AclEntry entry) {
-        Acl2 acl2 = new Acl2(folder);
-        acl2.addEntry(folder.getPath(), entry);
-        acl2.serialize(folder);
+        synchronized (Acl2.SIDECAR_LOCK) {
+            Acl2 acl2 = new Acl2(folder);
+            acl2.addEntry(folder.getPath(), entry);
+            acl2.serialize(folder);
+        }
     }
 
     /** {@code defaultRole} → READ; SECURED; admin owner. The {@code /homes/} default. */
@@ -245,26 +244,28 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
             throw new SaikuServiceException("Home folder name does not match the resolved identity");
         }
 
-        // saiku#1907 F5: the folder NAME is the ownership authority (ownsHome already treats it so).
-        Acl2 acl2 = new Acl2(node);
-        AclEntry existing = acl2.getEntry(node.getPath());
-        if (existing != null && Usernames.sameUser(existing.getOwner(), u)) {
-            return; // owner already correct — non-clobbering (preserves user-set shares on the home).
+        synchronized (Acl2.SIDECAR_LOCK) {
+            // saiku#1907 F5: the folder NAME is the ownership authority (ownsHome already treats it so).
+            Acl2 acl2 = new Acl2(node);
+            AclEntry existing = acl2.getEntry(node.getPath());
+            if (existing != null && Usernames.sameUser(existing.getOwner(), u)) {
+                return; // owner already correct — non-clobbering (preserves user-set shares on the home).
+            }
+            if (existing != null) {
+                // A foreign/stale owner (planted state, or a stale absolute key surfaced by a rename):
+                // RESTORE ownership to the namesake and self-heal. The previous throw was silently
+                // swallowed by SessionResource and made planted bad state permanent, while protecting
+                // nothing (two distinct case-variant external accounts still canonicalise to one
+                // identity). Log WARN so operators see it.
+                log.warn(
+                        "Restoring ownership of home '{}' to '{}' (was '{}') — saiku#1907 F5",
+                        node.getName(),
+                        u,
+                        existing.getOwner());
+            }
+            acl2.addEntry(node.getPath(), new AclEntry(u, AclType.PRIVATE, null, null));
+            acl2.serialize(node);
         }
-        if (existing != null) {
-            // A foreign/stale owner (planted state, or a stale absolute key surfaced by a rename):
-            // RESTORE ownership to the namesake and self-heal. The previous throw was silently
-            // swallowed by SessionResource and made planted bad state permanent, while protecting
-            // nothing (two distinct case-variant external accounts still canonicalise to one
-            // identity). Log WARN so operators see it.
-            log.warn(
-                    "Restoring ownership of home '{}' to '{}' (was '{}') — saiku#1907 F5",
-                    node.getName(),
-                    u,
-                    existing.getOwner());
-        }
-        acl2.addEntry(node.getPath(), new AclEntry(u, AclType.PRIVATE, null, null));
-        acl2.serialize(node);
     }
 
     /**
@@ -699,27 +700,16 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
                 throw new SaikuServiceException("You don't have permission to write to " + path);
             }
 
-            // saiku#1936: the pre-write cleanup used to be
-            // `getNode("./" + basename)`, which resolves to the DATADIR ROOT — so saving
-            // "/homes/<u>/foo.json" silently deleted an unrelated "<datadir>/foo.json" and
-            // left the real target to be truncated by FileWriter below. There is nothing to
-            // clean up: `new FileWriter(resNode)` truncates the file we are about to write,
-            // and the resolved target must NOT be unlinked first (a later IOException would
-            // then leave nothing behind instead of the previous content).
+            // saiku#1936: resolve the target itself; an earlier cleanup step resolved to the datadir
+            // ROOT and deleted an unrelated file there. saiku#2748: the write replaces the file in
+            // one step, so a concurrent reader never sees it empty and a failure keeps the old content.
             File resNode = this.createNode(path);
-
-            FileWriter fileWriter;
 
             try {
                 if (resNode.getParentFile() != null && !resNode.getParentFile().exists()) {
                     resNode.getParentFile().mkdirs();
                 }
-
-                fileWriter = new FileWriter(resNode);
-
-                fileWriter.write((String) file);
-                fileWriter.flush();
-                fileWriter.close();
+                AtomicFiles.write(resNode.toPath(), (String) file);
             } catch (IOException e) {
                 log.error("Failed to write file to {}", path, e);
             }
@@ -757,16 +747,18 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
             return;
         }
         try {
-            Acl2 acl2 = new Acl2(resNode);
-            if (userService != null) {
-                acl2.setAdminRoles(userService.getAdminRoles());
-                acl2.setHomesRoot(homesRoot());
-            }
-            AclType ancestorType = acl2.nearestAncestorAclType(resNode);
-            boolean privateContext = (ancestorType == null || ancestorType == AclType.PRIVATE);
-            if (privateContext && acl2.getEntry(resNode.getPath()) == null) {
-                acl2.addEntry(resNode.getPath(), new AclEntry(user, AclType.PRIVATE, null, null));
-                acl2.serialize(resNode);
+            synchronized (Acl2.SIDECAR_LOCK) {
+                Acl2 acl2 = new Acl2(resNode);
+                if (userService != null) {
+                    acl2.setAdminRoles(userService.getAdminRoles());
+                    acl2.setHomesRoot(homesRoot());
+                }
+                AclType ancestorType = acl2.nearestAncestorAclType(resNode);
+                boolean privateContext = (ancestorType == null || ancestorType == AclType.PRIVATE);
+                if (privateContext && acl2.getEntry(resNode.getPath()) == null) {
+                    acl2.addEntry(resNode.getPath(), new AclEntry(user, AclType.PRIVATE, null, null));
+                    acl2.serialize(resNode);
+                }
             }
         } catch (Exception e) {
             // Never fail the save because the ACL stamp failed; the getMethods fail-closed
@@ -812,7 +804,9 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
         // saiku#2525: a deleted node's per-file entry (or a legacy key for it) must not linger in
         // the parent's sidecar — best-effort, so an unreadable sidecar is left untouched.
         if (removed.getParentFile() != null) {
-            removeAclKey(removed.getParentFile(), removed.getPath());
+            synchronized (Acl2.SIDECAR_LOCK) {
+                removeAclKey(removed.getParentFile(), removed.getPath());
+            }
         }
     }
 
@@ -889,14 +883,16 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
         }
         // saiku#2525: capture BEFORE the move — src stops existing once Files.move lands.
         boolean srcIsDirectory = src.isDirectory();
-        try {
-            Files.move(src.toPath(), dest.toPath());
-        } catch (IOException e) {
-            throw new RepositoryException("Failed to move " + source + " to " + target + ": " + e.getMessage());
+        synchronized (Acl2.SIDECAR_LOCK) {
+            try {
+                Files.move(src.toPath(), dest.toPath());
+            } catch (IOException e) {
+                throw new RepositoryException("Failed to move " + source + " to " + target + ": " + e.getMessage());
+            }
+            // saiku#2525: carry the ACL state across the move (re-key sidecars under a moved directory;
+            // migrate a moved file's per-file entry to the destination parent's sidecar).
+            carryAclStateAfterMove(srcIsDirectory, src, dest);
         }
-        // saiku#2525: carry the ACL state across the move (re-key sidecars under a moved directory;
-        // migrate a moved file's per-file entry to the destination parent's sidecar).
-        carryAclStateAfterMove(srcIsDirectory, src, dest);
     }
 
     /**
@@ -1029,7 +1025,7 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
         if (parent != null && !parent.exists() && !parent.mkdirs()) {
             throw new IOException("Could not create the folder for the ACL sidecar");
         }
-        new ObjectMapper().writeValue(sidecar, map);
+        AtomicFiles.write(sidecar.toPath(), new ObjectMapper().writeValueAsString(map));
     }
 
     /**
@@ -1114,21 +1110,10 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
 
         } else {
 
-            String filename = path;
-
-            File check = this.getNode(filename);
-            if (check.exists()) {
-                check.delete();
-            }
-
-            f = this.createNode(filename);
-            FileWriter fileWriter;
+            // saiku#2748: replaced in one step; this used to delete the file and then write it again.
+            f = this.createNode(path);
             try {
-                fileWriter = new FileWriter(f);
-
-                fileWriter.write((String) file);
-                fileWriter.flush();
-                fileWriter.close();
+                AtomicFiles.write(f.toPath(), (String) file);
             } catch (IOException e) {
                 log.error("Failed to write internal file {}", path, e);
             }
@@ -1153,17 +1138,10 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
         if (resNode.getParentFile() != null && !resNode.getParentFile().exists()) {
             resNode.getParentFile().mkdirs();
         }
-        if (resNode.exists()) {
-            resNode.delete();
-        }
         log.debug("Saving binary file to {}", resNode);
 
-        byte[] bytes = new byte[1024];
-        try (FileOutputStream outputStream = new FileOutputStream(resNode)) {
-            int read;
-            while ((read = file.read(bytes)) != -1) {
-                outputStream.write(bytes, 0, read);
-            }
+        try {
+            AtomicFiles.write(resNode.toPath(), file::transferTo);
         } catch (IOException e) {
             log.error("Failed to write binary file to {}", resNode, e);
         }
@@ -1391,20 +1369,26 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
             log.error("Could not get file/folder " + object, e);
         }
 
-        Acl2 acl2 = new Acl2(node);
-        acl2.setAdminRoles(userService.getAdminRoles());
-        acl2.setHomesRoot(homesRoot());
+        synchronized (Acl2.SIDECAR_LOCK) {
+            Acl2 acl2 = new Acl2(node);
+            acl2.setAdminRoles(userService.getAdminRoles());
+            acl2.setHomesRoot(homesRoot());
 
-        if (acl2.canGrant(node, username, roles)) {
-            if (node != null) {
-                // Key by absolute path (was the relative `object`, which never
-                // matched getMethods' file.getPath() lookup) and let serialize
-                // write to the node's acl-home — its parent folder's acl.json
-                // for a file — so a per-dashboard ACL actually persists and is
-                // enforced. The constructor pre-loaded sibling entries, so this
-                // merges instead of clobbering them (#940).
-                acl2.addEntry(node.getPath(), ae);
-                acl2.serialize(node);
+            if (acl2.canGrant(node, username, roles)) {
+                if (node != null) {
+                    // Key by absolute path (was the relative `object`, which never
+                    // matched getMethods' file.getPath() lookup) and let serialize
+                    // write to the node's acl-home — its parent folder's acl.json
+                    // for a file — so a per-dashboard ACL actually persists and is
+                    // enforced. The constructor pre-loaded sibling entries, so this
+                    // merges instead of clobbering them (#940).
+                    acl2.addEntry(node.getPath(), ae);
+                    try {
+                        acl2.store(node);
+                    } catch (IOException e) {
+                        throw new RepositoryException("Could not store the permissions of " + object, e);
+                    }
+                }
             }
         }
     }
@@ -1540,9 +1524,8 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
         // with e.g. -Dfile.encoding=ISO-8859-1 or a Cp1252 default locale, an accented
         // datasource name in the .sds descriptor would be re-encoded into mojibake and the
         // name read back on the next load would not match the file it was stored under.
-        try (OutputStreamWriter fileWriter = new OutputStreamWriter(new FileOutputStream(f), StandardCharsets.UTF_8)) {
-            fileWriter.write(baos.toString(StandardCharsets.UTF_8));
-            fileWriter.flush();
+        try {
+            AtomicFiles.write(f.toPath(), baos.toString(StandardCharsets.UTF_8));
         } catch (IOException e) {
             log.error("Failed to save datasource file", e);
         }

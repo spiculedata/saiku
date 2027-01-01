@@ -63,8 +63,7 @@ public class DatasourceService implements Serializable {
         } else {
             if (overwrite) {
                 SaikuDatasource toStore = keepStoredPassword(datasource, ds);
-                datasources.removeDatasource(ds.getProperties().getProperty("id"));
-                datasources.addDatasource(toStore);
+                datasources.replaceDatasource(ds.getProperties().getProperty("id"), toStore);
             } else {
                 throw new Exception("Datasource Name Already Exists!");
             }

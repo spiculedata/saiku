@@ -1,0 +1,22 @@
+{
+  "issue": 2761,
+  "title": "The embed quickstart works as written",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "the token of the quickstart's example",
+      "then": "it is accepted for that query and for nothing else"
+    },
+    {
+      "id": "C2",
+      "given": "a path with or without the leading slash",
+      "then": "the token is for the same file"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

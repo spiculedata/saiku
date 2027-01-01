@@ -126,4 +126,46 @@ public class QueryCoalescerTest {
         assertEquals(42, ok);
         assertEquals(2, execs.get());
     }
+
+    /** saiku#2747: Caffeine locks a bucket, so some other keys used to wait for a slow query. */
+    @Test
+    public void aSlowQueryDoesNotHoldUpOtherKeys() throws Exception {
+        QueryCoalescer c = new QueryCoalescer(true, Duration.ofSeconds(5), 100);
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<String> slow = pool.submit(() -> c.coalesce("slow", () -> {
+                started.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return "slow";
+            }));
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            Future<?> others = pool.submit(() -> {
+                for (int i = 0; i < 1000; i++) {
+                    c.coalesce("other-" + i, () -> "quick");
+                }
+            });
+            others.get(5, TimeUnit.SECONDS);
+            release.countDown();
+            assertEquals("slow", slow.get(5, TimeUnit.SECONDS));
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    public void aResultFromBeforeAClearIsNotKept() {
+        QueryCoalescer c = new QueryCoalescer(true, Duration.ofSeconds(5), 100);
+        assertEquals("old", c.coalesce("k", () -> {
+            c.clear();
+            return "old";
+        }));
+        assertEquals("new", c.coalesce("k", () -> "new"));
+    }
 }

@@ -1,0 +1,27 @@
+{
+  "issue": 2762,
+  "title": "A user whose links could never open is told so when making one",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a user who is only in users.properties makes a share link",
+      "then": "it is refused with the reason"
+    },
+    {
+      "id": "C2",
+      "given": "the operator documentation",
+      "then": "it says that links need an account in the user list"
+    },
+    {
+      "id": "C3",
+      "given": "a link whose maker is unknown or disabled",
+      "then": "it is still refused"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

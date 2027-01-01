@@ -57,6 +57,18 @@ public final class SessionRoles {
 
     private SessionRoles() {}
 
+    /** The authenticated caller's name, or null when there is no authenticated, non-anonymous principal. */
+    public static String currentUsername() {
+        Authentication auth = SecurityContextHolder.getContext() == null
+                ? null
+                : SecurityContextHolder.getContext().getAuthentication();
+        if (auth == null || !auth.isAuthenticated() || auth instanceof AnonymousAuthenticationToken) {
+            return null;
+        }
+        String name = auth.getName();
+        return name == null || name.isBlank() ? null : name;
+    }
+
     /**
      * The current request's granted roles, read authoritatively from {@link SecurityContextHolder}.
      *

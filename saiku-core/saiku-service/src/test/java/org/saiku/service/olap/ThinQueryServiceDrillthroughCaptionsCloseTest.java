@@ -6,6 +6,7 @@
  */
 package org.saiku.service.olap;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
@@ -17,7 +18,9 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.Test;
@@ -25,6 +28,7 @@ import org.saiku.olap.dto.SaikuCube;
 import org.saiku.olap.dto.SaikuMember;
 import org.saiku.olap.query2.ThinQuery;
 import org.saiku.service.olap.drillthrough.DrillThroughResult;
+import org.saiku.service.olap.drillthrough.DrillthroughUtils;
 
 /**
  * {@link ThinQueryService#drillthroughWithCaptions} opens the drillthrough {@link ResultSet} first
@@ -39,7 +43,7 @@ public class ThinQueryServiceDrillthroughCaptionsCloseTest {
     @Test
     public void captionLookupFailure_closesTheResultSet_andRethrows() {
         AtomicBoolean closed = new AtomicBoolean();
-        ThinQueryService service = serviceReturning(trackingResultSet(closed), Collections.emptyList());
+        ThinQueryService service = serviceReturning(trackingResultSet(closed, "Unit Sales"), Collections.emptyList());
 
         try {
             // No measure of that name is known, so the caption lookup throws.
@@ -55,7 +59,7 @@ public class ThinQueryServiceDrillthroughCaptionsCloseTest {
     @Test
     public void successfulCaptionLookup_leavesTheResultSetOpenForTheCaller() {
         AtomicBoolean closed = new AtomicBoolean();
-        ResultSet rs = trackingResultSet(closed);
+        ResultSet rs = trackingResultSet(closed, "Unit Sales");
         SaikuMember unitSales = new SaikuMember("Unit Sales", "[Measures].[Unit Sales]", "Units", "", "", "", "");
         ThinQueryService service = serviceReturning(rs, Collections.singletonList(unitSales));
 
@@ -65,6 +69,30 @@ public class ThinQueryServiceDrillthroughCaptionsCloseTest {
         assertSame(rs, result.getResultSet());
         assertEquals("Units", result.getSimpleHeaders()[0]);
         assertFalse("the caller reads and closes the ResultSet", closed.get());
+    }
+
+    /** saiku#2753: the engine returns the levels first, whatever the order in the request. */
+    @Test
+    public void headingsFollowTheColumnsOfTheResult() {
+        SaikuMember unitSales = new SaikuMember("Unit Sales", "[Measures].[Unit Sales]", "Units", "", "", "", "");
+        SaikuMember cost = new SaikuMember("Store Cost", "[Measures].[Store Cost]", "Cost", "", "", "", "");
+        ThinQueryService service = serviceReturning(
+                trackingResultSet(new AtomicBoolean(), "Region", "Store Cost", "Unit Sales"),
+                Arrays.asList(unitSales, cost));
+
+        for (String returns : new String[] {null, "[Measures].[Unit Sales],[Measures].[Store Cost]"}) {
+            DrillThroughResult result = service.drillthroughWithCaptions("q", Arrays.asList(0, 0), 1, returns);
+            assertArrayEquals(new String[] {"Region", "Cost", "Units"}, result.getSimpleHeaders());
+        }
+    }
+
+    @Test
+    public void aLevelNameWithTwoCaptionsIsItsOwnHeading() {
+        Map<String, String> captions = new HashMap<>();
+        DrillthroughUtils.addCaption(captions, "City", "Customer city");
+        DrillthroughUtils.addCaption(captions, "City", "Store city");
+        DrillthroughUtils.addCaption(captions, "City", "Customer city");
+        assertEquals("City", captions.get("City"));
     }
 
     private static ThinQueryService serviceReturning(final ResultSet rs, final List<SaikuMember> measures) {
@@ -85,12 +113,14 @@ public class ThinQueryServiceDrillthroughCaptionsCloseTest {
         return service;
     }
 
-    private static ResultSet trackingResultSet(final AtomicBoolean closed) {
+    private static ResultSet trackingResultSet(final AtomicBoolean closed, final String... columns) {
         final ClassLoader cl = ThinQueryServiceDrillthroughCaptionsCloseTest.class.getClassLoader();
-        final ResultSetMetaData md = (ResultSetMetaData) Proxy.newProxyInstance(
-                cl,
-                new Class<?>[] {ResultSetMetaData.class},
-                (p, m, a) -> "getColumnCount".equals(m.getName()) ? 1 : defaultValue(m.getReturnType()));
+        final ResultSetMetaData md = (ResultSetMetaData)
+                Proxy.newProxyInstance(cl, new Class<?>[] {ResultSetMetaData.class}, (p, m, a) -> switch (m.getName()) {
+                    case "getColumnCount" -> columns.length;
+                    case "getColumnLabel" -> columns[(Integer) a[0] - 1];
+                    default -> defaultValue(m.getReturnType());
+                });
         return (ResultSet) Proxy.newProxyInstance(cl, new Class<?>[] {ResultSet.class}, (p, m, a) -> {
             switch (m.getName()) {
                 case "getMetaData":

@@ -16,12 +16,16 @@
 
 package org.saiku.olap.util;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.sql.Array;
 import java.sql.Blob;
 import java.sql.CallableStatement;
 import java.sql.Clob;
 import java.sql.NClob;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLClientInfoException;
 import java.sql.SQLException;
 import java.sql.SQLWarning;
@@ -34,7 +38,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executor;
+import org.olap4j.CellSet;
 import org.olap4j.OlapConnection;
 import org.olap4j.OlapDatabaseMetaData;
 import org.olap4j.OlapException;
@@ -94,11 +101,53 @@ public class NonClosingOlapConnection implements OlapConnection {
 
     private final OlapConnection delegate;
 
+    /** Opened through this view, and closed with it: the shared connection stays open and would keep them. */
+    private final Queue<Statement> statements = new ConcurrentLinkedQueue<>();
+
     public NonClosingOlapConnection(OlapConnection delegate) {
         if (delegate == null) {
             throw new IllegalArgumentException("delegate OlapConnection must not be null");
         }
         this.delegate = delegate;
+    }
+
+    /**
+     * A statement that names this view as its connection, and whose results name that statement.
+     * The XMLA handler closes the connection it reaches through a finished result
+     * (saiku#2746), so the driver's own statement would lead it back to the shared connection.
+     */
+    private <T extends Statement> T borrowed(T statement, Class<T> type) {
+        if (statement == null) {
+            return null;
+        }
+        statements.add(statement);
+        return type.cast(Proxy.newProxyInstance(
+                NonClosingOlapConnection.class.getClassLoader(), new Class<?>[] {type}, (proxy, method, args) -> {
+                    if ("getConnection".equals(method.getName())) {
+                        return this;
+                    }
+                    Object result = invoke(statement, method, args);
+                    if (result instanceof CellSet) {
+                        return borrowed((CellSet) result, CellSet.class, proxy);
+                    }
+                    return result instanceof ResultSet ? borrowed((ResultSet) result, ResultSet.class, proxy) : result;
+                }));
+    }
+
+    private static <T extends ResultSet> T borrowed(T result, Class<T> type, Object statement) {
+        return type.cast(Proxy.newProxyInstance(
+                NonClosingOlapConnection.class.getClassLoader(),
+                new Class<?>[] {type},
+                (proxy, method, args) ->
+                        "getStatement".equals(method.getName()) ? statement : invoke(result, method, args)));
+    }
+
+    private static Object invoke(Object target, Method method, Object[] args) throws Throwable {
+        try {
+            return method.invoke(target, args);
+        } catch (InvocationTargetException e) {
+            throw e.getCause();
+        }
     }
 
     /** The shared connection this view delegates to. */
@@ -111,15 +160,21 @@ public class NonClosingOlapConnection implements OlapConnection {
     // ------------------------------------------------------------------------------------------
 
     /**
-     * No-op (saiku#1969). The connection belongs to the cache, not to the caller.
+     * Closes this view's statements and leaves the connection open (saiku#1969): it belongs to the
+     * cache, not to the caller.
      *
      * <p>Logged at WARN so the fork's unconditional close stays visible in the logs without being
      * mistaken for a connection leak.
      */
     @Override
     public void close() throws SQLException {
-        if (log.isDebugEnabled()) {
-            log.debug("saiku#1969: ignoring close() on a shared cached OLAP connection — the caller does not own it");
+        log.debug("saiku#1969: ignoring close() on a shared cached OLAP connection — the caller does not own it");
+        for (Statement statement = statements.poll(); statement != null; statement = statements.poll()) {
+            try {
+                statement.close();
+            } catch (SQLException | RuntimeException e) {
+                log.debug("Could not close a statement of a borrowed OLAP connection", e);
+            }
         }
     }
 
@@ -166,17 +221,17 @@ public class NonClosingOlapConnection implements OlapConnection {
 
     @Override
     public OlapStatement createStatement() throws OlapException {
-        return delegate.createStatement();
+        return borrowed(delegate.createStatement(), OlapStatement.class);
     }
 
     @Override
     public PreparedStatement prepareStatement(String sql) throws SQLException {
-        return delegate.prepareStatement(sql);
+        return borrowed(delegate.prepareStatement(sql), PreparedStatement.class);
     }
 
     @Override
     public CallableStatement prepareCall(String sql) throws SQLException {
-        return delegate.prepareCall(sql);
+        return borrowed(delegate.prepareCall(sql), CallableStatement.class);
     }
 
     @Override
@@ -246,18 +301,18 @@ public class NonClosingOlapConnection implements OlapConnection {
 
     @Override
     public Statement createStatement(int resultSetType, int resultSetConcurrency) throws SQLException {
-        return delegate.createStatement(resultSetType, resultSetConcurrency);
+        return borrowed(delegate.createStatement(resultSetType, resultSetConcurrency), Statement.class);
     }
 
     @Override
     public PreparedStatement prepareStatement(String sql, int resultSetType, int resultSetConcurrency)
             throws SQLException {
-        return delegate.prepareStatement(sql, resultSetType, resultSetConcurrency);
+        return borrowed(delegate.prepareStatement(sql, resultSetType, resultSetConcurrency), PreparedStatement.class);
     }
 
     @Override
     public CallableStatement prepareCall(String sql, int resultSetType, int resultSetConcurrency) throws SQLException {
-        return delegate.prepareCall(sql, resultSetType, resultSetConcurrency);
+        return borrowed(delegate.prepareCall(sql, resultSetType, resultSetConcurrency), CallableStatement.class);
     }
 
     @Override
@@ -303,34 +358,39 @@ public class NonClosingOlapConnection implements OlapConnection {
     @Override
     public Statement createStatement(int resultSetType, int resultSetConcurrency, int resultSetHoldability)
             throws SQLException {
-        return delegate.createStatement(resultSetType, resultSetConcurrency, resultSetHoldability);
+        return borrowed(
+                delegate.createStatement(resultSetType, resultSetConcurrency, resultSetHoldability), Statement.class);
     }
 
     @Override
     public PreparedStatement prepareStatement(
             String sql, int resultSetType, int resultSetConcurrency, int resultSetHoldability) throws SQLException {
-        return delegate.prepareStatement(sql, resultSetType, resultSetConcurrency, resultSetHoldability);
+        return borrowed(
+                delegate.prepareStatement(sql, resultSetType, resultSetConcurrency, resultSetHoldability),
+                PreparedStatement.class);
     }
 
     @Override
     public CallableStatement prepareCall(
             String sql, int resultSetType, int resultSetConcurrency, int resultSetHoldability) throws SQLException {
-        return delegate.prepareCall(sql, resultSetType, resultSetConcurrency, resultSetHoldability);
+        return borrowed(
+                delegate.prepareCall(sql, resultSetType, resultSetConcurrency, resultSetHoldability),
+                CallableStatement.class);
     }
 
     @Override
     public PreparedStatement prepareStatement(String sql, int autoGeneratedKeys) throws SQLException {
-        return delegate.prepareStatement(sql, autoGeneratedKeys);
+        return borrowed(delegate.prepareStatement(sql, autoGeneratedKeys), PreparedStatement.class);
     }
 
     @Override
     public PreparedStatement prepareStatement(String sql, int[] columnIndexes) throws SQLException {
-        return delegate.prepareStatement(sql, columnIndexes);
+        return borrowed(delegate.prepareStatement(sql, columnIndexes), PreparedStatement.class);
     }
 
     @Override
     public PreparedStatement prepareStatement(String sql, String[] columnNames) throws SQLException {
-        return delegate.prepareStatement(sql, columnNames);
+        return borrowed(delegate.prepareStatement(sql, columnNames), PreparedStatement.class);
     }
 
     @Override
@@ -440,7 +500,7 @@ public class NonClosingOlapConnection implements OlapConnection {
 
     @Override
     public PreparedOlapStatement prepareOlapStatement(String mdx) throws OlapException {
-        return delegate.prepareOlapStatement(mdx);
+        return borrowed(delegate.prepareOlapStatement(mdx), PreparedOlapStatement.class);
     }
 
     @Override

@@ -1,0 +1,17 @@
+{
+  "issue": 2750,
+  "title": "Preferences saved at the same moment are all kept",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "two tabs that each save a different preference at once",
+      "then": "both are kept"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

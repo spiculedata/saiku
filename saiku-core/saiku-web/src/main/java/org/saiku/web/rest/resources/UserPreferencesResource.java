@@ -29,6 +29,7 @@ import jakarta.ws.rs.core.Response.Status;
 import java.nio.charset.StandardCharsets;
 import org.saiku.service.datasource.IDatasourceManager;
 import org.saiku.service.user.UserPreferences;
+import org.saiku.service.util.KeyedLocks;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.core.Authentication;
@@ -52,6 +53,8 @@ public class UserPreferencesResource {
 
     private static final Logger log = LoggerFactory.getLogger(UserPreferencesResource.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private static final KeyedLocks LOCKS = new KeyedLocks();
     private static final String EMPTY = "{}";
 
     private IDatasourceManager datasourceManager;
@@ -122,6 +125,14 @@ public class UserPreferencesResource {
                     .build();
         }
 
+        // saiku#2750: held from reading the document to writing it back, or two tabs that each save
+        // a different key still lose one of them.
+        synchronized (LOCKS.forKey(UserPreferences.pathFor(user))) {
+            return mergeAndSave(user, patch);
+        }
+    }
+
+    private Response mergeAndSave(String user, JsonNode patch) {
         ObjectNode merged = existingFor(user);
         patch.fields().forEachRemaining(entry -> {
             if (entry.getValue().isNull()) {

@@ -570,4 +570,53 @@ public class FilesystemRepositoryManagerAclSidecarTest {
         ref.setAccessible(true);
         ref.set(null, null);
     }
+
+    // ---- the sidecar while it is being changed ---------------------------------------------
+
+    private void makePrivate(String path) throws Exception {
+        manager.setACL(
+                path,
+                new ObjectMapper().writeValueAsString(new AclEntry("admin", AclType.PRIVATE, null, null)),
+                "admin",
+                ROLES_ADMIN);
+    }
+
+    @Test
+    public void permissions_changed_at_once_are_all_kept() throws Exception {
+        seedSkeleton();
+        File shared = sharedFolderForBob();
+        for (int round = 0; round < 20; round++) {
+            List<java.util.concurrent.Callable<?>> changes = new java.util.ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                String name = "r" + round + "_" + i + ".txt";
+                Files.write(new File(shared, name).toPath(), "x".getBytes(StandardCharsets.UTF_8));
+                changes.add(() -> {
+                    makePrivate("/homes/admin/shared/" + name);
+                    return null;
+                });
+            }
+            org.saiku.service.util.Overlap.run(changes);
+            // The folder's own entry, plus four for each round so far.
+            assertEquals(
+                    1 + 4 * (round + 1), readAcl(new File(shared, "acl.json")).size());
+        }
+    }
+
+    /** The change is answered as done only when it was stored. */
+    @Test
+    public void a_permission_change_that_cannot_be_stored_is_an_error() throws Exception {
+        seedSkeleton();
+        File shared = sharedFolderForBob();
+        Files.write(new File(shared, "f.txt").toPath(), "x".getBytes(StandardCharsets.UTF_8));
+        File sidecar = new File(shared, "acl.json");
+        Files.delete(sidecar.toPath());
+        // A folder in the place of the file: it cannot be written, whoever runs the test.
+        assertTrue(new File(sidecar, "in-the-way").mkdirs());
+        try {
+            makePrivate("/homes/admin/shared/f.txt");
+            org.junit.Assert.fail("the change was not stored");
+        } catch (org.saiku.repository.RepositoryException expected) {
+            assertTrue(expected.getMessage(), expected.getMessage().contains("permissions"));
+        }
+    }
 }
