@@ -8,9 +8,14 @@ import jakarta.annotation.Priority;
 import jakarta.ws.rs.Priorities;
 import jakarta.ws.rs.container.ContainerRequestContext;
 import jakarta.ws.rs.container.ContainerRequestFilter;
+import jakarta.ws.rs.core.PathSegment;
+import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
+import jakarta.ws.rs.core.UriInfo;
 import jakarta.ws.rs.ext.Provider;
 import java.security.Principal;
+import java.util.List;
+import java.util.Set;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
@@ -52,6 +57,9 @@ import org.springframework.security.core.context.SecurityContextHolder;
 @Priority(Priorities.AUTHENTICATION)
 public class SaikuJaxrsSecurityContextFilter implements ContainerRequestFilter {
 
+    private static final Set<String> USER_RESOURCES =
+            Set.of("discover", "query", "export", "filters", "org.saiku.datasources");
+
     @Override
     public void filter(ContainerRequestContext requestContext) {
         // Thread-safety (no cross-request identity leak on a reused pool thread): the Spring
@@ -70,12 +78,28 @@ public class SaikuJaxrsSecurityContextFilter implements ContainerRequestFilter {
         if (authentication == null
                 || !authentication.isAuthenticated()
                 || authentication instanceof AnonymousAuthenticationToken) {
+            // The resources below serve data and are never public, so they do not rely on the
+            // URL rules alone.
+            if (needsLogin(requestContext.getUriInfo())) {
+                requestContext.abortWith(
+                        Response.status(Response.Status.UNAUTHORIZED).build());
+            }
             return;
         }
 
         boolean secure = requestContext.getSecurityContext() != null
                 && requestContext.getSecurityContext().isSecure();
         requestContext.setSecurityContext(new SpringAuthoritySecurityContext(authentication, secure));
+    }
+
+    /** Whether the request is for a resource whose path starts with {@code /saiku/{username}/}. */
+    static boolean needsLogin(UriInfo uriInfo) {
+        List<PathSegment> segments = uriInfo == null ? List.of() : uriInfo.getPathSegments();
+        List<String> names = segments.stream()
+                .map(PathSegment::getPath)
+                .filter(name -> !name.isEmpty())
+                .toList();
+        return names.size() >= 3 && "saiku".equals(names.get(0)) && USER_RESOURCES.contains(names.get(2));
     }
 
     /**

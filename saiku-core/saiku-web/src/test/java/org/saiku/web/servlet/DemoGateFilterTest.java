@@ -86,4 +86,12 @@ public class DemoGateFilterTest {
         // "/information" must not be treated as the "/info" allowlist entry.
         assertTrue(DemoGateFilter.requiresVerification("/rest/saiku/information"));
     }
+
+    @Test
+    public void onlyTheListedInfoPathsAreAllowlisted() {
+        assertFalse(DemoGateFilter.requiresVerification("/rest/saiku/info/capabilities"));
+        assertFalse(DemoGateFilter.requiresVerification("/rest/saiku/info/mcp.dxt"));
+        assertTrue(DemoGateFilter.requiresVerification("/rest/saiku/info/discover"));
+        assertTrue(DemoGateFilter.requiresVerification("/rest/saiku/info/query/q1"));
+    }
 }

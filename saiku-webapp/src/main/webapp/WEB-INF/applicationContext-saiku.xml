@@ -304,18 +304,24 @@
 	         whether to surface the demo-mode connection panel (saiku#871).
 	         /info itself is the plugin-list endpoint the SPA pings on boot.
 	         Diagnostics contains the configured AI upstream URL and reachability,
-	         so its admin-only rule must precede the public wildcard. saiku#2550a:
+	         so it has an admin-only rule. saiku#2550a:
 	         the rule uses a ** wildcard so the trailing-slash spelling
 	         (/diagnostics/) is covered too — Ant matching treats it as a
 	         different path, and without the wildcard a /diagnostics/ request
-	         fell through to the public /rest/saiku/info/** permitAll rule and
+	         fell through to the public rule for /info that existed then and
 	         reached Jersey, which only then stopped it at the @RolesAllowed gate
 	         (403, after the filter chain had already passed it as anonymous).
 	         /diagnostics/** still matches the exact path, so one rule covers both
 	         spellings. -->
 	    <security:intercept-url pattern="/rest/saiku/info" access="permitAll" />
 	    <security:intercept-url pattern="/rest/saiku/info/diagnostics/**" access="hasRole('ADMIN')" />
-	    <security:intercept-url pattern="/rest/saiku/info/**" access="permitAll" />
+	    <!-- Only these exact paths are public. Never add a wildcard here: several resources
+	         have a path that starts with {username}, and any word matches that, also "info". -->
+	    <security:intercept-url pattern="/rest/saiku/info/" access="permitAll" />
+	    <security:intercept-url pattern="/rest/saiku/info/capabilities" access="permitAll" />
+	    <security:intercept-url pattern="/rest/saiku/info/capabilities/" access="permitAll" />
+	    <security:intercept-url pattern="/rest/saiku/info/mcp.dxt" access="permitAll" />
+	    <security:intercept-url pattern="/rest/saiku/info/mcp.dxt/" access="permitAll" />
 	    <!-- saiku#879: OAuth protected-resource discovery metadata (RFC 9728) for
 	         the MCP endpoint. A client fetches this BEFORE it has any token, so it
 	         must be anonymous-accessible; the resource itself 404s when
@@ -442,7 +448,7 @@
            credentials, which is exactly how /xmla was anonymous before saiku#1905.
 
            This rule must stay LAST: every intentional anonymous surface above
-           (/serverdocs/**, /rest/saiku/session*, /rest/saiku/info**, /rest/saiku/demo/gate/**,
+           (/serverdocs/**, /rest/saiku/session*, /rest/saiku/info and its listed sub-paths, /rest/saiku/demo/gate/**,
            the one-click mail unsubscribe/consent-confirm, the share/embed guest read prefixes,
            /WEB-INF/classes/legacy-schema, the favicon probes) is matched BEFORE it, and the
            security="none" chains at the top of this file claim their own paths ahead of this
