@@ -11,12 +11,19 @@ import jakarta.ws.rs.core.Response;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.function.Predicate;
+import org.saiku.repository.IRepositoryObject;
+import org.saiku.repository.RepositoryFileObject;
+import org.saiku.service.datasource.DatasourceService;
 
 /**
  * The content binding behind saiku#2536: a share link, embed token or public
@@ -35,7 +42,7 @@ import java.util.function.Function;
  * itself re-arms the binding so ordinary iteration keeps working.
  *
  * <p>State is carried on the records: {@code contentSha256} (null on legacy
- * records — they bind to current content on first use) and
+ * records — they bind on first use if the file has not been written since) and
  * {@code contentChangedByOther}.
  */
 public final class ContentBinding {
@@ -75,9 +82,54 @@ public final class ContentBinding {
         return pinnedSha256.equals(sha256Hex(content));
     }
 
-    /** Repository paths may arrive with or without a leading slash. */
+    /**
+     * One spelling for each repository file: no leading slash, and {@code //}, {@code \\}, {@code .}
+     * and {@code ..} resolved the way the repository resolves them (saiku#2783). A {@code ..} above the
+     * root is dropped; the repository refuses such a path.
+     */
     public static String normalizePath(String path) {
-        return path == null ? null : path.replaceAll("/+", "/").replaceFirst("^/", "");
+        if (path == null) {
+            return null;
+        }
+        Deque<String> segments = new ArrayDeque<>();
+        for (String segment : path.replace('\\', '/').split("/")) {
+            if (segment.equals("..")) {
+                segments.pollLast();
+            } else if (!segment.isEmpty() && !segment.equals(".")) {
+                segments.addLast(segment);
+            }
+        }
+        return String.join("/", segments);
+    }
+
+    /**
+     * True if {@code path} has not been written since {@code sinceMs}. For a link without a hash (made
+     * before 4.10) this is the only evidence that the file is still what the owner shared: the
+     * repository does not record who wrote a file (saiku#2783).
+     */
+    public static boolean unchangedSince(
+            DatasourceService repository, String path, long sinceMs, String user, List<String> roles) {
+        if (path == null || !path.contains(".")) {
+            return false;
+        }
+        try {
+            List<IRepositoryObject> found =
+                    repository.getFiles(List.of(path.substring(path.lastIndexOf('.') + 1)), user, roles, path);
+            return found != null
+                    && found.size() == 1
+                    && found.get(0) instanceof RepositoryFileObject file
+                    && file.getModified() > 0
+                    && file.getModified() <= sinceMs;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** As {@link #referenceHashes}, for a link made before references were bound. A file written since
+     *  then gets an impossible hash: it is refused until the owner saves it. */
+    public static Map<String, String> legacyReferenceHashes(
+            String kind, String raw, Function<String, String> readAsOwner, Predicate<String> unchanged) {
+        return referenceHashes(kind, raw, path -> unchanged.test(path) ? readAsOwner.apply(path) : null);
     }
 
     /** The content executed by a reference tile is a second repository file.

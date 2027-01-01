@@ -61,7 +61,7 @@ public class ShareToken {
      *  shared, not only to its path: a later edit by a collaborator changes
      *  the hash and the guest read is refused instead of executing the new
      *  content under the minter's roles. Null on tokens minted before this
-     *  binding existed — those bind to current content on first use. */
+     *  binding existed — those bind on first use if the file is unchanged. */
     public String contentSha256;
 
     /** Mint-time hashes of saved queries referenced by dashboard tiles.

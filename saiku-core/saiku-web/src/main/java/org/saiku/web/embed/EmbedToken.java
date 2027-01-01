@@ -92,7 +92,7 @@ public class EmbedToken {
      *  the hash and the guest read is refused instead of executing the new
      *  content under the minter's roles. Null for cube-pinned kinds
      *  ({@code ai}, {@code authoring}) and tokens minted before this
-     *  binding existed — the latter bind to current content on first use. */
+     *  binding existed — the latter bind on first use if the file is unchanged. */
     public String contentSha256;
 
     /** Mint-time hashes of saved queries referenced by dashboard/app tiles. */

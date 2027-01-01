@@ -72,6 +72,23 @@ public class ContentBindingTest {
         assertEquals("F/q.saiku", ContentBinding.normalizePath("//F//q.saiku"));
     }
 
+    /** saiku#2783: every spelling of a path is the same file. */
+    @Test
+    public void every_spelling_of_a_path_is_the_same_file() {
+        for (String alias : new String[] {
+            "/a/b.saiku",
+            "a/./b.saiku",
+            "a/x/../b.saiku",
+            "./a//b.saiku",
+            "a\\b.saiku",
+            "/../a/b.saiku",
+            "x/../../a/b.saiku"
+        }) {
+            assertEquals(alias, "a/b.saiku", ContentBinding.normalizePath(alias));
+        }
+        assertEquals("a/..b.saiku", ContentBinding.normalizePath("a/..b.saiku"));
+    }
+
     @Test
     public void parent_refresh_keeps_existing_hash_and_only_reads_new_references() {
         String dash = "{\"layout\":{\"tiles\":["

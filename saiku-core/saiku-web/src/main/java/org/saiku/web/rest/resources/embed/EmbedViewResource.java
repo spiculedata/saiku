@@ -197,8 +197,12 @@ public class EmbedViewResource {
                 : SavedQueryFilterScope.narrowToAuthoredScope(loadPinnedSavedQuery(g), filters);
         try {
             Response result = sessionService.runAs(g.ownerUser, g.ownerRoles, () -> {
+                if (!g.reads.isUsable(g.resourcePath)) {
+                    return ContentBinding.conflict();
+                }
                 AiSavedQueryRequest sreq = new AiSavedQueryRequest();
                 sreq.setPath(g.resourcePath);
+                sreq.setCheckedContent(g.reads.get(g.resourcePath));
                 if (!overrides.isEmpty()) {
                     sreq.setFilters(overrides);
                 }
@@ -306,16 +310,16 @@ public class EmbedViewResource {
         if (g == null || !"app".equals(g.resourceKind)) {
             return invalid();
         }
+        Response conflict = contentBindingError(g);
+        if (conflict != null) {
+            return withPolicyHeader(harden(conflict), g);
+        }
         String raw = loadAppRaw(g);
         if (raw == null) {
             return harden(Response.status(Response.Status.NOT_FOUND)
                     .entity(Map.of("status", "NOT_FOUND", "error", "Embedded app is no longer available"))
                     .type(MediaType.APPLICATION_JSON)
                     .build());
-        }
-        Response conflict = contentBindingError(g);
-        if (conflict != null) {
-            return withPolicyHeader(harden(conflict), g);
         }
         try {
             JsonNode node = MAPPER.readTree(raw);
@@ -554,8 +558,12 @@ public class EmbedViewResource {
                     applyForcedFilters(q.body, forced);
                     return aiQueryResource.executeAi(q.body, "records");
                 } else if ("reference".equals(q.kind) && q.path != null) {
+                    if (!g.reads.isUsable(q.path)) {
+                        return ContentBinding.conflict();
+                    }
                     AiSavedQueryRequest sreq = new AiSavedQueryRequest();
                     sreq.setPath(q.path);
+                    sreq.setCheckedContent(g.reads.get(q.path));
                     // Filter-tile overrides ride the AiSavedQueryRequest.filters channel — the
                     // AI query resource merges these via ThinQueryFilterMerge before execute.
                     // saiku#1911: only overrides on an author-declared target are forwarded; an
@@ -1097,6 +1105,7 @@ public class EmbedViewResource {
      * unreadable — the caller's existing not-found handling applies).
      */
     private Response contentBindingError(EmbedGuestDetails g) {
+        g.reads.restart();
         EmbedToken token = null;
         EmbedPublicGrant grant = null;
         if (g.token != null && tokenStore != null) {
@@ -1131,12 +1140,22 @@ public class EmbedViewResource {
                     g.resourcePath);
             return ContentBinding.conflict();
         }
+        g.reads.bind();
         String raw = readPinnedRaw(g);
         if (raw == null) {
             return null; // unreadable → the caller's not-found handling applies.
         }
         String pinned = token != null ? token.contentSha256 : grant.contentSha256;
+        final long mintedAt = token != null ? token.createdAt : grant.grantedAt;
         if (pinned == null) {
+            // Made before the binding existed.
+            if (!unchangedSince(g, g.resourcePath, mintedAt)) {
+                log.warn(
+                        "refusing embed read of {} - the record has no content hash and the file has been written"
+                                + " since it was made (saiku#2783)",
+                        g.resourcePath);
+                return ContentBinding.conflict();
+            }
             if (token != null) {
                 tokenStore.bindContentSha256(g.token, ContentBinding.sha256Hex(raw));
             } else {
@@ -1151,8 +1170,8 @@ public class EmbedViewResource {
         if ("dashboard".equals(g.resourceKind) || "app".equals(g.resourceKind)) {
             Map<String, String> references = token != null ? token.referenceSha256 : grant.referenceSha256;
             if (references == null) {
-                Map<String, String> hashes = ContentBinding.referenceHashes(
-                        g.resourceKind, raw, path -> datasourceService.getFileData(path, g.ownerUser, g.ownerRoles));
+                Map<String, String> hashes = ContentBinding.legacyReferenceHashes(
+                        g.resourceKind, raw, path -> read(g, path), path -> unchangedSince(g, path, mintedAt));
                 if (token != null) {
                     tokenStore.bindReferences(g.token, hashes);
                     token = tokenStore.load(g.token);
@@ -1168,13 +1187,16 @@ public class EmbedViewResource {
                     : grant != null
                             && grant.referencesChangedByOther != null
                             && !grant.referencesChangedByOther.isEmpty();
-            if (referencedFilePoisoned
-                    || !ContentBinding.referencesMatch(
-                            references, path -> datasourceService.getFileData(path, g.ownerUser, g.ownerRoles))) {
+            if (referencedFilePoisoned || !ContentBinding.referencesMatch(references, path -> read(g, path))) {
                 return ContentBinding.conflict();
             }
         }
         return null;
+    }
+
+    /** A file as the owner sees it; the same text for the whole request (saiku#2783). */
+    private String read(EmbedGuestDetails g, String path) {
+        return g.reads.read(path, p -> datasourceService.getFileData(p, g.ownerUser, g.ownerRoles));
     }
 
     /** The pinned resource's raw content, as the owner — by suffix. Null when
@@ -1183,11 +1205,7 @@ public class EmbedViewResource {
         if (g.resourcePath == null) {
             return null;
         }
-        try {
-            return datasourceService.getFileData(g.resourcePath, g.ownerUser, g.ownerRoles);
-        } catch (RuntimeException e) {
-            return null;
-        }
+        return read(g, g.resourcePath);
     }
 
     /**
@@ -1202,13 +1220,7 @@ public class EmbedViewResource {
         if (g == null || g.resourcePath == null || !g.resourcePath.endsWith(".saiku")) {
             return null;
         }
-        String raw;
-        try {
-            raw = datasourceService.getFileData(g.resourcePath, g.ownerUser, g.ownerRoles);
-        } catch (RuntimeException e) {
-            log.warn("embed-view saved-query read failed for {}", g.resourcePath, e);
-            return null;
-        }
+        String raw = read(g, g.resourcePath);
         if (raw == null || raw.isEmpty()) {
             return null;
         }
@@ -1224,14 +1236,9 @@ public class EmbedViewResource {
         if (g.resourcePath == null || !g.resourcePath.endsWith(".saikudash")) {
             return null;
         }
-        String raw;
-        try {
-            // Read as the owner — the token / public-grant authorises viewing
-            // exactly this one dashboard under exactly the owner's data scope.
-            raw = datasourceService.getFileData(g.resourcePath, g.ownerUser, g.ownerRoles);
-        } catch (RuntimeException e) {
-            return null;
-        }
+        // Read as the owner — the token / public-grant authorises viewing
+        // exactly this one dashboard under exactly the owner's data scope.
+        String raw = read(g, g.resourcePath);
         if (raw == null || raw.isEmpty()) {
             return null;
         }
@@ -1253,12 +1260,7 @@ public class EmbedViewResource {
         if (g.resourcePath == null || !g.resourcePath.endsWith(".saikuapp")) {
             return null;
         }
-        String raw;
-        try {
-            raw = datasourceService.getFileData(g.resourcePath, g.ownerUser, g.ownerRoles);
-        } catch (RuntimeException e) {
-            return null;
-        }
+        String raw = read(g, g.resourcePath);
         if (raw == null || raw.isEmpty()) {
             return null;
         }
@@ -1358,6 +1360,10 @@ public class EmbedViewResource {
             return sra.getRequest();
         }
         return null;
+    }
+
+    private boolean unchangedSince(EmbedGuestDetails g, String path, long sinceMs) {
+        return ContentBinding.unchangedSince(datasourceService, path, sinceMs, g.ownerUser, g.ownerRoles);
     }
 
     private EmbedGuestDetails guest() {

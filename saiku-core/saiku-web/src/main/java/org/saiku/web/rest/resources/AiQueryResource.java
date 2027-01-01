@@ -369,7 +369,9 @@ public class AiQueryResource {
         java.util.List<String> roles = org.saiku.web.rest.util.SessionRoles.currentRoles();
         String raw;
         try {
-            raw = datasourceService.getFileData(path, username, roles);
+            raw = body.getCheckedContent() != null
+                    ? body.getCheckedContent()
+                    : datasourceService.getFileData(path, username, roles);
         } catch (RuntimeException e) {
             log.warn("saved-query load failed for {} (user={})", path, username, e);
             return badRequest("path", "Saved query not found or not readable: " + path, null);

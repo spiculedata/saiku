@@ -641,6 +641,8 @@ public class EmbedAuthFilter extends OncePerRequestFilter {
          *  derives the single folder the write path may touch. Always null for
          *  the read-only kinds, so those identities carry no write scope at all. */
         public final String tenantId;
+        /** The files this request has read. */
+        public final org.saiku.web.share.PinnedReads reads = new org.saiku.web.share.PinnedReads();
 
         public EmbedGuestDetails(
                 String token, String resourceKind, String resourcePath, String ownerUser, List<String> ownerRoles) {

@@ -375,6 +375,90 @@ public class EmbedViewResourceContentBindingTest {
         assertEquals(ContentBinding.sha256Hex(ORIGINAL_QUERY), tokens.load(t.token).contentSha256);
     }
 
+    /** saiku#2783: nobody knows who wrote the file after the token was made. */
+    @Test
+    public void legacy_unbound_embed_token_does_not_bind_to_a_file_written_since() {
+        EmbedToken t =
+                tokens.create("query", QUERY_PATH, "alice", List.of("ROLE_USER"), 3600_000L, null, null, null, null);
+        pinGuest(t.token, "query", QUERY_PATH);
+        ds.fileContent = TAMPERED_QUERY;
+        ds.written.put(QUERY_PATH, t.createdAt + 1);
+
+        assertEquals(409, resource.query("homes/alice/q.saiku", null).getStatus());
+        assertNull(tokens.load(t.token).contentSha256);
+        assertNull(ai.lastSavedRequest);
+    }
+
+    @Test
+    public void legacy_references_written_since_are_refused() {
+        ds.files.put(DASH_PATH, ORIGINAL_DASH);
+        ds.files.put(REFERENCE_PATH, TAMPERED_QUERY);
+        EmbedToken t =
+                tokens.create("dashboard", DASH_PATH, "alice", List.of("ROLE_USER"), 3600_000L, null, null, null, null);
+        pinGuest(t.token, "dashboard", DASH_PATH);
+        ds.written.put(REFERENCE_PATH, t.createdAt + 1);
+
+        assertEquals(
+                409, resource.tileQuery("homes/alice/d.saikudash", "t1", null).getStatus());
+        assertNull(ai.lastSavedRequest);
+    }
+
+    /* ---------- saiku#2783: what was checked is what runs ---------- */
+
+    private EmbedToken bound(String kind, String path, String raw) {
+        ContentBinding.Snapshot b =
+                ContentBinding.snapshot(kind, raw, p -> ds.getFileData(p, "alice", List.of("ROLE_USER")));
+        EmbedToken t = tokens.create(
+                kind,
+                path,
+                "alice",
+                List.of("ROLE_USER"),
+                3600_000L,
+                null,
+                null,
+                null,
+                b.contentSha256(),
+                b.referenceSha256());
+        pinGuest(t.token, kind, path);
+        return t;
+    }
+
+    @Test
+    public void a_saved_query_changed_after_the_check_does_not_run() {
+        ds.files.put(QUERY_PATH, ORIGINAL_QUERY);
+        bound("query", QUERY_PATH, ORIGINAL_QUERY);
+        ds.changedAfterFirstRead.put(QUERY_PATH, TAMPERED_QUERY);
+
+        assertEquals(200, resource.query("homes/alice/q.saiku", null).getStatus());
+        assertEquals(ORIGINAL_QUERY, ai.lastSavedRequest.getCheckedContent());
+    }
+
+    @Test
+    public void a_dashboard_or_its_query_changed_after_the_check_does_not_run() {
+        ds.files.put(DASH_PATH, ORIGINAL_DASH);
+        ds.files.put(REFERENCE_PATH, ORIGINAL_QUERY);
+        bound("dashboard", DASH_PATH, ORIGINAL_DASH);
+        ds.changedAfterFirstRead.put(DASH_PATH, ORIGINAL_DASH.replace("p.saiku", "PRIVATE.saiku"));
+        ds.changedAfterFirstRead.put(REFERENCE_PATH, TAMPERED_QUERY);
+
+        assertEquals(
+                200, resource.tileQuery("homes/alice/d.saikudash", "t1", null).getStatus());
+        assertEquals(REFERENCE_PATH, ai.lastSavedRequest.getPath());
+        assertEquals(ORIGINAL_QUERY, ai.lastSavedRequest.getCheckedContent());
+    }
+
+    @Test
+    public void an_app_changed_after_the_check_is_not_served() {
+        ds.files.put(APP_PATH, ORIGINAL_APP);
+        bound("app", APP_PATH, ORIGINAL_APP);
+        ds.changedAfterFirstRead.put(APP_PATH, APP_WITH_REFERENCE);
+
+        Response r = resource.app("homes/alice/a.saikuapp");
+
+        assertEquals(200, r.getStatus());
+        assertEquals(ORIGINAL_APP, r.getEntity());
+    }
+
     @Test
     public void jwt_read_has_no_record_and_proceeds() {
         // The embed-JWT path carries the raw compact JWT in the token slot —
@@ -407,9 +491,28 @@ public class EmbedViewResourceContentBindingTest {
         String fileContent = "{}";
         Map<String, String> files = new HashMap<>();
 
+        /** When each file was written; 1 for every file that is not listed. */
+        Map<String, Long> written = new HashMap<>();
+        /** What a second and later read of a path gives: another user's save between two reads. */
+        Map<String, String> changedAfterFirstRead = new HashMap<>();
+
+        @Override
+        public List<org.saiku.repository.IRepositoryObject> getFiles(
+                List<String> type, String username, List<String> roles, String path) {
+            return List.of(new org.saiku.repository.RepositoryFileObject(
+                    path, path, "", path, List.of(), username, written.getOrDefault(path, 1L)));
+        }
+
         @Override
         public String getFileData(String path, String username, List<String> roles) {
-            return files.getOrDefault(path, files.getOrDefault("/" + path, fileContent));
+            String content = files.getOrDefault(path, files.getOrDefault("/" + path, fileContent));
+            String key = files.containsKey(path) ? path : "/" + path;
+            if (changedAfterFirstRead.containsKey(path)) {
+                files.put(path, changedAfterFirstRead.remove(path));
+            } else if (changedAfterFirstRead.containsKey(key)) {
+                files.put(key, changedAfterFirstRead.remove(key));
+            }
+            return content;
         }
     }
 

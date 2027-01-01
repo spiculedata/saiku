@@ -158,8 +158,12 @@ public class ShareViewResource {
                 if ("inline".equals(q.kind) && q.body != null) {
                     return aiQueryResource.executeAi(q.body, "records");
                 } else if ("reference".equals(q.kind) && q.path != null) {
+                    if (!g.reads.isUsable(q.path)) {
+                        return ContentBinding.conflict();
+                    }
                     AiSavedQueryRequest sreq = new AiSavedQueryRequest();
                     sreq.setPath(q.path);
+                    sreq.setCheckedContent(g.reads.get(q.path));
                     return aiQueryResource.executeSaved(sreq, "records");
                 }
                 return Response.status(Response.Status.BAD_REQUEST)
@@ -189,7 +193,8 @@ public class ShareViewResource {
      *       pinned hash again;</li>
      *   <li>{@code contentSha256} set and the hash differs → 409;</li>
      *   <li>{@code contentSha256} null (a legacy record, minted before the
-     *       binding existed) → bind it to the current content once, then
+     *       binding existed) → if the file has not been written since,
+     *       bind it to the current content once, then
      *       serve. This closes the window for pre-upgrade links on their
      *       first post-upgrade read.</li>
      * </ul>
@@ -210,17 +215,23 @@ public class ShareViewResource {
                     t.dashboardPath);
             return ContentBinding.conflict();
         }
-        // Read the content as the owner, exactly as loadDashboard will.
-        String raw;
-        try {
-            raw = datasourceService.getFileData(g.dashboardPath, g.ownerUser, g.ownerRoles);
-        } catch (RuntimeException e) {
-            return null; // unreadable → the load path produces the 404.
-        }
+        // Read the content as the owner; loadDashboard gets this same text (saiku#2783).
+        g.reads.restart();
+        g.reads.bind();
+        String raw = read(g, g.dashboardPath);
         if (raw == null || raw.isEmpty()) {
             return null;
         }
         if (t.contentSha256 == null) {
+            // Made before the binding existed.
+            if (!ContentBinding.unchangedSince(
+                    datasourceService, g.dashboardPath, t.createdAt, g.ownerUser, g.ownerRoles)) {
+                log.warn(
+                        "refusing share read of {} - the link has no content hash and the file has been written"
+                                + " since it was made (saiku#2783)",
+                        t.dashboardPath);
+                return ContentBinding.conflict();
+            }
             shareTokenStore.bindContentSha256(g.token, ContentBinding.sha256Hex(raw));
         } else if (!ContentBinding.matches(t.contentSha256, raw)) {
             log.warn(
@@ -229,17 +240,21 @@ public class ShareViewResource {
             return ContentBinding.conflict();
         }
         if (t.referenceSha256 == null) {
+            final long mintedAt = t.createdAt;
             shareTokenStore.bindReferences(
                     g.token,
-                    ContentBinding.referenceHashes(
-                            "dashboard", raw, path -> datasourceService.getFileData(path, g.ownerUser, g.ownerRoles)));
+                    ContentBinding.legacyReferenceHashes(
+                            "dashboard",
+                            raw,
+                            path -> read(g, path),
+                            path -> ContentBinding.unchangedSince(
+                                    datasourceService, path, mintedAt, g.ownerUser, g.ownerRoles)));
             t = shareTokenStore.load(g.token);
         }
         if (t.referencesChangedByOther != null && !t.referencesChangedByOther.isEmpty()) {
             return ContentBinding.conflict();
         }
-        if (!ContentBinding.referencesMatch(
-                t.referenceSha256, path -> datasourceService.getFileData(path, g.ownerUser, g.ownerRoles))) {
+        if (!ContentBinding.referencesMatch(t.referenceSha256, path -> read(g, path))) {
             return ContentBinding.conflict();
         }
         return null;
@@ -286,11 +301,7 @@ public class ShareViewResource {
         }
         // Read the dashboard file as the owner — the token authorises viewing
         // exactly this one dashboard, so the owner's ACL is the right scope.
-        try {
-            return datasourceService.getFileData(g.dashboardPath, g.ownerUser, g.ownerRoles);
-        } catch (RuntimeException e) {
-            return null;
-        }
+        return read(g, g.dashboardPath);
     }
 
     private static Dashboard parseDashboard(ShareGuestDetails g, String raw) {
@@ -303,6 +314,11 @@ public class ShareViewResource {
             log.error("shared dashboard {} is unparseable", g.dashboardPath, e);
             return null;
         }
+    }
+
+    /** A file as the owner sees it; the same text for the whole request. */
+    private String read(ShareGuestDetails g, String path) {
+        return g.reads.read(path, p -> datasourceService.getFileData(p, g.ownerUser, g.ownerRoles));
     }
 
     /** The guest details the filter pinned to the request, or null if absent. */
