@@ -65,15 +65,8 @@ public final class DigestOptOut {
         if (principal == null || principal.isBlank()) {
             return false;
         }
-        String path;
         try {
-            path = UserPreferences.pathFor(principal);
-        } catch (IllegalArgumentException e) {
-            // A username with no usable characters cannot address a preferences document at all.
-            return false;
-        }
-        try {
-            String data = datasourceManager.getInternalFileData(path);
+            String data = UserPreferences.read(datasourceManager, principal);
             if (data == null || data.isBlank()) {
                 return false;
             }

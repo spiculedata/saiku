@@ -11,8 +11,6 @@ import jakarta.ws.rs.core.Response;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.ArrayDeque;
-import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -24,6 +22,7 @@ import java.util.function.Predicate;
 import org.saiku.repository.IRepositoryObject;
 import org.saiku.repository.RepositoryFileObject;
 import org.saiku.service.datasource.DatasourceService;
+import org.saiku.service.util.RepositoryPaths;
 
 /**
  * The content binding behind saiku#2536: a share link, embed token or public
@@ -88,18 +87,7 @@ public final class ContentBinding {
      * root is dropped; the repository refuses such a path.
      */
     public static String normalizePath(String path) {
-        if (path == null) {
-            return null;
-        }
-        Deque<String> segments = new ArrayDeque<>();
-        for (String segment : path.replace('\\', '/').split("/")) {
-            if (segment.equals("..")) {
-                segments.pollLast();
-            } else if (!segment.isEmpty() && !segment.equals(".")) {
-                segments.addLast(segment);
-            }
-        }
-        return String.join("/", segments);
+        return RepositoryPaths.normalize(path);
     }
 
     /**

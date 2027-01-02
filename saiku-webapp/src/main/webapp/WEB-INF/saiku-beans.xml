@@ -112,6 +112,8 @@
         <property name="repositoryFileListeners">
             <list>
                 <ref bean="sharedContentBindingListener"/>
+                <!-- saiku#2785: comments and history follow their dashboard. -->
+                <bean class="org.saiku.service.util.DashboardSidecarListener"/>
             </list>
         </property>
     </bean>
@@ -1670,6 +1672,7 @@
     <bean id="quickstartResource"
           class="org.saiku.web.rest.resources.quickstart.QuickstartResource">
         <constructor-arg ref="quickstartIngestService"/>
+        <property name="userService" ref="userServiceBean"/>
     </bean>
 
     <!-- One-click Ossie model generation (saiku#1439). Reuses the whole schema-gen graph above

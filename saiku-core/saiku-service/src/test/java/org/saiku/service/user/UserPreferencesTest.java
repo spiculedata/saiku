@@ -16,11 +16,19 @@
 package org.saiku.service.user;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.HashMap;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.saiku.repository.AclEntry;
+import org.saiku.repository.AclType;
+import org.saiku.service.datasource.IDatasourceManager;
+import org.saiku.service.schedule.digest.DigestOptOut;
+import org.saiku.service.util.RepositoryStub;
 
 /** saiku#1868 — one user's preferences must never resolve into another user's home. */
 class UserPreferencesTest {
@@ -80,5 +88,34 @@ class UserPreferencesTest {
     void aMissingUsernameIsRefusedRatherThanDefaulted() {
         assertThrows(IllegalArgumentException.class, () -> UserPreferences.pathFor(null));
         assertThrows(IllegalArgumentException.class, () -> UserPreferences.pathFor("  "));
+    }
+
+    /** saiku#2786: the digest opt-out is one of these preferences. */
+    @Test
+    void usernamesThatDifferInAnUnusualCharacterHaveTheirOwnDocument() {
+        assertNotEquals(UserPreferences.pathFor("john_x@corp.com"), UserPreferences.pathFor("john+x@corp.com"));
+        assertNotEquals(UserPreferences.pathFor("john x@corp.com"), UserPreferences.pathFor("john+x@corp.com"));
+        assertNotEquals(UserPreferences.pathFor("a.b"), UserPreferences.pathFor("a..b"));
+        assertNotEquals(UserPreferences.pathFor("a%002Bb"), UserPreferences.pathFor("a+b"));
+    }
+
+    @Test
+    void aDocumentFromAnEarlierVersionIsFoundUnlessItIsInSomeoneElsesHome() {
+        Map<String, AclEntry> homes = new HashMap<>();
+        IDatasourceManager repository = new RepositoryStub()
+                .on(
+                        "getInternalFileData",
+                        args -> args[0].equals("/homes/john_x@corp.com/.preferences.json")
+                                ? "{\"dashboardDigestOptOut\":true}"
+                                : "")
+                .on("getACL", args -> homes.get((String) args[0]))
+                .manager();
+
+        assertTrue(DigestOptOut.isOptedOut(repository, "john+x@corp.com"));
+        assertTrue(DigestOptOut.isOptedOut(repository, "john_x@corp.com"));
+
+        homes.put("/homes/john_x@corp.com", new AclEntry("john_x@corp.com", AclType.PRIVATE, null, null));
+        assertFalse(DigestOptOut.isOptedOut(repository, "john+x@corp.com"));
+        assertTrue(DigestOptOut.isOptedOut(repository, "john_x@corp.com"));
     }
 }

@@ -893,6 +893,15 @@ public class RepositoryDatasourceManager implements IDatasourceManager, Applicat
         }
     }
 
+    @Override
+    public boolean archiveHome(String username) {
+        try {
+            return irm.archiveHome(username);
+        } catch (RepositoryException e) {
+            throw new SaikuServiceException("Could not archive the home folder of the user", e);
+        }
+    }
+
     public AclEntry getACL(String object, String username, List<String> roles) {
         return irm.getACL(object, username, roles);
     }

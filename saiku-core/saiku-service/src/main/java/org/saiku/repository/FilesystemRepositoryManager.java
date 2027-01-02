@@ -33,6 +33,8 @@ import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.io.FilenameUtils;
@@ -174,6 +176,8 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
      * {@code acl.json}. Each {@link #seedAcl} call now operates on its own folder.
      */
     private void seedSkeleton() throws RepositoryException {
+        // saiku#2786: before the seeds, which add the current key for /homes.
+        Acl2.rekeyMovedRepository(getNode(sep));
         seedAcl(this.createFolder(sep + "homes"), homesGrant());
         // saiku#1904: admin-only. Re-applied on every start(), so an established home is
         // tightened on its next boot without a migration step.
@@ -443,6 +447,51 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
         return true;
     }
 
+    /** Hidden, so that listings leave it out; nothing under {@code /etc} has an ACL entry, so only admins can read it. */
+    private static final String DELETED_HOMES = "/etc/.deleted-homes";
+
+    @Override
+    public boolean archiveHome(String username) throws RepositoryException {
+        try {
+            validateUsernameSegment(username);
+        } catch (SaikuServiceException e) {
+            return false; // createUser refuses the same name, so there is no such home.
+        }
+        File homes = getNode(sep + "homes");
+        File home = new File(homes, username);
+        if (!home.isDirectory()) {
+            home = findCaseVariantHome(homes, username);
+        }
+        if (home == null || !homeNameMatches(home, username)) {
+            return false;
+        }
+        String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmssSSS"));
+        File archived = new File(createFolder(DELETED_HOMES), home.getName() + "-" + stamp);
+        synchronized (Acl2.SIDECAR_LOCK) {
+            try {
+                Files.move(home.toPath(), archived.toPath());
+            } catch (IOException e) {
+                throw new RepositoryException("Could not archive a home folder", e);
+            }
+            // Its entries name the old owner, and a new account could have that name.
+            deleteAclSidecars(archived);
+        }
+        log.info("Archived the home folder of a deleted user as {}", archived.getName());
+        return true;
+    }
+
+    private static void deleteAclSidecars(File dir) {
+        new File(dir, ACL_SIDECAR_FILENAME).delete();
+        File[] children = dir.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                if (child.isDirectory() && !Files.isSymbolicLink(child.toPath())) {
+                    deleteAclSidecars(child);
+                }
+            }
+        }
+    }
+
     public void deleteRepository() throws RepositoryException {}
 
     public boolean moveFolder(String user, String folder, String source, String target) throws RepositoryException {
@@ -629,6 +678,16 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
                 "Datasource descriptors (.sds) and the /datasources tree can only be modified by an administrator");
     }
 
+    /**
+     * The folder whose ACL decides about a new {@code target}: the parent of the RESOLVED file. Taken
+     * from the text of the path instead, {@code homes/bob/..\\alice\\x} names bob's home on Windows and
+     * writes to alice's (saiku#2784). The repository root counts as its own parent.
+     */
+    private File aclParent(File target) throws RepositoryException {
+        File root = getNode(sep);
+        return target.equals(root) ? root : target.getParentFile();
+    }
+
     public Object saveFile(Object file, String path, String user, String type, List<String> roles)
             throws RepositoryException {
         // saiku#2525: the sidecar is reserved. An ordinary save onto acl.json is an ACL takeover.
@@ -642,13 +701,7 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
             // with file == null) — it's reachable with a caller-controlled `path`,
             // and the createFolder() call below now guards against a `../`
             // segment in `path` escaping the datadir.
-            String parent;
-            if (path.contains(sep)) {
-                parent = path.substring(0, path.lastIndexOf(sep));
-            } else {
-                parent = sep;
-            }
-            File node = getFolder(parent);
+            File node = aclParent(getNode(path));
             Acl2 acl2 = new Acl2(node);
             acl2.setAdminRoles(userService.getAdminRoles());
             acl2.setHomesRoot(homesRoot());
@@ -670,26 +723,17 @@ public class FilesystemRepositoryManager implements IRepositoryManager {
             // never consulted it, letting any authenticated user overwrite
             // any path in the repository (including other users' homes
             // and the shared /datasources tree).
-            int pos = path.lastIndexOf(sep);
-            // saiku#1660: a path with no separator (e.g. "welcome.saikudash",
-            // as JAX-RS hands us when the client posts a bare filename) has
-            // pos == -1, so path.substring(0, pos) threw
-            // StringIndexOutOfBoundsException — surfacing as an opaque HTTP 500
-            // on a fresh home. Mirror the folder-create branch above and treat a
-            // separatorless path as living at the repository root, so it resolves
-            // to a real parent folder and the canWrite gate below still runs.
-            String parentPath = pos >= 0 ? path.substring(0, pos) : sep;
             // saiku#1903: datasource descriptors are admin-only, wherever they land. The
             // loader lists *.sds recursively across the whole datadir, so a descriptor in a
             // user's own (writable) home is picked up exactly like one in /datasources.
             requireAdminForDatasourceDescriptor(path, roles);
-            File parent = getFolder(parentPath);
+            File target = getNode(path);
+            File parent = aclParent(target);
             // saiku#895: gate the write on canWrite. #940: when OVERWRITING an
             // existing file, check that file's own ACL (which inherits the
             // parent folder when it has no per-file entry) so a per-dashboard
             // edit/PRIVATE setting is honoured; for a NEW file, fall back to
             // the parent folder (you need folder-write to create a child).
-            File target = getNode(path);
             // saiku#1907: remember whether this is a brand-new file BEFORE we write it,
             // so we only stamp a per-file PRIVATE ACL on creation and never clobber an
             // existing per-file entry (e.g. a SECURED share the owner set on it).

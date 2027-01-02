@@ -248,7 +248,8 @@ public class BasicRepositoryResource2 implements ISaikuRepository {
             l = (datasourceService.getFiles(Arrays.asList(t), username, roles, path));
         }
 
-        return l;
+        // saiku#2786: an absent path and one the caller may not read get the same answer.
+        return l == null ? new ArrayList<>() : l;
     }
 
     /**
@@ -336,6 +337,17 @@ public class BasicRepositoryResource2 implements ISaikuRepository {
         */
     }
 
+    /** saiku#2784: a separator on Windows only, so the same path would name different files. */
+    private static Response refuseBackslash(String path) {
+        if (path == null || path.indexOf('\\') < 0) {
+            return null;
+        }
+        return Response.status(Response.Status.BAD_REQUEST)
+                .entity("A path must not contain a backslash")
+                .type("text/plain")
+                .build();
+    }
+
     /**
      * Save an object to the repository.
      * @summary Save object
@@ -353,6 +365,10 @@ public class BasicRepositoryResource2 implements ISaikuRepository {
         }
         // saiku#2525: a sidecar write is an ACL takeover (the contracted 403).
         refused = refuseAclSidecar(file);
+        if (refused != null) {
+            return refused;
+        }
+        refused = refuseBackslash(file);
         if (refused != null) {
             return refused;
         }
@@ -432,6 +448,10 @@ public class BasicRepositoryResource2 implements ISaikuRepository {
         }
         // saiku#2525: the sidecar is reserved as both the source and the target of a move (403).
         refused = refuseAclSidecar(source, target);
+        if (refused != null) {
+            return refused;
+        }
+        refused = refuseBackslash(target);
         if (refused != null) {
             return refused;
         }

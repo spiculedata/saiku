@@ -15,7 +15,7 @@ const read = (path) => {
 
 const claims = [
   ['C1', 'saiku-launcher/src/test/java/org/saiku/launcher/it/ShareAndEmbedLinksIT.java', 'aSaveByAnotherUserThroughAnotherSpellingOfThePathStopsTheLink'],
-  ['C1', 'saiku-core/saiku-web/src/main/java/org/saiku/web/share/ContentBinding.java', 'segments.pollLast()'],
+  ['C1', 'saiku-core/saiku-service/src/main/java/org/saiku/service/util/RepositoryPaths.java', 'segments.pollLast()'],
   ['C2', 'saiku-core/saiku-web/src/main/java/org/saiku/web/rest/resources/AiQueryResource.java', 'body.getCheckedContent() != null'],
   ['C2', 'saiku-core/saiku-web/src/test/java/org/saiku/web/rest/resources/embed/EmbedViewResourceContentBindingTest.java', 'a_dashboard_or_its_query_changed_after_the_check_does_not_run'],
   ['C3', 'saiku-core/saiku-web/src/main/java/org/saiku/web/share/ContentBinding.java', 'boolean unchangedSince('],

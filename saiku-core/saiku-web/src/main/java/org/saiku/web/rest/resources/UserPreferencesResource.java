@@ -183,7 +183,7 @@ public class UserPreferencesResource {
     /** Stored document for {@code user}, or {@code {}} when absent or unreadable. */
     private String readFor(String user) {
         try {
-            String data = datasourceManager.getInternalFileData(UserPreferences.pathFor(user));
+            String data = UserPreferences.read(datasourceManager, user);
             return (data == null || data.isBlank()) ? EMPTY : data;
         } catch (Exception e) {
             // Absent is the overwhelmingly common case (every account before its first write) and

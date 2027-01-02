@@ -21,11 +21,13 @@ import java.io.Serializable;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 import org.saiku.database.dto.MondrianSchema;
 import org.saiku.datasources.connection.IConnectionManager;
 import org.saiku.datasources.datasource.SaikuDatasource;
 import org.saiku.repository.AclEntry;
 import org.saiku.repository.IRepositoryObject;
+import org.saiku.service.util.RepositoryPaths;
 import org.saiku.service.util.exception.SaikuDataSourceException;
 import org.saiku.service.util.exception.SaikuDataSourceNotFoundException;
 import org.saiku.service.util.exception.SaikuServiceException;
@@ -264,13 +266,32 @@ public class DatasourceService implements Serializable {
         }
     }
 
-    private void notifyFileChangedWithoutSave(String path, String writer) {
+    private void notifyListeners(String path, String writer, Consumer<RepositoryFileListener> event) {
         for (RepositoryFileListener l : repositoryFileListeners) {
             try {
-                l.onFileChangedWithoutSave(path, writer, this);
+                event.accept(l);
             } catch (RuntimeException e) {
                 log.warn("RepositoryFileListener {} failed after changing {} by {}", l, path, writer, e);
             }
+        }
+    }
+
+    private void notifyFileRemoved(String path, String writer) {
+        notifyListeners(path, writer, l -> l.onFileChangedWithoutSave(path, writer, this));
+        notifyListeners(path, writer, l -> l.onFileRemoved(path, writer, this));
+    }
+
+    /**
+     * Take the home of a deleted user out of use, so that a later account with the same name does not
+     * inherit it. The files are archived, not deleted.
+     *
+     * @throws SaikuServiceException if the home exists and could not be archived
+     */
+    public void archiveHome(String username) {
+        List<String> files = RepositoryPaths.files(
+                datasources.getFiles(List.of(), "admin", List.of("ROLE_ADMIN"), "homes/" + username));
+        if (datasources.archiveHome(username)) {
+            files.forEach(path -> notifyFileRemoved(path, "admin"));
         }
     }
 
@@ -282,7 +303,7 @@ public class DatasourceService implements Serializable {
     public String removeFile(String path, String name, List<String> roles, String writer) {
         String resp = datasources.removeFile(path, name, roles);
         if ("Remove Okay".equals(resp)) {
-            notifyFileChangedWithoutSave(path, writer);
+            notifyFileRemoved(path, writer);
         }
         return resp;
     }
@@ -290,8 +311,9 @@ public class DatasourceService implements Serializable {
     public String moveFile(String source, String target, String name, List<String> roles) {
         String resp = datasources.moveFile(source, target, name, roles);
         if ("Move Okay".equals(resp)) {
-            notifyFileChangedWithoutSave(source, name);
-            notifyFileChangedWithoutSave(target, name);
+            notifyListeners(source, name, l -> l.onFileChangedWithoutSave(source, name, this));
+            notifyListeners(target, name, l -> l.onFileChangedWithoutSave(target, name, this));
+            notifyListeners(target, name, l -> l.onFileMoved(source, target, name, this));
         }
         return resp;
     }
