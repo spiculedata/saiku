@@ -9,6 +9,7 @@ import static org.junit.Assert.assertNotEquals;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import org.junit.Test;
 import org.saiku.olap.query2.ThinQuery;
 
@@ -144,5 +145,42 @@ public class QueryCacheKeyTest {
     public void cubeVersionNullSafety() {
         assertEquals("", QueryCacheKey.cubeVersion(null));
         assertEquals("", QueryCacheKey.cubeVersion(query())); // no cube set
+    }
+
+    /** saiku#2798: the key has to follow the MDX that runs, not its template. */
+    @Test
+    public void differentParameterValuesProduceDifferentKeys() {
+        assertNotEquals(
+                QueryCacheKey.of(withParameter("USA"), CUBE_VERSION),
+                QueryCacheKey.of(withParameter("Mexico"), CUBE_VERSION));
+        assertEquals(
+                QueryCacheKey.of(withParameter("USA"), CUBE_VERSION),
+                QueryCacheKey.of(withParameter("USA"), CUBE_VERSION));
+        assertNotEquals(
+                QueryCacheKey.of(withTypedParameter("USA"), CUBE_VERSION),
+                QueryCacheKey.of(withTypedParameter("Mexico"), CUBE_VERSION));
+    }
+
+    /** What ran is the same, so the result can be shared. */
+    @Test
+    public void aParameterThatTheQueryDoesNotUseChangesNothing() {
+        ThinQuery q = query();
+        q.setParameters(new java.util.HashMap<>(java.util.Map.of("unused", "x")));
+        assertEquals(QueryCacheKey.of(query(), CUBE_VERSION), QueryCacheKey.of(q, CUBE_VERSION));
+    }
+
+    private static ThinQuery withParameter(String country) {
+        ThinQuery q = query();
+        q.setMdx("SELECT {[Measures].[Sales]} ON 0 FROM [Sales] WHERE [Store].[${country}]");
+        q.setParameters(new java.util.HashMap<>(java.util.Map.of("country", country)));
+        return q;
+    }
+
+    private static ThinQuery withTypedParameter(String country) {
+        ThinQuery q = query();
+        q.setMdx("SELECT {[Measures].[Sales]} ON 0 FROM [Sales] WHERE Filter({}, [Store].Name = :country)");
+        q.setTypedParameters(List.of(new org.saiku.olap.query2.Parameter(
+                "country", org.saiku.olap.query2.Parameter.ParameterType.STRING, country)));
+        return q;
     }
 }
