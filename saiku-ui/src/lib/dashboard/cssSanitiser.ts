@@ -32,7 +32,8 @@ import { isLocalRef, normalizeUrlLike } from './urlNormalise';
 const FORBIDDEN_DECL = /^(behavior|-moz-binding)$/i;
 
 /** What `position` may be. `fixed` would leave the app's own area. */
-const ALLOWED_POSITION = /^(static|relative|absolute|sticky|-webkit-sticky|inherit|initial|unset|revert)$/;
+const ALLOWED_POSITION =
+	/^(static|relative|absolute|sticky|-webkit-sticky|inherit|initial|unset|revert)$/;
 
 /** At-rules removed outright (name compared case-insensitively). */
 const FORBIDDEN_ATRULES = ['import', 'font-face', 'charset', 'namespace', 'page'];

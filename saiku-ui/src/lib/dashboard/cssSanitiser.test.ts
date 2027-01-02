@@ -339,14 +339,16 @@ describe('sanitiseAndScopeCss — saiku#1942 control-char-split url() scheme byp
 describe('sanitiseAndScopeCss — backslash and position (saiku#2787, saiku#2788)', () => {
 	const css = (body: string) => sanitiseAndScopeCss(`.x{${body}}`, '[data-saiku-app="a"]');
 
-	test.each(['/\\\\evil.example/1', '\\\\\\\\evil.example/1', '/\\\\/evil.example/1', '\\\\/evil.example/1'])(
-		'refuses %s, which a browser reads as //host',
-		(ref) => {
-			expect(css(`background:url("${ref}")`)).not.toContain('evil');
-			expect(css(`background:image-set("${ref}" 1x)`)).not.toContain('evil');
-			expect(css(`--x:"${ref}"`)).not.toContain('evil');
-		}
-	);
+	test.each([
+		'/\\\\evil.example/1',
+		'\\\\\\\\evil.example/1',
+		'/\\\\/evil.example/1',
+		'\\\\/evil.example/1'
+	])('refuses %s, which a browser reads as //host', (ref) => {
+		expect(css(`background:url("${ref}")`)).not.toContain('evil');
+		expect(css(`background:image-set("${ref}" 1x)`)).not.toContain('evil');
+		expect(css(`--x:"${ref}"`)).not.toContain('evil');
+	});
 
 	test('keeps relative and data: references', () => {
 		expect(css('background:url("/ui/a.png")')).toContain('/ui/a.png');

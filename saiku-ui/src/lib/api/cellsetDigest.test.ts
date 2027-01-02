@@ -4,7 +4,8 @@ import type { QueryResult } from './query';
 
 describe('buildCellsetDigest', () => {
 	it('stays under the limit of the server for a very wide table (saiku#2795)', () => {
-		const row = (type: string) => Array.from({ length: 400 }, () => ({ type, value: '1,234,567.89' }));
+		const row = (type: string) =>
+			Array.from({ length: 400 }, () => ({ type, value: '1,234,567.89' }));
 		const cellset = [row('COLUMN_HEADER'), ...Array.from({ length: 50 }, () => row('DATA_CELL'))];
 		const digest = buildCellsetDigest({ cellset } as unknown as QueryResult);
 		expect(digest.length).toBeLessThan(60_000);
@@ -15,7 +16,10 @@ describe('buildCellsetDigest', () => {
 	});
 
 	it('leaves an ordinary table whole', () => {
-		const cellset = [[{ type: 'COLUMN_HEADER', value: 'Sales' }], [{ type: 'DATA_CELL', value: '5' }]];
+		const cellset = [
+			[{ type: 'COLUMN_HEADER', value: 'Sales' }],
+			[{ type: 'DATA_CELL', value: '5' }]
+		];
 		const digest = buildCellsetDigest({ cellset } as unknown as QueryResult);
 		expect(digest).toContain('| 5 |');
 		expect(digest).not.toContain('Shortened');

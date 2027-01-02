@@ -337,7 +337,12 @@ describe('colours from a saved dashboard (saiku#2788)', () => {
 	});
 
 	test('the style string never holds anything but colours', () => {
-		const style = cellFormatToStyle({ color: bad, backgroundColor: bad, barColor: bad, barWidthPct: 5 });
+		const style = cellFormatToStyle({
+			color: bad,
+			backgroundColor: bad,
+			barColor: bad,
+			barWidthPct: 5
+		});
 		expect(style).not.toContain('position');
 		expect(style).not.toContain('url(');
 		expect(cellFormatToStyle({ color: 'tomato', backgroundColor: '#abcdef' })).toBe(

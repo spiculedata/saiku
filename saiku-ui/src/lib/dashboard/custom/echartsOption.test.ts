@@ -663,13 +663,15 @@ describe('saiku#1937 — embed tile wiring (EmbedEChartsOptionTile.svelte compos
 });
 
 describe('validateEchartsOption — backslash (saiku#2787)', () => {
-	test.each(['/\\evil.example/p.png', '\\\\evil.example/p.png', '/\\/evil.example/p.png', 'image:///\\evil/p.png'])(
-		'refuses %s, which a browser reads as //host',
-		(ref) => {
-			expect(validateEchartsOption({ title: { link: ref } }).ok).toBe(false);
-			expect(validateEchartsOption({ series: [{ type: 'bar', symbol: ref }] }).ok).toBe(false);
-		}
-	);
+	test.each([
+		'/\\evil.example/p.png',
+		'\\\\evil.example/p.png',
+		'/\\/evil.example/p.png',
+		'image:///\\evil/p.png'
+	])('refuses %s, which a browser reads as //host', (ref) => {
+		expect(validateEchartsOption({ title: { link: ref } }).ok).toBe(false);
+		expect(validateEchartsOption({ series: [{ type: 'bar', symbol: ref }] }).ok).toBe(false);
+	});
 
 	test('a backslash in a label is only text', () => {
 		expect(validateEchartsOption({ title: { text: 'A\\B' } }).ok).toBe(true);
