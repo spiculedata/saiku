@@ -60,7 +60,7 @@
 		"eslint": "^10.17.0",
 		"eslint-config-prettier": "^10.2.0",
 		"eslint-plugin-svelte": "^3.24.1",
-		"fast-check": "^4.10.3",
+		"fast-check": "^5.0.1",
 		"globals": "^17.15.0",
 		"happy-dom": "^21.0.4",
 		"jsdom": "^31.2.0",
