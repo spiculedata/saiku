@@ -15,7 +15,7 @@ import java.util.Set;
  * The token string itself is an opaque random lookup key (see
  * {@link EmbedTokenStore}); this record holds no secret beyond it.
  *
- * <p>Stored as {@code ${saiku.home}/embed-tokens/<token>.json}. A request to
+ * <p>Stored as {@code ${saiku.home}/embed-tokens/<SHA-256 of the token>.json}. A request to
  * {@code /rest/saiku/api/embed/*} is authorised by presenting a token that maps
  * to a non-revoked, unexpired record here; the {@link #resourcePath} +
  * {@link #resourceKind} it pins is the ONLY resource that token can ever read,

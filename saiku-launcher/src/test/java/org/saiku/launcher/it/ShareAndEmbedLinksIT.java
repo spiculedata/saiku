@@ -168,13 +168,36 @@ public class ShareAndEmbedLinksIT {
         }
     }
 
+    private static String sha256(String text) throws Exception {
+        return java.util.HexFormat.of()
+                .formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(text.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /** saiku#2802: the list has an id to revoke a link with, and the id does not open it. */
+    @Test
+    public void aLinkIsRevokedByTheIdInTheList() throws Exception {
+        String token = harness.parse(share("admin")).path("token").asText();
+        String view = "/rest/saiku/share/view/dashboard";
+        HttpResponse<String> list = harness.getAuth("/rest/saiku/share/tokens");
+        assertEquals(200, list.statusCode());
+        assertEquals("no token in the list", false, list.body().contains(token));
+        String id = sha256(token);
+        assertEquals("its id is there", true, list.body().contains(id));
+        assertEquals(401, asGuest(view, "X-Saiku-Share-Token", id).statusCode());
+        assertEquals(200, asGuest(view, "X-Saiku-Share-Token", token).statusCode());
+        assertEquals(200, harness.deleteAuth("/rest/saiku/share/tokens/" + id).statusCode());
+        assertEquals(401, asGuest(view, "X-Saiku-Share-Token", token).statusCode());
+    }
+
     /** saiku#2783: a link from before 4.10 has no hash. */
     @Test
     public void aLinkWithoutAHashOpensOnlyWhileTheFileIsUnchanged() throws Exception {
         String token = harness.parse(share("admin")).path("token").asText();
+        String name = sha256(token) + ".json";
         Path record;
         try (var files = Files.walk(harness.home())) {
-            record = files.filter(f -> f.getFileName().toString().equals(token + ".json"))
+            record = files.filter(f -> f.getFileName().toString().equals(name))
                     .findFirst()
                     .orElseThrow();
         }

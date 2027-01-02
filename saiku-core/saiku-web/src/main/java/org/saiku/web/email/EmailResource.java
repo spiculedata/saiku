@@ -130,9 +130,9 @@ public class EmailResource {
         // CONFIRMED double-opt-in consent. This self-send path stays selfTo-ONLY and is intentionally
         // NOT gated (the recipient is the server's own configured address, never a third party).
         try {
-            MailMessage msg = assembler.assemble(body, mailConfig.from(), mailConfig.selfTo());
+            MailMessage msg = assembler.assemble(body, mailConfig.from(), mailConfig.selfTo(), auth.getName());
             mailSender.send(msg);
-            log.info("Emailed analysis for user {} to {}", auth.getName(), msg.to());
+            log.info("Emailed analysis for user {}", auth.getName());
             // saiku#2550e: the recipient is the operator's own configured address, so the
             // response echoes it to ADMINS ONLY — a non-admin used to learn the operator's
             // selfTo just by firing a self-send. The send itself stays open to any

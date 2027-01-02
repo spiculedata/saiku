@@ -50,7 +50,8 @@ public final class DashboardDigestContent {
      */
     public static String subject(String dashboardTitle) {
         if (dashboardTitle != null && !dashboardTitle.isBlank()) {
-            return "Saiku dashboard digest: " + dashboardTitle;
+            return "Saiku dashboard digest: "
+                    + dashboardTitle.replaceAll("\\p{Cntrl}+", " ").trim();
         }
         return "Saiku dashboard digest";
     }

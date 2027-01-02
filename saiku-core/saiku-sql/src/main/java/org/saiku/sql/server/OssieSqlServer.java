@@ -20,8 +20,10 @@ import java.security.NoSuchAlgorithmException;
 import java.sql.SQLException;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.Set;
 import java.util.TreeSet;
 import org.apache.calcite.avatica.jdbc.JdbcMeta;
 import org.apache.calcite.avatica.remote.LocalService;
@@ -30,7 +32,10 @@ import org.apache.calcite.avatica.server.AvaticaJsonHandler;
 import org.apache.calcite.avatica.server.AvaticaProtobufHandler;
 import org.apache.calcite.avatica.server.HttpServer;
 import org.apache.calcite.avatica.server.ServerCustomizer;
+import org.eclipse.jetty.http.BadMessageException;
 import org.eclipse.jetty.server.Connector;
+import org.eclipse.jetty.server.HttpConnectionFactory;
+import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 
@@ -197,9 +202,12 @@ public class OssieSqlServer implements AutoCloseable {
         Service service = new LocalService(meta);
         // Avatica's builder has no host option; a customizer runs after it creates the
         // connector and before Jetty starts, so the listener never opens on the wildcard.
+        boolean localOnly = credentials == null && isLoopback(this.bindHost);
         ServerCustomizer<Server> bindToHost = jetty -> {
             for (Connector connector : jetty.getConnectors()) {
                 if (connector instanceof ServerConnector) ((ServerConnector) connector).setHost(this.bindHost);
+                HttpConnectionFactory http = connector.getConnectionFactory(HttpConnectionFactory.class);
+                http.getHttpConfiguration().addCustomizer((c, config, request) -> refuseWebPages(request, localOnly));
             }
         };
         HttpServer.Builder<Server> builder = new HttpServer.Builder<Server>()
@@ -214,6 +222,29 @@ public class OssieSqlServer implements AutoCloseable {
         }
         this.server = builder.build();
         this.server.start();
+    }
+
+    private static boolean isLoopback(String host) {
+        try {
+            return SqlServerCredentials.isLoopback(host);
+        } catch (UnknownHostException e) {
+            return false; // the server cannot start on it anyway
+        }
+    }
+
+    private static final Set<String> LOCAL_NAMES = Set.of("localhost", "127.0.0.1", "[::1]", "::1");
+
+    /**
+     * A page in a browser on this machine can send requests here (saiku#2802): directly, and then the browser
+     * adds an {@code Origin}, or under a name of its own that it points at 127.0.0.1, and then the
+     * {@code Host} is not this machine. No SQL client does either.
+     */
+    private static void refuseWebPages(Request request, boolean localOnly) {
+        String host = request.getServerName();
+        boolean local = host != null && LOCAL_NAMES.contains(host.toLowerCase(Locale.ROOT));
+        if (request.getHeader("Origin") != null || localOnly && !local) {
+            throw new BadMessageException(403, "Not for web pages");
+        }
     }
 
     /**

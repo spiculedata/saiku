@@ -1,0 +1,27 @@
+{
+  "issue": 2802,
+  "title": "Ten small security items are fixed or decided",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a mail to the operator with an attachment that is not a PDF",
+      "then": "it is refused, and every such mail names its sender"
+    },
+    {
+      "id": "C2",
+      "given": "the files of share and embed tokens",
+      "then": "they hold no token, and files of earlier versions are converted"
+    },
+    {
+      "id": "C3",
+      "given": "the other items of the issue",
+      "then": "each is fixed or has a decision in the document"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

@@ -232,6 +232,8 @@ public class SaikuLauncher implements Callable<Integer> {
             // missing) so operator edits survive container restarts.
             if (isDemoModeActive()) {
                 stageDemoDashboards(saikuHome);
+            } else {
+                withdrawDemoGrant(saikuHome);
             }
 
             Path warPath = extractWar();
@@ -1372,7 +1374,8 @@ public class SaikuLauncher implements Callable<Integer> {
          */
         private static void grantFoodMartTrendPublic(Path saikuHome) throws IOException {
             Path registryFile = saikuHome.resolve("embed-public.json");
-            String key = "query:/homes/admin/FoodMartTrend.saiku";
+            String key = DEMO_GRANT;
+            Files.deleteIfExists(saikuHome.resolve("data").resolve(".demo-grant-withdrawn"));
             String grantJson = "{\"resourceKind\":\"query\","
                     + "\"resourcePath\":\"/homes/admin/FoodMartTrend.saiku\","
                     + "\"grantedBy\":\"admin\","
@@ -1401,6 +1404,34 @@ public class SaikuLauncher implements Callable<Integer> {
             Files.writeString(registryFile, merged, java.nio.charset.StandardCharsets.UTF_8);
             System.out.println("Granted public embed access: " + key);
         }
+
+        /**
+         * Takes back the public grant of the demo query once demo mode is off (saiku#2802). Only once, and
+         * the marker file says so: an operator who grants it on purpose afterwards keeps the grant.
+         */
+        static void withdrawDemoGrant(Path saikuHome) throws IOException {
+            Path registryFile = saikuHome.resolve("embed-public.json");
+            Path marker = saikuHome.resolve("data").resolve(".demo-grant-withdrawn");
+            if (Files.exists(marker) || !Files.exists(registryFile)) {
+                return;
+            }
+            var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+            try {
+                if (mapper.readTree(registryFile.toFile()) instanceof com.fasterxml.jackson.databind.node.ObjectNode all
+                        && "admin".equals(all.path(DEMO_GRANT).path("grantedBy").asText())) {
+                    all.remove(DEMO_GRANT);
+                    Files.write(registryFile, mapper.writeValueAsBytes(all));
+                    System.out.println("Withdrew public embed access of the demo: " + DEMO_GRANT);
+                }
+            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                System.err.println("Could not read " + registryFile + "; it may still have the demo's public grant");
+                return;
+            }
+            Files.createDirectories(marker.getParent());
+            Files.writeString(marker, "");
+        }
+
+        private static final String DEMO_GRANT = "query:/homes/admin/FoodMartTrend.saiku";
 
         private static void stageBrandingSample(Path brandingDir) throws Exception {
             Path sample = brandingDir.resolve("brand.css.sample");

@@ -128,4 +128,40 @@ public class ShareTokenStoreTest {
         assertTrue(store.revoke(t.token));
         assertTrue(store.load(t.token).revoked);
     }
+
+    /** saiku#2802: whoever reads the files, or a backup of them, must not get working links. */
+    @Test
+    public void the_token_is_not_on_disk_and_its_id_opens_nothing() throws Exception {
+        File home = tmp.newFolder("home-ids");
+        ShareTokenStore store = new ShareTokenStore(home.getAbsolutePath());
+        ShareToken t = store.create("/d.saikudash", "admin", List.of(), 60_000L, null);
+        File[] files = new File(home, "share-tokens").listFiles();
+        assertEquals(1, files.length);
+        assertFalse(files[0].getName().contains(t.token));
+        assertFalse(Files.readString(files[0].toPath()).contains(t.token));
+
+        String id = store.listAll().get(0).token;
+        assertNull("an id is not a token", store.load(id));
+        assertEquals(t.token, store.load(t.token).token);
+        assertTrue("an id can be revoked", store.revoke(id));
+        assertTrue(store.load(t.token).revoked);
+    }
+
+    @Test
+    public void files_of_earlier_versions_are_converted_and_keep_working() throws Exception {
+        File home = tmp.newFolder("home-old");
+        File dir = new File(home, "share-tokens");
+        ShareToken t = new ShareTokenStore((String) null).create("/d.saikudash", "admin", List.of(), 60_000L, null);
+        assertTrue(dir.mkdirs());
+        new com.fasterxml.jackson.databind.ObjectMapper().writeValue(new File(dir, t.token + ".json"), t);
+        Files.writeString(new File(dir, t.token + ".json.tmp").toPath(), "{");
+        Files.writeString(new File(dir, "notes.json").toPath(), "{}");
+
+        ShareTokenStore store = new ShareTokenStore(home.getAbsolutePath());
+        assertNotNull("the link still works", store.load(t.token));
+        for (String name : dir.list()) {
+            assertFalse(name.contains(t.token));
+        }
+        assertTrue("a file that is not ours stays", new File(dir, "notes.json").exists());
+    }
 }

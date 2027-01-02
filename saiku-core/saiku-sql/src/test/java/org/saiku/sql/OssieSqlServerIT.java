@@ -5,6 +5,7 @@
 package org.saiku.sql;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -166,5 +167,26 @@ public class OssieSqlServerIT {
         Properties p = new Properties();
         p.setProperty("serialization", "protobuf");
         return DriverManager.getConnection("jdbc:avatica:remote:url=" + server.getUrl(), p);
+    }
+
+    /** saiku#2802: a page in a browser on this machine cannot use the endpoint. */
+    @Test
+    public void requestsOfWebPagesAreRefused() throws Exception {
+        int port = server.getPort();
+        assertEquals(403, status("Host: evil.example:" + port));
+        assertEquals(403, status("Host: localhost:" + port + "\r\nOrigin: http://evil.example"));
+        assertNotEquals(403, status("Host: localhost:" + port));
+        assertNotEquals(403, status("Host: 127.0.0.1:" + port));
+    }
+
+    private int status(String headers) throws Exception {
+        try (java.net.Socket socket = new java.net.Socket("127.0.0.1", server.getPort())) {
+            socket.setSoTimeout(10_000);
+            socket.getOutputStream()
+                    .write(("POST / HTTP/1.1\r\n" + headers + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                            .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            String line = new java.io.BufferedReader(new java.io.InputStreamReader(socket.getInputStream())).readLine();
+            return Integer.parseInt(line.split(" ")[1]);
+        }
     }
 }

@@ -69,7 +69,8 @@ public class ExportDestinationConfigStoreTest {
         assertTrue(settings, settings.contains("folderId"));
 
         String secrets = Files.readString(dir.resolve("secrets.json"), StandardCharsets.UTF_8);
-        assertTrue("the secret is not in the credentials file at all: " + secrets, secrets.contains("TOP-SECRET-KEY"));
+        assertTrue("the secret is not in the credentials file at all: " + secrets, secrets.contains("privateKey"));
+        assertFalse("and it is encrypted there", secrets.contains("TOP-SECRET-KEY"));
         // And it is namespaced per destination, so two destinations cannot collide on a field name.
         assertTrue(secrets, secrets.contains("GOOGLE_DRIVE"));
     }
@@ -183,5 +184,18 @@ public class ExportDestinationConfigStoreTest {
         assertEquals(
                 java.nio.file.Paths.get("/var/lib/saiku").resolve("export-destinations"),
                 ExportDestinationConfigStore.forSaikuHome("/var/lib/saiku").directory());
+    }
+
+    /** saiku#2802 */
+    @Test
+    public void credentialsAreEncryptedOnDiskAlsoThoseOfEarlierVersions() throws Exception {
+        Path file = dir.resolve("secrets.json");
+        store.save("S3", ExportDestinationConfig.of(Map.of(), Map.of("key", "new-secret")));
+        assertFalse(Files.readString(file).contains("new-secret"));
+
+        Files.writeString(file, "{\"S3\":{\"key\":\"old-secret\"}}");
+        ExportDestinationConfigStore reopened = new ExportDestinationConfigStore(dir);
+        assertFalse(Files.readString(file).contains("old-secret"));
+        assertEquals("old-secret", reopened.get("S3").secret("key"));
     }
 }

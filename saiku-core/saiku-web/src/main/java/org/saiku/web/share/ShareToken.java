@@ -15,7 +15,7 @@ import java.util.Set;
  * link. The token string itself is an opaque random lookup key (see {@link
  * ShareTokenStore}); this record holds no secret beyond it.
  *
- * <p>Stored as {@code ${saiku.home}/share-tokens/<token>.json}. A guest request
+ * <p>Stored as {@code ${saiku.home}/share-tokens/<SHA-256 of the token>.json}. A guest request
  * is authorised purely by presenting a token that maps to a non-revoked,
  * unexpired record here; the {@link #dashboardPath} it pins is the ONLY
  * resource that token can ever view, and {@link #ownerRolesSnapshot} is the

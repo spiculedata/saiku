@@ -210,4 +210,25 @@ public class WebhookUrlValidatorTest {
         // IPv4-mapped ::ffff:a.b.c.d keeps its existing (Java-handled) checks.
         assertRejected("https://[::ffff:127.0.0.1]/hook", PUBLIC);
     }
+
+    /** saiku#2802 */
+    @Test
+    public void moreAddressesInsideNetworksAreBlocked() throws Exception {
+        for (String address : new String[] {
+            "198.18.0.1",
+            "198.19.255.1",
+            "192.0.0.170",
+            "240.0.0.1",
+            "255.255.255.255",
+            "64:ff9b:1::a00:1",
+            "2002:c612:1::1"
+        }) {
+            org.junit.Assert.assertTrue(
+                    address, WebhookUrlValidator.isBlockedAddress(java.net.InetAddress.getByName(address)));
+        }
+        for (String address : new String[] {"198.17.0.1", "198.20.0.1", "192.0.1.1", "223.255.255.1", "64:ff9b:2::1"}) {
+            org.junit.Assert.assertFalse(
+                    address, WebhookUrlValidator.isBlockedAddress(java.net.InetAddress.getByName(address)));
+        }
+    }
 }

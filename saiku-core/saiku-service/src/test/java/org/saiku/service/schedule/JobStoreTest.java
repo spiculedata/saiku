@@ -256,4 +256,16 @@ class JobStoreTest {
         assertTrue(view.payloadKeys().containsAll(List.of("dashboard", "format")));
         assertFalse(view.toString().contains("/homes/admin/q.saikudash"), "payload values must not leak via the view");
     }
+
+    /** saiku#2802 */
+    @Test
+    public void aFileWhoseNameIsNotTheIdOfItsJobIsSkipped() throws Exception {
+        java.nio.file.Path home = java.nio.file.Files.createTempDirectory("saiku-jobs");
+        java.nio.file.Path jobs = java.nio.file.Files.createDirectories(home.resolve("jobs"));
+        String id = "abcdefghijklmnop1234";
+        java.nio.file.Files.writeString(jobs.resolve(id + ".json"), "{\"id\":\"" + id + "\"}");
+        java.nio.file.Files.writeString(jobs.resolve("copy.json"), "{\"id\":\"" + id + "\"}");
+        java.nio.file.Files.writeString(jobs.resolve("noid.json"), "{}");
+        assertEquals(1, new JobStore(home.toString()).listAll().size());
+    }
 }
