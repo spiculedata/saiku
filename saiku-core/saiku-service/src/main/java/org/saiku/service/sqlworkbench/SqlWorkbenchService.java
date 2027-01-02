@@ -515,14 +515,29 @@ public class SqlWorkbenchService {
      * saiku#2318 — dialect-level session read-only, enforced not best-effort. On backends that have
      * a session-level read-only switch, it is applied to the workbench connection and any failure
      * is fatal: the statement is never executed against a session that could write (fail closed).
-     * Backends without such a switch (H2, DuckDB) rely on the parse guard, which is why the guard
-     * also blocks their file/network built-ins.
+     * The embedded ones without such a switch (H2, DuckDB) rely on the parse guard, which is why the
+     * guard also blocks their file/network built-ins. All others need {@link #ALLOW_WITHOUT_READ_ONLY}.
      */
     private void enforceReadOnlySession(
             String username, String dataSourceId, String validated, Connection conn, long started) {
-        String statement = sessionReadOnlyStatement(jdbcUrl(conn, dataSourceId));
+        String url = jdbcUrl(conn, dataSourceId);
+        String statement = sessionReadOnlyStatement(url);
         if (statement == null) {
-            return;
+            if (isEmbedded(url) || Boolean.getBoolean(ALLOW_WITHOUT_READ_ONLY)) {
+                return;
+            }
+            String safe = "This database has no read-only session that Saiku can enforce, so the SQL workbench is off "
+                    + "for it. An administrator can allow it with " + ALLOW_WITHOUT_READ_ONLY
+                    + "=true, if the account of the datasource can only read";
+            audit(
+                    username,
+                    dataSourceId,
+                    validated,
+                    SqlWorkbenchAuditEntry.OUTCOME_REJECTED,
+                    null,
+                    safe,
+                    elapsedMs(started));
+            throw new SqlWorkbenchException(SqlWorkbenchException.Code.READ_ONLY_VIOLATION, safe);
         }
         try (Statement st = conn.createStatement()) {
             st.execute(statement);
@@ -541,6 +556,14 @@ public class SqlWorkbenchService {
                     elapsedMs(started));
             throw new SqlWorkbenchException(SqlWorkbenchException.Code.QUERY_FAILED, safe);
         }
+    }
+
+    /** saiku#2780 */
+    static final String ALLOW_WITHOUT_READ_ONLY = "saiku.sqlworkbench.allowWithoutReadOnlySession";
+
+    /** The two engines that run inside Saiku: the guard was written for their functions. */
+    private static boolean isEmbedded(String url) {
+        return url != null && (url.startsWith("jdbc:h2:") || url.startsWith("jdbc:duckdb:"));
     }
 
     /** The datasource's JDBC URL; unreadable metadata fails closed (empty string → no allowance). */

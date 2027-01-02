@@ -400,6 +400,34 @@ public class SqlWorkbenchServiceTest {
         assertEquals(List.of("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY", "SELECT 1"), statements);
     }
 
+    private static final String ALLOW = "saiku.sqlworkbench.allowWithoutReadOnlySession";
+
+    /** saiku#2780: on an engine without such a switch an administrator has to allow the workbench. */
+    @Test
+    public void anEngineWithoutAReadOnlySessionNeedsAnAdminSetting() {
+        for (String url : new String[] {"jdbc:clickhouse://host/db", "jdbc:sqlserver://host", "", null}) {
+            List<String> statements = new ArrayList<>();
+            SqlWorkbenchService service = new SqlWorkbenchService(
+                    id -> recordingConnection(url, statements, false),
+                    new StubDatasourceService(DATA_SOURCE_ID),
+                    auditLog);
+
+            SqlWorkbenchException refused = assertThrows(
+                    SqlWorkbenchException.class,
+                    () -> service.execute("alice", sqlExecRoles, DATA_SOURCE_ID, "SELECT 1", null));
+            assertTrue(refused.getMessage(), refused.getMessage().contains(ALLOW));
+            assertEquals(List.of(), statements);
+
+            System.setProperty(ALLOW, "true");
+            try {
+                service.execute("alice", sqlExecRoles, DATA_SOURCE_ID, "SELECT 1", null);
+                assertEquals(List.of("SELECT 1"), statements);
+            } finally {
+                System.clearProperty(ALLOW);
+            }
+        }
+    }
+
     /**
      * saiku#2318 — fail closed: when the datasource refuses the read-only session, the caller's
      * statement is never executed and the failure is surfaced (and audited) as QUERY_FAILED.

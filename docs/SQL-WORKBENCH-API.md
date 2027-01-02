@@ -71,7 +71,8 @@ can the text around it:
   no parser grammar — `SHOW …` and `DESC <table>` — keep a **strict**
   allowance (saiku#2522): a single, comment-free, `;`-free, quote-balanced
   statement starting with the keyword. A `SHOW`/`DESC` statement carrying a
-  comment or a second statement is rejected;
+  comment or a second statement is rejected, and so is one with a function call
+  or a query in it (`DESC ANALYZE SELECT …`, `DESCRIBE TABLE url(…)`);
 - statements may not be `;`-stacked — the parser demands EOF after the first
   statement (unchanged).
 
@@ -84,8 +85,12 @@ This is one layer of a few:
    (`SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY`) and MySQL/MariaDB
    (`SET SESSION TRANSACTION READ ONLY`). If the datasource refuses, the
    caller's statement is never executed and the request fails with
-   `QUERY_FAILED`. Backends without such a switch (H2, DuckDB) are covered by
-   the parse guard's function denylist above.
+   `QUERY_FAILED`. The embedded engines without such a switch (H2, DuckDB) are
+   covered by the parse guard above. On every other engine (SQL Server, Oracle,
+   ClickHouse, Snowflake, …) the workbench is **off** (`READ_ONLY_VIOLATION`)
+   until an administrator starts Saiku with
+   `-Dsaiku.sqlworkbench.allowWithoutReadOnlySession=true`. Do that only if the
+   datasource's account can only read (saiku#2780).
 3. The statement runs via `Statement.executeQuery()`, which most JDBC
    drivers already refuse for anything that isn't a query.
 4. The target datasource is re-checked against the caller's roles inside the
@@ -154,11 +159,12 @@ the one that makes the rest advisory: register the datasource's workbench
 access through a principal that lacks write and `FILE` privileges, distinct
 from the write principal used for ETL/Mondrian, and treat `ROLE_SQL_EXEC` as
 a grant to run that principal's queries — **not** as a guarantee that every
-statement a user submits is harmless. The deny-list of side-effecting
-functions cannot describe every engine's primitives (PostgreSQL
-`pg_read_file`/`lo_export`, DuckDB `read_csv_auto`/`glob`/`read_parquet`,
-ClickHouse `url()`/`file()` are not on it), and the guard does not model
-dialects Saiku does not ship a driver for. A `ROLE_SQL_EXEC` holder can read
+statement a user submits is harmless. The guard refuses the known functions of
+PostgreSQL, MySQL, SQL Server, Oracle, ClickHouse, DuckDB and others that reach
+files, other servers or the session, and in `FROM` it accepts only functions
+that make rows out of their arguments, such as `UNNEST` and `GENERATE_SERIES`
+(saiku#2780). It cannot know what a function of your own database does, or one
+that an engine adds later. A `ROLE_SQL_EXEC` holder can read
 everything the workbench principal can read and, on a permissive warehouse
 account, attempt to reach host files and network — the guard narrows that
 surface, it does not close it. Use a read-only database account.

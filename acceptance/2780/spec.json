@@ -1,0 +1,27 @@
+{
+  "issue": 2780,
+  "title": "The SQL workbench refuses functions with side effects on every engine",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a SELECT that reads files, reaches another server or changes the session",
+      "then": "the guard refuses it, whatever the engine"
+    },
+    {
+      "id": "C2",
+      "given": "an engine without a read-only session",
+      "then": "the workbench needs an explicit admin setting"
+    },
+    {
+      "id": "C3",
+      "given": "each engine",
+      "then": "guard unit tests cover it"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}
