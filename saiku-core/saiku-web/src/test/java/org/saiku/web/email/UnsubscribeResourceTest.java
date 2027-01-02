@@ -112,9 +112,8 @@ public class UnsubscribeResourceTest {
         UnsubscribeResource r = resource();
         // A 1-per-window limiter: first call passes, second trips.
         r.setRateLimiter(new org.saiku.web.security.ratelimit.AiRateLimiter(1, 60_000L));
-        String token = tokens.tokenFor("alice@example.com");
-        assertEquals(200, r.unsubscribePost("alice@example.com", token).getStatus());
-        assertEquals(429, r.unsubscribePost("alice@example.com", token).getStatus());
+        assertEquals(200, r.unsubscribePost("alice@example.com", "junk").getStatus());
+        assertEquals(429, r.unsubscribePost("alice@example.com", "junk").getStatus());
     }
 
     @Test
@@ -122,5 +121,44 @@ public class UnsubscribeResourceTest {
         Response resp = resource().unsubscribePost("not-an-email", "whatever");
         assertEquals(200, resp.getStatus());
         assertFalse(store.isSuppressed("not-an-email"));
+    }
+
+    /** saiku#2791 */
+    @Test
+    public void aFullLimiterNeverLosesARealUnsubscribe() {
+        UnsubscribeResource r = resource();
+        for (int i = 0; i < 25; i++) {
+            r.unsubscribeGet("x@example.com", "junk");
+        }
+        assertEquals(429, r.unsubscribeGet("x@example.com", "junk").getStatus());
+        assertEquals(
+                200,
+                r.unsubscribeGet("alice@example.com", tokens.tokenFor("alice@example.com"))
+                        .getStatus());
+        assertTrue(store.isSuppressed("alice@example.com"));
+    }
+
+    @Test
+    public void clientsBehindATrustedProxyHaveTheirOwnBudget() {
+        UnsubscribeResource r = resource();
+        r.setRateLimiter(new org.saiku.web.security.ratelimit.AiRateLimiter(1, 60_000L));
+        System.setProperty("saiku.auth.trustedProxyHops", "1");
+        try {
+            r.setRequest(from("192.0.2.1"));
+            assertEquals(200, r.unsubscribeGet("x@example.com", "junk").getStatus());
+            assertEquals(429, r.unsubscribeGet("x@example.com", "junk").getStatus());
+            r.setRequest(from("192.0.2.2"));
+            assertEquals(200, r.unsubscribeGet("x@example.com", "junk").getStatus());
+        } finally {
+            System.clearProperty("saiku.auth.trustedProxyHops");
+        }
+    }
+
+    private static jakarta.servlet.http.HttpServletRequest from(String client) {
+        org.springframework.mock.web.MockHttpServletRequest request =
+                new org.springframework.mock.web.MockHttpServletRequest();
+        request.setRemoteAddr("10.0.0.1");
+        request.addHeader("X-Forwarded-For", client);
+        return request;
     }
 }

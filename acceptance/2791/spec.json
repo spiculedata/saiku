@@ -1,0 +1,27 @@
+{
+  "issue": 2791,
+  "title": "A full limiter does not lose a real unsubscribe or confirmation",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "the limiter is full",
+      "then": "a valid unsubscribe is recorded"
+    },
+    {
+      "id": "C2",
+      "given": "saiku.auth.trustedProxyHops is set",
+      "then": "two clients behind one proxy have separate budgets"
+    },
+    {
+      "id": "C3",
+      "given": "junk confirm requests for an address",
+      "then": "the valid link still works"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

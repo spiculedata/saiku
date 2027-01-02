@@ -44,6 +44,7 @@ import org.saiku.service.ossie.ai.OssieAiValidator;
 import org.saiku.service.ossie.ai.OssieAsyncQueryService;
 import org.saiku.service.util.exception.SaikuAccessDeniedException;
 import org.saiku.web.rest.util.SessionRoles;
+import org.saiku.web.security.ratelimit.ClientIpResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -222,7 +223,7 @@ public class AiOssieResource {
         org.springframework.web.context.request.RequestAttributes attrs =
                 org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
         if (attrs instanceof org.springframework.web.context.request.ServletRequestAttributes sra) {
-            ip = sra.getRequest().getRemoteAddr();
+            ip = ClientIpResolver.resolve(sra.getRequest());
         }
         return "anon:" + (ip == null ? "unknown" : ip);
     }

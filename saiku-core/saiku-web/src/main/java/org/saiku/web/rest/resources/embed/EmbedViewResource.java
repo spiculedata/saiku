@@ -34,6 +34,7 @@ import org.saiku.web.rest.resources.dashboards.Dashboard;
 import org.saiku.web.rest.resources.dashboards.DashboardTile;
 import org.saiku.web.rest.resources.dashboards.TileQuery;
 import org.saiku.web.security.embed.EmbedAuthFilter.EmbedGuestDetails;
+import org.saiku.web.security.ratelimit.ClientIpResolver;
 import org.saiku.web.service.SessionService;
 import org.saiku.web.share.ContentBinding;
 import org.slf4j.Logger;
@@ -1393,7 +1394,7 @@ public class EmbedViewResource {
             return "embed:grant:" + sub;
         }
         jakarta.servlet.http.HttpServletRequest req = currentRequest();
-        String ip = req == null ? null : req.getRemoteAddr();
+        String ip = req == null ? null : ClientIpResolver.resolve(req);
         return "embed:grant:" + (ip == null || ip.isBlank() ? "unknown" : ip);
     }
 

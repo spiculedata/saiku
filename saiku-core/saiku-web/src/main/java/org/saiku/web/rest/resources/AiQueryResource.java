@@ -50,6 +50,7 @@ import org.saiku.service.olap.ai.OlapAiCubeMetadataService;
 import org.saiku.service.olap.ai.ask.AiAskApi;
 import org.saiku.service.olap.ai.ask.AiAskService;
 import org.saiku.service.olap.ai.ask.DashboardSpec;
+import org.saiku.web.security.ratelimit.ClientIpResolver;
 import org.saiku.web.util.JdbcCleanup;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -4544,7 +4545,7 @@ public class AiQueryResource {
         if (req == null) {
             return "anon:unknown";
         }
-        String ip = req.getRemoteAddr();
+        String ip = ClientIpResolver.resolve(req);
         return "ip:" + (ip == null ? "unknown" : ip);
     }
 
