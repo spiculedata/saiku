@@ -1,0 +1,27 @@
+{
+  "issue": 2792,
+  "title": "Every SVG is checked as Batik sees it and drawn within limits",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "an SVG over the size, element or depth limit in a PDF export",
+      "then": "it is refused with 413, and drawing has the time limit of the chart export"
+    },
+    {
+      "id": "C2",
+      "given": "@import or url( written with character references or CSS escapes",
+      "then": "it is refused"
+    },
+    {
+      "id": "C3",
+      "given": "data:image/svg+xml or xml:base",
+      "then": "it is refused"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

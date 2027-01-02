@@ -71,4 +71,30 @@ public class PdfReportTest {
         String magic = new String(pdf, 0, Math.min(5, pdf.length), StandardCharsets.US_ASCII);
         assertTrue("output must carry the %PDF- signature, got: " + magic, magic.startsWith("%PDF-"));
     }
+
+    /** saiku#2792 */
+    @Test
+    public void aChartIsDrawnOnItsOwnPage() throws Exception {
+        for (String root : new String[] {
+            "<svg width=\"100\" height=\"50\">",
+            "<svg width=\"100\" xmlns=\"http://www.w3.org/2000/svg\" height=\"50\">",
+            "<?xml version=\"1.0\"?><svg width=\"100\" height=\"50\">"
+        }) {
+            byte[] pdf = new PdfReport()
+                    .pdf(smallCellDataSet(), root + "<rect width=\"40\" height=\"20\" fill=\"red\"/></svg>");
+            com.lowagie.text.pdf.PdfReader reader = new com.lowagie.text.pdf.PdfReader(pdf);
+            org.junit.Assert.assertEquals(root, 2, reader.getNumberOfPages());
+        }
+    }
+
+    @Test
+    public void anSvgOverTheLimitsIsRefusedByBothReports() {
+        String deep = "<svg>" + "<g>".repeat(300) + "</g>".repeat(300) + "</svg>";
+        SvgExportException classic = org.junit.Assert.assertThrows(
+                SvgExportException.class, () -> new PdfReport().pdf(smallCellDataSet(), deep));
+        org.junit.Assert.assertEquals(413, classic.getHttpStatus());
+        SvgExportException current = org.junit.Assert.assertThrows(
+                SvgExportException.class, () -> new org.saiku.web.export.PdfReport().createPdf(null, deep, "x"));
+        org.junit.Assert.assertEquals(413, current.getHttpStatus());
+    }
 }

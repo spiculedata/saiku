@@ -14,19 +14,13 @@ import com.lowagie.text.PageSize;
 import com.lowagie.text.Phrase;
 import com.lowagie.text.Rectangle;
 import com.lowagie.text.html.WebColors;
-import com.lowagie.text.pdf.PdfContentByte;
 import com.lowagie.text.pdf.PdfPCell;
 import com.lowagie.text.pdf.PdfPTable;
 import com.lowagie.text.pdf.PdfWriter;
 import java.awt.Color;
-import java.awt.Graphics2D;
-import java.awt.print.PageFormat;
-import java.awt.print.Paper;
 import java.io.ByteArrayOutputStream;
-import java.io.StringReader;
 import java.util.ArrayList;
-import org.apache.batik.transcoder.TranscoderInput;
-import org.apache.batik.transcoder.print.PrintTranscoder;
+import org.apache.batik.transcoder.TranscoderException;
 import org.apache.commons.lang3.StringUtils;
 import org.saiku.olap.dto.resultset.CellDataSet;
 import org.saiku.olap.dto.resultset.DataCell;
@@ -73,37 +67,12 @@ public class PdfReport {
 
             // do we want to add a svg image?
             if (StringUtils.isNotBlank(svg)) {
-                // saiku#1165: reject external refs / DOCTYPE before Batik parses it
-                // (SSRF / local-file-read / XXE via user-supplied SVG).
-                SvgSecurity.requireSafe(svg);
-                document.newPage();
-                StringBuilder s1 = new StringBuilder(svg);
-                if (!svg.startsWith("<svg xmlns=\"http://www.w3.org/2000/svg\" ")) {
-                    s1.insert(s1.indexOf("<svg") + 4, " xmlns='http://www.w3.org/2000/svg'");
-                }
-
-                String t = "<?xml version='1.0' encoding='ISO-8859-1'" + " standalone='no'?>" + s1.toString();
-                PdfContentByte cb = writer.getDirectContent();
-                cb.saveState();
-                cb.concatCTM(1.0f, 0, 0, 1.0f, 36, 0);
-                float width = document.getPageSize().getWidth() - 20;
-                float height = document.getPageSize().getHeight() - 20;
-                Graphics2D g2 = cb.createGraphics(width, height);
-                // g2.rotate(Math.toRadians(-90), 100, 100);
-                PrintTranscoder prm = new PrintTranscoder();
-                TranscoderInput ti = new TranscoderInput(new StringReader(t));
-                prm.transcode(ti, null);
-                PageFormat pg = new PageFormat();
-                Paper pp = new Paper();
-                pp.setSize(width, height);
-                pp.setImageableArea(5, 5, width, height);
-                pg.setPaper(pp);
-                prm.print(g2, pg, 0);
-                g2.dispose();
-                cb.restoreState();
+                SvgPage.add(svg, document, writer);
             }
 
             document.close();
+        } catch (TranscoderException e) {
+            throw new SvgExportException(400, "The chart could not be drawn in the PDF");
         } catch (DocumentException e) {
             log.error("Error creating PDF", e);
         }

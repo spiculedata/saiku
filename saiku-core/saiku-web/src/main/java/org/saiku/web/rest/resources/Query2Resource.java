@@ -72,6 +72,7 @@ import org.saiku.web.export.PdfReport;
 import org.saiku.web.rest.objects.resultset.QueryResult;
 import org.saiku.web.rest.util.ContentDispositions;
 import org.saiku.web.rest.util.RestUtil;
+import org.saiku.web.svg.SvgExportException;
 import org.saiku.web.util.JdbcCleanup;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -1421,6 +1422,11 @@ public class Query2Resource {
                     .type("application/pdf")
                     .header("content-disposition", ContentDispositions.attachment(name, "pdf"))
                     .header("content-length", doc.length)
+                    .build();
+        } catch (SvgExportException e) {
+            return Response.status(e.getHttpStatus())
+                    .entity(e.getMessage())
+                    .type("text/plain")
                     .build();
         } catch (Exception e) {
             log.error("Error exporting query to  PDF", e);
