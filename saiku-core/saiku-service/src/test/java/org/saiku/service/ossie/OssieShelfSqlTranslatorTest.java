@@ -320,7 +320,7 @@ public class OssieShelfSqlTranslatorTest {
         m.setValues(List.of(metric("revenue")));
 
         String sql = translator.translate(m, semantic, Set.of("ROLE_APAC"));
-        assertTrue(sql, sql.contains("WHERE REGION IN ('APAC', 'Japan')"));
+        assertTrue(sql, sql.contains("WHERE (REGION IN ('APAC', 'Japan'))"));
     }
 
     @Test
@@ -347,7 +347,7 @@ public class OssieShelfSqlTranslatorTest {
         m.setValues(List.of(metric("revenue")));
 
         String sql = translator.translate(m, semantic, Set.of("ROLE_APAC", "ROLE_EMEA"));
-        assertTrue(sql, sql.contains("WHERE (REGION = 'APAC' OR REGION = 'EMEA')"));
+        assertTrue(sql, sql.contains("WHERE ((REGION = 'APAC') OR (REGION = 'EMEA'))"));
     }
 
     @Test
@@ -366,7 +366,7 @@ public class OssieShelfSqlTranslatorTest {
         m.setFilters(List.of(eq));
 
         String sql = translator.translate(m, semantic, Set.of("ROLE_APAC"));
-        assertTrue(sql, sql.contains("WHERE \"customers\".\"region\" <> 'TEST' AND REGION = 'APAC'"));
+        assertTrue(sql, sql.contains("WHERE \"customers\".\"region\" <> 'TEST' AND (REGION = 'APAC')"));
     }
 
     // saiku#2702 — row-level security across relationships.
@@ -380,6 +380,27 @@ public class OssieShelfSqlTranslatorTest {
         r.setFromColumns(List.of(from.toUpperCase() + "KEY"));
         r.setToColumns(List.of(to.toUpperCase() + "KEY"));
         semantic.getRelationships().add(r);
+    }
+
+    @Test
+    public void rowPredicateWithAnOrStaysInParentheses() {
+        addRowPredicate(semantic, "customers", "ROLE_APAC", "REGION = 'APAC' OR REGION = 'JAPAN'");
+
+        OssieQueryModel m = new OssieQueryModel();
+        m.setFactDataset("orders");
+        m.setRows(List.of(fieldRef("customers", "region")));
+        m.setValues(List.of(metric("revenue")));
+        OssieQueryModel.FilterExpr eq = new OssieQueryModel.FilterExpr();
+        eq.setDataset("customers");
+        eq.setField("region");
+        eq.setOp("NEQ");
+        eq.setValue("TEST");
+        m.setFilters(List.of(eq));
+
+        String sql = translator.translate(m, semantic, Set.of("ROLE_APAC"));
+        assertTrue(
+                sql,
+                sql.contains("WHERE \"customers\".\"region\" <> 'TEST' AND (REGION = 'APAC' OR REGION = 'JAPAN')"));
     }
 
     @Test
@@ -400,7 +421,7 @@ public class OssieShelfSqlTranslatorTest {
         assertTrue(
                 sql,
                 sql.contains(
-                        "\"orders\".\"ORDERSKEY\" IN (SELECT \"CUSTOMERSKEY\" FROM \"customers\" WHERE REGION = 'APAC')"));
+                        "\"orders\".\"ORDERSKEY\" IN (SELECT \"CUSTOMERSKEY\" FROM \"customers\" WHERE (REGION = 'APAC'))"));
     }
 
     @Test
@@ -427,7 +448,7 @@ public class OssieShelfSqlTranslatorTest {
                 sql,
                 sql.contains(
                         "\"orders\".\"ORDERSKEY\" IN (SELECT \"LINE_ITEMSKEY\" FROM \"line_items\" WHERE \"LINE_ITEMSKEY\""
-                                + " IN (SELECT \"CUSTOMERSKEY\" FROM \"customers\" WHERE REGION = 'APAC'))"));
+                                + " IN (SELECT \"CUSTOMERSKEY\" FROM \"customers\" WHERE (REGION = 'APAC')))"));
     }
 
     @Test
@@ -480,7 +501,7 @@ public class OssieShelfSqlTranslatorTest {
         assertTrue(
                 sql,
                 sql.contains("(\"orders\".\"CUST_ID\", \"orders\".\"TENANT_ID\") IN (SELECT \"ID\", \"TENANT_ID\""
-                        + " FROM \"customers\" WHERE REGION = 'APAC')"));
+                        + " FROM \"customers\" WHERE (REGION = 'APAC'))"));
     }
 
     @Test
@@ -505,8 +526,8 @@ public class OssieShelfSqlTranslatorTest {
         assertTrue(
                 sql,
                 sql.contains("\"orders\".\"ORDERSKEY\" IN (SELECT \"LINE_ITEMSKEY\" FROM \"line_items\" WHERE"
-                        + " CHANNEL = 'WEB' AND \"LINE_ITEMSKEY\" IN (SELECT \"CUSTOMERSKEY\" FROM \"customers\""
-                        + " WHERE REGION = 'APAC'))"));
+                        + " (CHANNEL = 'WEB') AND \"LINE_ITEMSKEY\" IN (SELECT \"CUSTOMERSKEY\" FROM \"customers\""
+                        + " WHERE (REGION = 'APAC')))"));
         assertTrue(sql, sql.startsWith("SELECT SUM(\"orders\".\"amount\") AS \"revenue\" FROM \"orders\" WHERE "));
     }
 
@@ -526,7 +547,7 @@ public class OssieShelfSqlTranslatorTest {
         String sql = translator.translate(m, semantic, Set.of("ROLE_APAC"));
         assertTrue(sql, sql.contains("FROM \"orders\", \"Customers\""));
         assertTrue(sql, !sql.contains("\"customers\""));
-        assertTrue(sql, sql.contains("REGION = 'APAC'"));
+        assertTrue(sql, sql.contains("(REGION = 'APAC')"));
     }
 
     @Test
@@ -545,7 +566,7 @@ public class OssieShelfSqlTranslatorTest {
         assertTrue(
                 sql,
                 sql.contains(
-                        "\"orders\".\"ORDERSKEY\" IN (SELECT \"CUSTOMERSKEY\" FROM \"customers\" WHERE REGION = 'APAC')"));
+                        "\"orders\".\"ORDERSKEY\" IN (SELECT \"CUSTOMERSKEY\" FROM \"customers\" WHERE (REGION = 'APAC'))"));
     }
 
     @Test
@@ -595,7 +616,7 @@ public class OssieShelfSqlTranslatorTest {
         m.setValues(List.of(metric("revenue")));
 
         String sql = translator.translate(m, semantic, Set.of("ROLE_APAC"));
-        assertTrue(sql, sql.contains("WHERE REGION = 'APAC'"));
+        assertTrue(sql, sql.contains("WHERE (REGION = 'APAC')"));
     }
 
     @Test

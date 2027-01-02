@@ -507,6 +507,10 @@ An embed with none of these set renders exactly as before (ECharts defaults).
   expressions, calculated members, named sets and query parameters are refused —
   and every hierarchy / level / member / measure is checked against a frozen
   catalogue of the pinned cube.
+  A tile of a creator's dashboard may only point at a query saved in the same
+  tenant folder. What a creator saves counts as written by the tenant, not by the
+  owner: a read token, public grant or share link on that file stops with
+  `409 CONTENT_CHANGED` until the owner shares it again.
 - **Server-side authoritative.** Tokens are opaque random 256-bit ids
   with no embedded claims; the server looks them up on every request.
   Revocation takes effect on the very next request.
@@ -527,7 +531,8 @@ An embed with none of these set renders exactly as before (ECharts defaults).
   execute under the minter's data scope, so a collaborator's tile swap must
   never be executed for them. The minter's own save re-arms only the file saved;
   saving a dashboard or app does not re-arm an existing referenced query.
-  Records minted before this binding existed bind to current content on first read.
+  Records minted before this binding existed bind on first read, if the file has
+  not been written since; otherwise the owner saves it or shares it again.
 - **RLS / PII stay fail-closed on every kind.** App-page tile queries run
   through the exact same guarded execution as dashboard tiles: forced
   row-level-security filters from the token are applied **last** and fail
@@ -535,6 +540,9 @@ An embed with none of these set renders exactly as before (ECharts defaults).
   spliced, and a `FORCE_ON` redaction policy still emits its gateway header.
   A client `filter=`/filter-tile override can only **narrow** a query, never
   widen it. Embedding an app adds no new query path.
+  The member list of a filter tile shows only members that the filters allow.
+  `ai` and `authoring` tokens cannot carry row filters: such a token is refused
+  with `403 EMBED_RLS_UNSUPPORTED`.
 - **Bare saved-query embeds are scoped too.** A `kind=query` embed has no
   author-declared filter panel or filter tiles, so the saved query's own FILTER
   axis is the scope (saiku#1946): overrides outside it are dropped, and the

@@ -34,6 +34,7 @@ import org.saiku.web.rest.resources.dashboards.Dashboard;
 import org.saiku.web.rest.resources.dashboards.DashboardTile;
 import org.saiku.web.rest.resources.dashboards.TileQuery;
 import org.saiku.web.security.embed.EmbedAuthFilter.EmbedGuestDetails;
+import org.saiku.web.security.ratelimit.ClientIpResolver;
 import org.saiku.web.service.SessionService;
 import org.saiku.web.share.ContentBinding;
 import org.slf4j.Logger;
@@ -197,8 +198,12 @@ public class EmbedViewResource {
                 : SavedQueryFilterScope.narrowToAuthoredScope(loadPinnedSavedQuery(g), filters);
         try {
             Response result = sessionService.runAs(g.ownerUser, g.ownerRoles, () -> {
+                if (!g.reads.isUsable(g.resourcePath)) {
+                    return ContentBinding.conflict();
+                }
                 AiSavedQueryRequest sreq = new AiSavedQueryRequest();
                 sreq.setPath(g.resourcePath);
+                sreq.setCheckedContent(g.reads.get(g.resourcePath));
                 if (!overrides.isEmpty()) {
                     sreq.setFilters(overrides);
                 }
@@ -306,16 +311,16 @@ public class EmbedViewResource {
         if (g == null || !"app".equals(g.resourceKind)) {
             return invalid();
         }
+        Response conflict = contentBindingError(g);
+        if (conflict != null) {
+            return withPolicyHeader(harden(conflict), g);
+        }
         String raw = loadAppRaw(g);
         if (raw == null) {
             return harden(Response.status(Response.Status.NOT_FOUND)
                     .entity(Map.of("status", "NOT_FOUND", "error", "Embedded app is no longer available"))
                     .type(MediaType.APPLICATION_JSON)
                     .build());
-        }
-        Response conflict = contentBindingError(g);
-        if (conflict != null) {
-            return withPolicyHeader(harden(conflict), g);
         }
         try {
             JsonNode node = MAPPER.readTree(raw);
@@ -554,8 +559,12 @@ public class EmbedViewResource {
                     applyForcedFilters(q.body, forced);
                     return aiQueryResource.executeAi(q.body, "records");
                 } else if ("reference".equals(q.kind) && q.path != null) {
+                    if (!g.reads.isUsable(q.path)) {
+                        return ContentBinding.conflict();
+                    }
                     AiSavedQueryRequest sreq = new AiSavedQueryRequest();
                     sreq.setPath(q.path);
+                    sreq.setCheckedContent(g.reads.get(q.path));
                     // Filter-tile overrides ride the AiSavedQueryRequest.filters channel — the
                     // AI query resource merges these via ThinQueryFilterMerge before execute.
                     // saiku#1911: only overrides on an author-declared target are forwarded; an
@@ -656,17 +665,54 @@ public class EmbedViewResource {
                     .build());
         }
         final DashboardTile pinned = tile;
+        final java.util.List<AiFilterSelection> allForced;
+        try {
+            allForced = parseForcedFilters(g);
+        } catch (RuntimeException e) {
+            audit(g, endpoint, AiAuditEntry.OUTCOME_DENIED);
+            return forcedFilterUnsupported("a member list");
+        }
+        final int max = Math.max(1, Math.min(limit, 500));
         try {
             Response result = sessionService.runAs(g.ownerUser, g.ownerRoles, () -> {
+                AiFilterSelection target = new AiFilterSelection(
+                        pinned.target.dimension,
+                        pinned.target.hierarchy,
+                        pinned.target.level,
+                        java.util.Collections.emptyList());
+                // The token's row filters hold for the list of members too.
+                java.util.List<AiFilterSelection> forced = new java.util.ArrayList<>();
+                for (AiFilterSelection f : allForced) {
+                    if (f == null || f.getDimension() == null) {
+                        return forcedFilterUnsupported("a member list");
+                    }
+                    if (aiQueryResource.isOnForcedHierarchy(pinned.cube, target, f)) {
+                        if (!org.saiku.web.embed.ForcedMembers.isMemberList(f)) {
+                            return forcedFilterUnsupported("a member list");
+                        }
+                        forced.add(f);
+                    }
+                }
                 String cubeId = pinned.cube.getConnectionName() + "/" + pinned.cube.getCatalog() + "/"
                         + pinned.cube.getSchema() + "/" + pinned.cube.getCubeName();
-                return aiQueryResource.searchMembers(
+                Response found = aiQueryResource.searchMembers(
                         cubeId,
                         pinned.target.dimension,
                         pinned.target.hierarchy,
                         pinned.target.level,
                         q,
-                        Math.max(1, Math.min(limit, 500)));
+                        forced.isEmpty() ? max : 500);
+                if (forced.isEmpty() || found.getStatus() != 200) {
+                    return found;
+                }
+                @SuppressWarnings("unchecked")
+                java.util.List<org.saiku.olap.dto.SimpleCubeElement> members =
+                        (java.util.List<org.saiku.olap.dto.SimpleCubeElement>) found.getEntity();
+                boolean sameLevel =
+                        forced.stream().allMatch(f -> norm(f.getLevel()).equals(norm(pinned.target.level)));
+                return Response.ok(org.saiku.web.embed.ForcedMembers.visible(members, forced, sameLevel, q, max))
+                        .type(MediaType.APPLICATION_JSON)
+                        .build();
             });
             audit(g, endpoint, outcomeFor(result.getStatus()));
             return withPolicyHeader(harden(result), g);
@@ -719,6 +765,12 @@ public class EmbedViewResource {
         // looks like the token OWNER (runAs below), and without the stamp every guest's ask
         // would key and charge on the owner's identity, letting one anonymous viewer of the
         // widget exhaust the owner's per-minute bucket and daily AI allowance.
+        if (g.hasForcedFilters()) {
+            // The model's answer is free: a query, or a text about the whole cube. The token's row
+            // filters cannot be applied to all of that, so a token that has them is refused.
+            audit(g, "/saiku/api/embed/ai/ask", AiAuditEntry.OUTCOME_DENIED);
+            return forcedFilterUnsupported("an AI question");
+        }
         stampEmbedAiBucket(g);
         try {
             Response result = sessionService.runAs(g.ownerUser, g.ownerRoles, () -> {
@@ -736,6 +788,7 @@ public class EmbedViewResource {
                         new org.saiku.service.olap.ai.ask.AiAskApi.AskRequest();
                 req.setQuestion(body.question);
                 req.setCube(ref);
+                req.setCubePinned(true);
                 if (body.history != null) req.setHistory(body.history);
                 // saiku#1440: when the guest names an Agent Space persona, route through
                 // askInSpace so the space's system prompt, skill filter, and cube allowlist
@@ -748,6 +801,7 @@ public class EmbedViewResource {
                 }
                 return aiQueryResource.ask(req);
             });
+            hideCandidates(result);
             audit(g, "/saiku/api/embed/ai/ask", outcomeFor(result.getStatus()));
             return withPolicyHeader(harden(result), g);
         } catch (RuntimeException e) {
@@ -1097,6 +1151,7 @@ public class EmbedViewResource {
      * unreadable — the caller's existing not-found handling applies).
      */
     private Response contentBindingError(EmbedGuestDetails g) {
+        g.reads.restart();
         EmbedToken token = null;
         EmbedPublicGrant grant = null;
         if (g.token != null && tokenStore != null) {
@@ -1131,12 +1186,22 @@ public class EmbedViewResource {
                     g.resourcePath);
             return ContentBinding.conflict();
         }
+        g.reads.bind();
         String raw = readPinnedRaw(g);
         if (raw == null) {
             return null; // unreadable → the caller's not-found handling applies.
         }
         String pinned = token != null ? token.contentSha256 : grant.contentSha256;
+        final long mintedAt = token != null ? token.createdAt : grant.grantedAt;
         if (pinned == null) {
+            // Made before the binding existed.
+            if (!unchangedSince(g, g.resourcePath, mintedAt)) {
+                log.warn(
+                        "refusing embed read of {} - the record has no content hash and the file has been written"
+                                + " since it was made (saiku#2783)",
+                        g.resourcePath);
+                return ContentBinding.conflict();
+            }
             if (token != null) {
                 tokenStore.bindContentSha256(g.token, ContentBinding.sha256Hex(raw));
             } else {
@@ -1151,8 +1216,8 @@ public class EmbedViewResource {
         if ("dashboard".equals(g.resourceKind) || "app".equals(g.resourceKind)) {
             Map<String, String> references = token != null ? token.referenceSha256 : grant.referenceSha256;
             if (references == null) {
-                Map<String, String> hashes = ContentBinding.referenceHashes(
-                        g.resourceKind, raw, path -> datasourceService.getFileData(path, g.ownerUser, g.ownerRoles));
+                Map<String, String> hashes = ContentBinding.legacyReferenceHashes(
+                        g.resourceKind, raw, path -> read(g, path), path -> unchangedSince(g, path, mintedAt));
                 if (token != null) {
                     tokenStore.bindReferences(g.token, hashes);
                     token = tokenStore.load(g.token);
@@ -1168,13 +1233,16 @@ public class EmbedViewResource {
                     : grant != null
                             && grant.referencesChangedByOther != null
                             && !grant.referencesChangedByOther.isEmpty();
-            if (referencedFilePoisoned
-                    || !ContentBinding.referencesMatch(
-                            references, path -> datasourceService.getFileData(path, g.ownerUser, g.ownerRoles))) {
+            if (referencedFilePoisoned || !ContentBinding.referencesMatch(references, path -> read(g, path))) {
                 return ContentBinding.conflict();
             }
         }
         return null;
+    }
+
+    /** A file as the owner sees it; the same text for the whole request (saiku#2783). */
+    private String read(EmbedGuestDetails g, String path) {
+        return g.reads.read(path, p -> datasourceService.getFileData(p, g.ownerUser, g.ownerRoles));
     }
 
     /** The pinned resource's raw content, as the owner — by suffix. Null when
@@ -1183,11 +1251,7 @@ public class EmbedViewResource {
         if (g.resourcePath == null) {
             return null;
         }
-        try {
-            return datasourceService.getFileData(g.resourcePath, g.ownerUser, g.ownerRoles);
-        } catch (RuntimeException e) {
-            return null;
-        }
+        return read(g, g.resourcePath);
     }
 
     /**
@@ -1202,13 +1266,7 @@ public class EmbedViewResource {
         if (g == null || g.resourcePath == null || !g.resourcePath.endsWith(".saiku")) {
             return null;
         }
-        String raw;
-        try {
-            raw = datasourceService.getFileData(g.resourcePath, g.ownerUser, g.ownerRoles);
-        } catch (RuntimeException e) {
-            log.warn("embed-view saved-query read failed for {}", g.resourcePath, e);
-            return null;
-        }
+        String raw = read(g, g.resourcePath);
         if (raw == null || raw.isEmpty()) {
             return null;
         }
@@ -1224,14 +1282,9 @@ public class EmbedViewResource {
         if (g.resourcePath == null || !g.resourcePath.endsWith(".saikudash")) {
             return null;
         }
-        String raw;
-        try {
-            // Read as the owner — the token / public-grant authorises viewing
-            // exactly this one dashboard under exactly the owner's data scope.
-            raw = datasourceService.getFileData(g.resourcePath, g.ownerUser, g.ownerRoles);
-        } catch (RuntimeException e) {
-            return null;
-        }
+        // Read as the owner — the token / public-grant authorises viewing
+        // exactly this one dashboard under exactly the owner's data scope.
+        String raw = read(g, g.resourcePath);
         if (raw == null || raw.isEmpty()) {
             return null;
         }
@@ -1253,12 +1306,7 @@ public class EmbedViewResource {
         if (g.resourcePath == null || !g.resourcePath.endsWith(".saikuapp")) {
             return null;
         }
-        String raw;
-        try {
-            raw = datasourceService.getFileData(g.resourcePath, g.ownerUser, g.ownerRoles);
-        } catch (RuntimeException e) {
-            return null;
-        }
+        String raw = read(g, g.resourcePath);
         if (raw == null || raw.isEmpty()) {
             return null;
         }
@@ -1346,7 +1394,7 @@ public class EmbedViewResource {
             return "embed:grant:" + sub;
         }
         jakarta.servlet.http.HttpServletRequest req = currentRequest();
-        String ip = req == null ? null : req.getRemoteAddr();
+        String ip = req == null ? null : ClientIpResolver.resolve(req);
         return "embed:grant:" + (ip == null || ip.isBlank() ? "unknown" : ip);
     }
 
@@ -1358,6 +1406,10 @@ public class EmbedViewResource {
             return sra.getRequest();
         }
         return null;
+    }
+
+    private boolean unchangedSince(EmbedGuestDetails g, String path, long sinceMs) {
+        return ContentBinding.unchangedSince(datasourceService, path, sinceMs, g.ownerUser, g.ownerRoles);
     }
 
     private EmbedGuestDetails guest() {
@@ -1394,13 +1446,25 @@ public class EmbedViewResource {
         }
     }
 
+    /** A guest does not get the list of names that a validation error suggests. */
+    private static void hideCandidates(Response result) {
+        if (result.getEntity() instanceof org.saiku.service.olap.ai.ask.AiAskApi.AskResponse answer
+                && answer.getResponse() != null) {
+            answer.getResponse().setAvailable(null);
+        }
+    }
+
     private static Response forcedFilterUnsupported() {
+        return forcedFilterUnsupported("a saved query");
+    }
+
+    private static Response forcedFilterUnsupported(String what) {
         return harden(Response.status(Response.Status.FORBIDDEN)
                 .entity(Map.of(
                         "status",
                         "EMBED_RLS_UNSUPPORTED",
                         "error",
-                        "This embed enforces row-level filters that cannot be applied to a saved query."))
+                        "This embed enforces row-level filters that cannot be applied to " + what + "."))
                 .type(MediaType.APPLICATION_JSON)
                 .build());
     }

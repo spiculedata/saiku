@@ -5,8 +5,13 @@
 package org.saiku.service.ossie;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import org.saiku.olap.query2.OssieQueryModel;
 import org.saiku.service.util.exception.SaikuAccessDeniedException;
 import org.saiku.service.util.exception.SaikuValidationException;
@@ -81,8 +86,13 @@ public final class OssieRoleContext {
      */
     public String combinedRowPredicateFor(String datasetName) {
         List<String> predicates = rowPredicatesFor(datasetName);
-        if (predicates.isEmpty()) return null;
-        return predicates.size() == 1 ? predicates.get(0) : "(" + String.join(" OR ", predicates) + ")";
+        return predicates.isEmpty() ? null : anyOf(predicates);
+    }
+
+    /** ORs predicates, each in parentheses of its own because it may hold an OR too. */
+    static String anyOf(List<String> predicates) {
+        String any = predicates.stream().map(p -> "(" + p + ")").collect(Collectors.joining(" OR "));
+        return predicates.size() == 1 ? any : "(" + any + ")";
     }
 
     /**
@@ -240,8 +250,6 @@ public final class OssieRoleContext {
         out.setConnection(src.getConnection());
         out.setName(src.getName());
         out.setDescription(src.getDescription());
-        out.setFieldAliases(src.getFieldAliases());
-        out.setMetricAliases(src.getMetricAliases());
         out.setDatasetAliases(src.getDatasetAliases());
         out.setRelationships(src.getRelationships());
 
@@ -268,7 +276,60 @@ public final class OssieRoleContext {
                 out.getMetrics().add(m);
             }
         }
+        // An alias of a hidden name would give it away.
+        out.setFieldAliases(aliasesOf(src.getFieldAliases(), name -> isVisibleField(out, name)));
+        out.setMetricAliases(aliasesOf(src.getMetricAliases(), name -> out.getMetrics().stream()
+                .anyMatch(m -> name.equalsIgnoreCase(m.getName()))));
         return out;
+    }
+
+    private static Map<String, String> aliasesOf(Map<String, String> aliases, Predicate<String> isVisible) {
+        Map<String, String> kept = new LinkedHashMap<>();
+        aliases.forEach((alias, name) -> {
+            if (name != null && isVisible.test(name)) kept.put(alias, name);
+        });
+        return kept;
+    }
+
+    /** @param name {@code field} or {@code dataset.field} */
+    private static boolean isVisibleField(OssieModelDto model, String name) {
+        for (OssieModelDto.Dataset ds : model.getDatasets()) {
+            for (OssieModelDto.Field f : ds.getFields()) {
+                if (name.equalsIgnoreCase(f.getName()) || name.equalsIgnoreCase(ds.getName() + "." + f.getName())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Refuses a column that the caller may not read: one of a field that their roles hide, or that is PII.
+     * A column that the model does not declare is allowed.
+     */
+    void assertReadable(OssieModelDto.Dataset ds, String... columns) {
+        for (OssieModelDto.Field f : ds.getFields()) {
+            if (!f.isPii() && permits(f.getAllowRoles(), f.getDenyRoles(), callerRoles)) continue;
+            String expression =
+                    f.getExpression() == null ? "" : f.getExpression().replace("\"", "");
+            for (String column : columns) {
+                if (column.equalsIgnoreCase(f.getName()) || column.equalsIgnoreCase(expression)) {
+                    throw new SaikuAccessDeniedException(
+                            "Access denied: '" + ds.getName() + "." + column + "' is hidden from the caller or PII");
+                }
+            }
+        }
+    }
+
+    /** Refuses a caller whose rows are limited on a dataset outside {@code applied}. */
+    void assertNoOtherRowPredicates(OssieModelDto.Dataset... applied) {
+        for (OssieModelDto.Dataset ds : semantic.getDatasets()) {
+            if (!Arrays.asList(applied).contains(ds)
+                    && !rowPredicatesFor(ds.getName()).isEmpty()) {
+                throw new SaikuAccessDeniedException("Access denied: the row-level security of dataset '" + ds.getName()
+                        + "' cannot be applied here");
+            }
+        }
     }
 
     /** Shared allow/deny decision, reusing {@link SaikuWellKnownExtensions.Roles#permits}. */

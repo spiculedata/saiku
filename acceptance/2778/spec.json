@@ -1,0 +1,22 @@
+{
+  "issue": 2778,
+  "title": "Ossie AI endpoints check who may use the datasource",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a user without a role on a secured Ossie datasource",
+      "then": "its model is refused, also through the MCP tools, which read it the same way"
+    },
+    {
+      "id": "C2",
+      "given": "an endpoint that reads values from the warehouse",
+      "then": "it uses the connection of the connection manager, which checks the access"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

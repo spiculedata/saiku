@@ -264,4 +264,37 @@ public class SaikuGraphQlFetchersTest {
         Object result = fetchers.executeOssie().get(env(Map.of("input", Map.of("limit", 1))));
         assertEquals(true, ((Map<?, ?>) result).get("ossie"));
     }
+
+    /** saiku#2795: the resources are called in-process, so the audit filter never sees these queries. */
+    @Test
+    public void everyExecutedQueryIsAudited() throws Exception {
+        java.nio.file.Path file = java.nio.file.Files.createTempFile("graphql-audit-", ".jsonl");
+        try {
+            org.saiku.service.olap.ai.audit.AiAuditLog auditLog =
+                    new org.saiku.service.olap.ai.audit.AiAuditLog(file, true);
+            new org.springframework.beans.BeanWrapperImpl(fetchers).setPropertyValue("auditLog", auditLog);
+            fetchers.setAiQueryResource(new StubQueryResource());
+            Map<String, Object> cube =
+                    Map.of("connectionName", "c", "catalog", "f", "schema", "s", "cubeName", "Sales");
+            fetchers.executeMdx().get(env(Map.of("input", Map.of("cube", cube))));
+            try {
+                fetchers.executeOssie().get(env(Map.of("input", Map.of("model", "geo"))));
+                fail("expected IllegalStateException");
+            } catch (IllegalStateException e) {
+                // expected
+            }
+
+            List<org.saiku.service.olap.ai.audit.AiAuditEntry> entries = auditLog.recent(10, 0, null, null);
+            assertEquals(2, entries.size());
+            assertEquals(
+                    "executeOssie error geo",
+                    entries.get(0).tool + " " + entries.get(0).outcome + " " + entries.get(0).model);
+            assertEquals(
+                    "executeMdx success c/f/s/Sales",
+                    entries.get(1).tool + " " + entries.get(1).outcome + " " + entries.get(1).cube);
+            assertEquals("/saiku/api/graphql", entries.get(1).endpoint);
+        } finally {
+            java.nio.file.Files.delete(file);
+        }
+    }
 }

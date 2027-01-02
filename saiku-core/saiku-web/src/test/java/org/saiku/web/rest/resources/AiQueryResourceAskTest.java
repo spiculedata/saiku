@@ -334,4 +334,27 @@ public class AiQueryResourceAskTest {
             return AiQueryResourceTest.buildStubCellDataSet();
         }
     }
+
+    /** saiku#2795: up to ten parked calls could be approved after the budget was spent. */
+    @Test
+    public void approvingAParkedCallHasTheLimitsOfAnAsk() {
+        wireAskService(AiAskService.AskOutcome.ok(baseEmittedRequest(), "claude-x"));
+        resource.setAskRateLimiter(new org.saiku.web.security.ratelimit.AiRateLimiter(1, 60_000L));
+        resource.ask(validBody());
+        assertEquals(429, resource.approveMcpToolCall("p1").getStatus());
+    }
+
+    @Test
+    public void theDigestAndTheCurrentQueryHaveALimitToo() {
+        wireAskService(AiAskService.AskOutcome.ok(baseEmittedRequest(), "claude-x"));
+        AiAskApi.AskRequest digest = validBody();
+        digest.setCellsetDigest("x".repeat(60_001));
+        assertEquals(413, resource.ask(digest).getStatus());
+
+        AiAskApi.AskRequest query = validBody();
+        AiQueryRequest current = baseEmittedRequest();
+        current.setMeasures(Collections.singletonList(new AiMeasureSelection("x".repeat(40_001))));
+        query.setCurrentQuery(current);
+        assertEquals(413, resource.ask(query).getStatus());
+    }
 }

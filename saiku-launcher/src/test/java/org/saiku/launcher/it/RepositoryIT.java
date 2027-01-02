@@ -88,4 +88,92 @@ public class RepositoryIT {
                 harness.deleteAuth(BASE + "/resource?file=" + URLEncoder.encode(name, StandardCharsets.UTF_8));
         assertEquals(200, del.statusCode());
     }
+
+    private HttpResponse<String> as(String user, String method, String path, String type, String body)
+            throws Exception {
+        String login = java.util.Base64.getEncoder().encodeToString((user + ":admin").getBytes(StandardCharsets.UTF_8));
+        return harness.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(harness.baseUrl() + path))
+                .header("Authorization", "Basic " + login)
+                .header("Content-Type", type)
+                .method(method, java.net.http.HttpRequest.BodyPublishers.ofString(body))
+                .build());
+    }
+
+    private static final String FORM = "application/x-www-form-urlencoded";
+    private static final String DASHBOARD = "{\"id\":\"d\",\"name\":\"D\",\"layout\":{\"cols\":12,\"tiles\":[]}}";
+
+    /** Logging in makes the home folder. */
+    private String adminFile(String name) throws Exception {
+        for (String user : new String[] {"admin", "viewer"}) {
+            String login = "username=" + user + "&password=admin";
+            assertEquals(
+                    200, as(user, "POST", "/rest/saiku/session", FORM, login).statusCode());
+        }
+        return "homes/admin/" + name;
+    }
+
+    /** saiku#2786 */
+    @Test
+    public void anAbsentAndAnUnreadablePathGetTheSameAnswer() throws Exception {
+        String file = adminFile("private-2786.saiku");
+        String form = "content=%7B%7D&file=" + URLEncoder.encode(file, StandardCharsets.UTF_8);
+        assertEquals(200, as("admin", "POST", BASE + "/resource", FORM, form).statusCode());
+
+        HttpResponse<String> unreadable = as("viewer", "GET", BASE + "?path=" + file, FORM, "");
+        HttpResponse<String> absent =
+                as("viewer", "GET", BASE + "?path=" + file.replace("private", "absent"), FORM, "");
+
+        assertEquals(unreadable.statusCode() + unreadable.body(), absent.statusCode() + absent.body());
+    }
+
+    /** saiku#2784 */
+    @Test
+    public void aPathWithABackslashIsRefused() throws Exception {
+        String file = URLEncoder.encode("homes/bob/..\\alice\\x.saikudash", StandardCharsets.UTF_8);
+        assertEquals(
+                400,
+                as("admin", "POST", BASE + "/resource", FORM, "content=%7B%7D&file=" + file)
+                        .statusCode());
+    }
+
+    /** saiku#2785 */
+    @Test
+    public void theHistoryOfADeletedDashboardIsNotGivenToTheNextOne() throws Exception {
+        String file = adminFile("salaries-2785.saikudash");
+        String renamed = file.replace("salaries", "renamed");
+        String save = "/rest/saiku/api/dashboards/" + file;
+        for (int i = 0; i < 2; i++) {
+            assertEquals(
+                    200,
+                    as("admin", "POST", save, "application/json", DASHBOARD).statusCode());
+        }
+        assertEquals(1, versions(file));
+
+        String form = "source=" + URLEncoder.encode(file, StandardCharsets.UTF_8) + "&target="
+                + URLEncoder.encode(renamed, StandardCharsets.UTF_8);
+        assertEquals(
+                200, as("admin", "POST", BASE + "/resource/move", FORM, form).statusCode());
+        assertEquals(1, versions(renamed));
+        assertEquals(
+                200, as("admin", "POST", save, "application/json", DASHBOARD).statusCode());
+        assertEquals(0, versions(file));
+
+        assertEquals(
+                200,
+                as("admin", "DELETE", BASE + "/resource?file=" + renamed, FORM, "")
+                        .statusCode());
+        assertEquals(
+                200,
+                as("admin", "POST", "/rest/saiku/api/dashboards/" + renamed, "application/json", DASHBOARD)
+                        .statusCode());
+        assertEquals(0, versions(renamed));
+    }
+
+    private int versions(String dashboard) throws Exception {
+        HttpResponse<String> seen =
+                as("admin", "GET", "/rest/saiku/api/dashboards/history?dashboard=" + dashboard, FORM, "");
+        assertEquals(seen.body(), 200, seen.statusCode());
+        JsonNode body = harness.parse(seen);
+        return body.isArray() ? body.size() : body.path("versions").size();
+    }
 }

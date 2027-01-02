@@ -1,0 +1,27 @@
+{
+  "issue": 2783,
+  "title": "Share and embed links run the content that was checked",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a shared dashboard in a folder where another user may write",
+      "then": "a save by that user stops the link, however the path is written (/./, /x/../, //, backslash)"
+    },
+    {
+      "id": "C2",
+      "given": "a file that changes between the check and the run",
+      "then": "the text that was compared with the hash is the text that runs, for the file and for the saved queries it points to"
+    },
+    {
+      "id": "C3",
+      "given": "a link without a hash, made before 4.10",
+      "then": "it binds only if the file has not been written since the link was made"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

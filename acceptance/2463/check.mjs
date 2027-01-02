@@ -35,8 +35,11 @@ assert.match(script, /<pluginRepositories><pluginRepository>/, 'C1: pluginReposi
 assert.match(script, /<repositories><repository>/, 'C1: repository entry');
 assert.match(script, /<activeProfile>chainguard<\/activeProfile>/, 'C1: profile is active');
 assert.ok(!/<mirrorOf>[^<]*[*!][^<]*<\/mirrorOf>/.test(script), 'C1: no wildcard mirror');
+// The servers are written by a loop since saiku#2805.
+const serverIds = (/for id in ([^;]+); do/.exec(script)?.[1] ?? '').split(/\s+/).map((id) => `github-${id}`);
+assert.ok(script.includes('<server><id>github-${id}</id>'), 'C1: the loop writes one server for each id');
 for (const id of ['github-mondrian-saiku', 'github-olap4j', 'github-olap4j-xmlaserver', 'github-saiku-query', 'github-ossie'])
-  assert.ok(script.includes(`<id>${id}</id>`), `C1: keeps ${id} server`);
+  assert.ok(serverIds.includes(id), `C1: keeps ${id} server`);
 assert.match(jar, /write-maven-settings\.sh/, 'C1: jar job uses the settings writer');
 assert.match(jar, /secrets\.CHAINGUARD_JAVA_IDENTITY_ID/, 'C1: java identity secret');
 assert.match(jar, /secrets\.CHAINGUARD_JAVA_TOKEN/, 'C1: java token secret');

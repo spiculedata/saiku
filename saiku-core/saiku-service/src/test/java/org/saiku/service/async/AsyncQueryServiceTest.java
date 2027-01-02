@@ -198,11 +198,12 @@ public class AsyncQueryServiceTest {
         AsyncQueryHandle h = svc.submit(named("q2"));
         awaitStatus(h, AsyncQueryHandle.Status.FAILED, 2000);
         assertEquals(AsyncQueryHandle.Status.FAILED, h.getStatus());
-        assertEquals("boom", h.getErrorMessage());
+        assertTrue(
+                h.getErrorMessage(), h.getErrorMessage().startsWith("The query failed; see the server log for ref "));
     }
 
     @Test
-    public void submit_recordsFailureWithClassNameWhenMessageIsNull() throws Exception {
+    public void submit_recordsFailureWhenMessageIsNull() throws Exception {
         StubThinQueryService stub = new StubThinQueryService();
         stub.failure = new NullPointerException();
         svc = new AsyncQueryService();
@@ -210,7 +211,8 @@ public class AsyncQueryServiceTest {
 
         AsyncQueryHandle h = svc.submit(named("q-npe"));
         awaitStatus(h, AsyncQueryHandle.Status.FAILED, 2000);
-        assertEquals("NullPointerException", h.getErrorMessage());
+        assertTrue(
+                h.getErrorMessage(), h.getErrorMessage().startsWith("The query failed; see the server log for ref "));
     }
 
     @Test

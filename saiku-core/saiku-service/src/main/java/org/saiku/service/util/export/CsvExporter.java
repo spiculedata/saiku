@@ -55,9 +55,27 @@ public class CsvExporter {
         if (value == null || value.isEmpty()) {
             return value;
         }
-        char first = value.charAt(0);
-        boolean risky = first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r';
-        return (risky && !isPlainNumber(value)) ? "'" + value : value;
+        return (startsLikeFormula(value) && !isPlainNumber(value.substring(firstVisible(value)))) ? "'" + value : value;
+    }
+
+    /** True if a spreadsheet could read {@code value} as a formula. It skips leading blanks before it decides (saiku#2789). */
+    public static boolean startsLikeFormula(String value) {
+        int start = firstVisible(value);
+        return value.startsWith("\t")
+                || value.startsWith("\r")
+                || (start < value.length() && "=+-@".indexOf(value.charAt(start)) >= 0);
+    }
+
+    private static int firstVisible(String value) {
+        int start = 0;
+        while (start < value.length() && isBlankOrControl(value.charAt(start))) {
+            start++;
+        }
+        return start;
+    }
+
+    private static boolean isBlankOrControl(char c) {
+        return c <= ' ' || c == '\u007f' || c == '\ufeff' || Character.isSpaceChar(c);
     }
 
     /** Neutralises a field, then doubles any enclosing quote so a caption like
@@ -76,7 +94,7 @@ public class CsvExporter {
      *  (thousands separators + decimal + percent tolerated) — these stay
      *  un-neutralised so numeric exports don't degrade to text. */
     static boolean isPlainNumber(String value) {
-        return value.matches("[-+]?[$€£¥]?(\\d+|\\d{1,3}(,\\d{3})+)(\\.\\d+)?%?");
+        return value.matches("[-+]?[$€£¥]?(\\d+|\\d{1,3}(,\\d{3})+)(\\.\\d+)?([eE][-+]?\\d+)?%?");
     }
 
     public static byte[] exportCsv(CellSet cellSet) {

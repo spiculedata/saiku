@@ -145,4 +145,28 @@ public class AccountStatusFilterTest {
         assertNotNull(chain.getRequest());
         assertEquals(0, revoked[0]);
     }
+
+    /** saiku#2782: use renews a session, so without this it never ends. */
+    @Test
+    public void aSessionEndsAtItsMaximumAge() throws Exception {
+        for (long days : new long[] {1, 31}) {
+            signIn("bob", "ROLE_USER");
+            int[] revoked = {0};
+            MockHttpServletRequest req = new MockHttpServletRequest("GET", "/rest/saiku/api/x");
+            req.setSession(new org.springframework.mock.web.MockHttpSession() {
+                @Override
+                public long getCreationTime() {
+                    return System.currentTimeMillis() - days * 24 * 60 * 60 * 1000;
+                }
+            });
+            MockHttpServletResponse resp = new MockHttpServletResponse();
+            MockFilterChain chain = new MockFilterChain();
+
+            filter(AccountStatus.UNMANAGED, revoked).doFilter(req, resp, chain);
+
+            assertEquals(days == 1 ? 200 : 401, resp.getStatus());
+            assertEquals(days == 1, chain.getRequest() != null);
+            assertEquals(days == 1 ? 0 : 1, revoked[0]);
+        }
+    }
 }

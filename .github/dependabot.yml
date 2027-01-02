@@ -111,3 +111,37 @@ updates:
       production-minor-patch:
         dependency-type: production
         update-types: [minor, patch]
+  # Small npm projects with their own lockfile (saiku#2807).
+  - package-ecosystem: npm
+    directory: /telemetry
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 1
+    labels: [dependencies]
+    cooldown:
+      default-days: 7
+    groups:
+      all:
+        update-types: [minor, patch]
+  - package-ecosystem: npm
+    directory: /enigma
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 1
+    labels: [dependencies]
+    cooldown:
+      default-days: 7
+    groups:
+      all:
+        update-types: [minor, patch]
+  - package-ecosystem: npm
+    directory: /examples/mcp-agent/typescript
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 1
+    labels: [dependencies]
+    cooldown:
+      default-days: 7
+    groups:
+      all:
+        update-types: [minor, patch]

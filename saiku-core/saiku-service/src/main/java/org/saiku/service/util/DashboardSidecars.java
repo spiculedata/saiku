@@ -9,7 +9,9 @@ package org.saiku.service.util;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import org.saiku.repository.IRepositoryObject;
 import org.saiku.repository.RepositoryFileObject;
 import org.saiku.repository.RepositoryFolderObject;
@@ -26,7 +28,8 @@ import org.slf4j.LoggerFactory;
  * {@code homes/a/b/x.saikudash} shared one comments file and one history file,
  * and a user who could read the second path could read and write the first
  * path's comments and read its version history. The new key is a SHA-256 of the
- * exact path, so distinct paths get distinct files. A legacy sidecar is read only
+ * normalized path, so distinct dashboards get distinct files and all spellings of
+ * one path share one (saiku#2785). A legacy sidecar is read only
  * when exactly one existing dashboard has its old flattened name. Ambiguous legacy
  * files stay untouched for operator recovery; request writes never delete them.
  */
@@ -38,7 +41,7 @@ public final class DashboardSidecars {
 
     /** Collision-free sidecar path for a dashboard path. */
     public static String path(String kind, String dashboardPath) {
-        return "saiku-" + kind + "-v2-" + sha256Hex(dashboardPath) + ".jsonl";
+        return "saiku-" + kind + "-v2-" + sha256Hex(RepositoryPaths.normalize(dashboardPath)) + ".jsonl";
     }
 
     /** Pre-#2550 sanitised sidecar path. */
@@ -50,12 +53,12 @@ public final class DashboardSidecars {
 
     /** Read the sidecar for a dashboard: the v2 file first, else the legacy file. Null/blank when neither exists. */
     public static String read(DatasourceService datasourceService, String kind, String dashboardPath) {
-        String current = datasourceService.getInternalFileData(path(kind, dashboardPath));
+        String current = readCurrent(datasourceService, kind, dashboardPath);
         if (current != null) {
             return current;
         }
         String legacy = datasourceService.getInternalFileData(legacyPath(kind, dashboardPath));
-        if (legacy == null) return null;
+        if (isBlank(legacy)) return null;
         if (soleLegacyOwner(datasourceService, dashboardPath)) return legacy;
         log.warn(
                 "Ambiguous dashboard legacy sidecar {}; leaving it for operator recovery",
@@ -79,7 +82,12 @@ public final class DashboardSidecars {
      * recovery — deleting it could destroy another dashboard's pre-upgrade data.
      */
     public static void purge(DatasourceService datasourceService, String kind, String dashboardPath) {
-        datasourceService.removeInternalFile(path(kind, dashboardPath));
+        for (String file : currentFiles(kind, dashboardPath)) {
+            datasourceService.removeInternalFile(file);
+        }
+        if (isBlank(datasourceService.getInternalFileData(legacyPath(kind, dashboardPath)))) {
+            return;
+        }
         if (legacyFileOwnedByAnotherDashboard(datasourceService, kind, dashboardPath)) {
             log.warn(
                     "Ambiguous legacy sidecar {} kept on purge; another dashboard shares the flattened name",
@@ -87,6 +95,45 @@ public final class DashboardSidecars {
             return;
         }
         datasourceService.removeInternalFile(legacyPath(kind, dashboardPath));
+    }
+
+    /** Take a moved dashboard's data along, replacing anything left at the new path. */
+    public static void move(DatasourceService datasourceService, String kind, String source, String target) {
+        String content = readCurrent(datasourceService, kind, source);
+        if (content == null && !isBlank(datasourceService.getInternalFileData(legacyPath(kind, source)))) {
+            content = legacyFileOwnedByAnotherDashboard(datasourceService, kind, source)
+                    ? null
+                    : datasourceService.getInternalFileData(legacyPath(kind, source));
+        }
+        purge(datasourceService, kind, target);
+        if (content != null) {
+            write(datasourceService, kind, target, content);
+        }
+        purge(datasourceService, kind, source);
+    }
+
+    private static String readCurrent(DatasourceService datasourceService, String kind, String dashboardPath) {
+        for (String file : currentFiles(kind, dashboardPath)) {
+            String content = datasourceService.getInternalFileData(file);
+            if (!isBlank(content)) {
+                return content;
+            }
+        }
+        return null;
+    }
+
+    /** The file of a dashboard, then the names that earlier versions gave it: they hashed the path as it was written. */
+    private static Set<String> currentFiles(String kind, String dashboardPath) {
+        Set<String> files = new LinkedHashSet<>();
+        files.add(path(kind, dashboardPath));
+        files.add("saiku-" + kind + "-v2-" + sha256Hex("/" + RepositoryPaths.normalize(dashboardPath)) + ".jsonl");
+        files.add("saiku-" + kind + "-v2-" + sha256Hex(dashboardPath) + ".jsonl");
+        return files;
+    }
+
+    /** The repository answers an absent file with an empty string. */
+    private static boolean isBlank(String content) {
+        return content == null || content.isBlank();
     }
 
     /** True when some OTHER existing dashboard flattens to this dashboard's legacy

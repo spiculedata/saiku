@@ -176,7 +176,7 @@ test('classify auto-merges an npm patch bump whose versions come from package.js
 test('.github/dependabot.yml holds every ecosystem back with a cooldown of at least 3 days', () => {
   const text = readFileSync(join(root, '.github', 'dependabot.yml'), 'utf8');
   const blocks = text.split(/^\s*-\s+package-ecosystem:/m).slice(1);
-  assert.equal(blocks.length, 4, 'four ecosystems: maven, github-actions, docker, npm');
+  assert.equal(blocks.length, 7, 'maven, github-actions, docker, and npm for saiku-ui and three small projects');
   for (const block of blocks) {
     const ecosystem = block.split('\n')[0].trim();
     const match = /cooldown:\s*\n\s+default-days:\s*(\d+)/.exec(block);

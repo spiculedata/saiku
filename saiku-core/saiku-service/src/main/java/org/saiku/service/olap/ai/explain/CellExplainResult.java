@@ -4,6 +4,7 @@
  */
 package org.saiku.service.olap.ai.explain;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.ArrayList;
 import java.util.List;
@@ -44,6 +45,8 @@ public class CellExplainResult {
     private String narrative;
 
     private NarrativeSource narrativeSource;
+    private int inputTokens;
+    private int outputTokens;
     /** Model that produced the narrative; {@code null} unless {@code narrativeSource == LLM}. */
     private String model;
     /** Anything the server dropped or degraded on, in plain English. Never null. */
@@ -154,6 +157,22 @@ public class CellExplainResult {
 
     public void setNarrativeSource(NarrativeSource narrativeSource) {
         this.narrativeSource = narrativeSource;
+    }
+
+    /** What the provider reported for the narrative; for the daily budget, not for the client. */
+    @JsonIgnore
+    public int getInputTokens() {
+        return inputTokens;
+    }
+
+    @JsonIgnore
+    public int getOutputTokens() {
+        return outputTokens;
+    }
+
+    public void setUsage(int inputTokens, int outputTokens) {
+        this.inputTokens = inputTokens;
+        this.outputTokens = outputTokens;
     }
 
     public String getModel() {

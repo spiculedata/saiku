@@ -23,11 +23,14 @@
 # already in ~/.m2 are not re-fetched.
 set -euo pipefail
 
-root=$(git rev-parse --show-toplevel)
+# The tree whose poms are read; default: this checkout. The parser is the one next to this script, so
+# a copy taken from the base branch never runs a file of the tree it reads (saiku#2805).
+root=${1:-$(git rev-parse --show-toplevel)}
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 : "${GH_PACKAGES_USER:?GH_PACKAGES_USER must be set}"
 : "${GH_PACKAGES_TOKEN:?GH_PACKAGES_TOKEN must be set}"
 
-coords=$(python3 "$root/.github/scripts/stage_packages_artifacts.py" "$root")
+coords=$(python3 -I "$here/.github/scripts/stage_packages_artifacts.py" "$root")
 
 stage_dir=$(mktemp -d)
 trap 'rm -rf "$stage_dir"' EXIT

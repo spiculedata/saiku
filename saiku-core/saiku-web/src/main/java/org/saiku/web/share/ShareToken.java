@@ -15,7 +15,7 @@ import java.util.Set;
  * link. The token string itself is an opaque random lookup key (see {@link
  * ShareTokenStore}); this record holds no secret beyond it.
  *
- * <p>Stored as {@code ${saiku.home}/share-tokens/<token>.json}. A guest request
+ * <p>Stored as {@code ${saiku.home}/share-tokens/<SHA-256 of the token>.json}. A guest request
  * is authorised purely by presenting a token that maps to a non-revoked,
  * unexpired record here; the {@link #dashboardPath} it pins is the ONLY
  * resource that token can ever view, and {@link #ownerRolesSnapshot} is the
@@ -61,7 +61,7 @@ public class ShareToken {
      *  shared, not only to its path: a later edit by a collaborator changes
      *  the hash and the guest read is refused instead of executing the new
      *  content under the minter's roles. Null on tokens minted before this
-     *  binding existed — those bind to current content on first use. */
+     *  binding existed — those bind on first use if the file is unchanged. */
     public String contentSha256;
 
     /** Mint-time hashes of saved queries referenced by dashboard tiles.

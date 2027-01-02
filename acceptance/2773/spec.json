@@ -1,0 +1,27 @@
+{
+  "issue": 2773,
+  "title": "An AI drill-through returns no PII column",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a cube with a PII level and a drill-through without returns, as JSON or CSV",
+      "then": "the PII column is not in the result, and the other columns are"
+    },
+    {
+      "id": "C2",
+      "given": "a returns parameter that names the PII column in any way that Mondrian accepts",
+      "then": "the request is refused"
+    },
+    {
+      "id": "C3",
+      "given": "the list of drill-through columns",
+      "then": "it does not name the PII column"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

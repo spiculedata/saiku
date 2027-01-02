@@ -7,6 +7,7 @@ package org.saiku.service.ossie;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.nio.file.Files;
@@ -21,6 +22,10 @@ import org.junit.Test;
 import org.saiku.datasources.connection.ISaikuConnection;
 import org.saiku.datasources.datasource.SaikuDatasource;
 import org.saiku.service.datasource.RepositoryDatasourceManager;
+import org.saiku.service.util.exception.SaikuAccessDeniedException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 /**
  * Unit tests for {@link OssieDiscoverService}: build a datasource with an Ossie YAML on disk,
@@ -99,7 +104,96 @@ public class OssieDiscoverServiceTest {
 
     @After
     public void tearDown() throws Exception {
+        SecurityContextHolder.clearContext();
         if (yaml != null) Files.deleteIfExists(yaml);
+    }
+
+    private static void authenticateAs(String role) {
+        SecurityContextHolder.getContext()
+                .setAuthentication(new UsernamePasswordAuthenticationToken(
+                        "someone", "n/a", List.of(new SimpleGrantedAuthority(role))));
+    }
+
+    @Test
+    public void theModelOfASecuredDatasourceNeedsARoleThatMaySeeIt() {
+        for (String type : List.of("lookup", "one2one")) {
+            datasourceManager.put(
+                    "SALES",
+                    ossieDatasource(
+                            "SALES",
+                            propsOf(
+                                    ISaikuConnection.OSSIE_YAML_KEY,
+                                    yaml.toString(),
+                                    ISaikuConnection.SECURITY_ENABLED_KEY,
+                                    "true",
+                                    ISaikuConnection.SECURITY_TYPE_KEY,
+                                    type,
+                                    ISaikuConnection.SECURITY_LOOKUP_KEY,
+                                    "ROLE_SALES=Sales")));
+            authenticateAs("ROLE_OTHER");
+            assertThrows(type, SaikuAccessDeniedException.class, () -> service.getModel("SALES"));
+            assertThrows(type, SaikuAccessDeniedException.class, () -> service.readDocument("SALES"));
+            SecurityContextHolder.clearContext();
+            assertThrows(type, SaikuAccessDeniedException.class, () -> service.getModel("SALES"));
+            authenticateAs("ROLE_ADMIN");
+            assertEquals("SALES", service.getModel("SALES").getName());
+        }
+    }
+
+    @Test
+    public void aRoleThatMaySeeTheDatasourceGetsItsModel() {
+        datasourceManager.put(
+                "SALES",
+                ossieDatasource(
+                        "SALES",
+                        propsOf(
+                                ISaikuConnection.OSSIE_YAML_KEY,
+                                yaml.toString(),
+                                ISaikuConnection.SECURITY_ENABLED_KEY,
+                                "true",
+                                ISaikuConnection.SECURITY_TYPE_KEY,
+                                "lookup",
+                                ISaikuConnection.SECURITY_LOOKUP_KEY,
+                                "ROLE_SALES=Sales")));
+        authenticateAs("ROLE_SALES");
+        assertEquals("SALES", service.getModel("SALES").getName());
+    }
+
+    @Test
+    public void errorsDoNotNameFilesOrTypes() throws Exception {
+        datasourceManager.put(
+                "GONE", ossieDatasource("GONE", propsOf(ISaikuConnection.OSSIE_YAML_KEY, "/srv/models/gone.yaml")));
+        Files.writeString(yaml, "semantic_model: [");
+        datasourceManager.put("BAD", ossieDatasource("BAD", propsOf(ISaikuConnection.OSSIE_YAML_KEY, yaml.toString())));
+        datasourceManager.put("CUBE", new SaikuDatasource("CUBE", SaikuDatasource.Type.OLAP, new Properties()));
+        for (String name : List.of("GONE", "BAD", "CUBE", "NONE")) {
+            String message = assertThrows(IllegalArgumentException.class, () -> service.getModel(name))
+                    .getMessage();
+            assertFalse(message, message.contains("/") || message.contains("OLAP"));
+        }
+        assertEquals(
+                "another type of datasource looks like none at all",
+                assertThrows(IllegalArgumentException.class, () -> service.getModel("NONE"))
+                        .getMessage()
+                        .replace("NONE", "CUBE"),
+                assertThrows(IllegalArgumentException.class, () -> service.getModel("CUBE"))
+                        .getMessage());
+    }
+
+    @Test
+    public void theRulesForRolesAreNotInTheExtensions() throws Exception {
+        Files.writeString(
+                yaml,
+                Files.readString(yaml)
+                        .replace("'{\"pii\":true}'", "'{\"pii\":true,\"roles\":{\"allow\":[\"ROLE_BOARD\"]}}'"));
+        datasourceManager.put(
+                "SALES", ossieDatasource("SALES", propsOf(ISaikuConnection.OSSIE_YAML_KEY, yaml.toString())));
+        OssieModelDto.Field name =
+                service.getModel("SALES").getDatasets().get(0).getFields().get(3);
+        assertEquals("still applied", List.of("ROLE_BOARD"), List.copyOf(name.getAllowRoles()));
+        String data = String.valueOf(name.getCustomExtensions().get(0).getData());
+        assertTrue(data, data.contains("pii"));
+        assertFalse(data, data.contains("ROLE_BOARD"));
     }
 
     @Test
@@ -519,6 +613,18 @@ public class OssieDiscoverServiceTest {
         @Override
         public SaikuDatasource getDatasource(String datasourceName, boolean refresh) {
             return map.get(datasourceName);
+        }
+
+        @Override
+        public Map<String, SaikuDatasource> getDatasources(String[] roles) {
+            Map<String, SaikuDatasource> visible = new HashMap<>(map);
+            // The rule itself is RepositoryDatasourceManager's, and tested there.
+            if (!List.of(roles).contains("ROLE_ADMIN")) {
+                visible.values()
+                        .removeIf(ds -> !List.of(roles).contains("ROLE_SALES")
+                                || !"lookup".equals(ds.getProperties().getProperty("security.type")));
+            }
+            return visible;
         }
     }
 }

@@ -1,0 +1,42 @@
+{
+  "issue": 2794,
+  "title": "Six small login fixes",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "20 failures for a user from other addresses",
+      "then": "the user can still log in from a known address"
+    },
+    {
+      "id": "C2",
+      "given": "a login post from another site",
+      "then": "it is refused with 403"
+    },
+    {
+      "id": "C3",
+      "given": "the demo email gate is on",
+      "then": "it also covers /xmla"
+    },
+    {
+      "id": "C4",
+      "given": "the showcase page on a server that is not a demo",
+      "then": "it does not post the default login"
+    },
+    {
+      "id": "C5",
+      "given": "the Google Sheets add-on",
+      "then": "it stores no password"
+    },
+    {
+      "id": "C6",
+      "given": "the mcp.dxt download",
+      "then": "no cache may keep it"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

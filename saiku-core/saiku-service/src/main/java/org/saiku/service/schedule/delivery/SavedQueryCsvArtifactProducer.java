@@ -116,6 +116,10 @@ public final class SavedQueryCsvArtifactProducer implements ExportArtifactProduc
         if (StringUtils.isBlank(fileContent)) {
             throw new ExportDeliveryException("the saved query at " + path + " is empty");
         }
+        if (!ExportSourcePin.matches(spec, fileContent)) {
+            throw new ExportDeliveryException("the saved query at " + path + " is not the one an administrator "
+                    + "scheduled; check it and enable the job again");
+        }
 
         ThinQuery thinQuery;
         try {

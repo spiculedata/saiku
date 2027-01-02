@@ -36,6 +36,8 @@ import org.saiku.service.olap.OlapDiscoverService;
 import org.saiku.service.ossie.OssieDiscoverService;
 import org.saiku.service.ossie.OssieModelDto;
 import org.saiku.service.ossie.OssieRoleContext;
+import org.saiku.service.util.FailureText;
+import org.saiku.service.util.exception.SaikuAccessDeniedException;
 import org.saiku.web.rest.util.SessionRoles;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -107,12 +109,17 @@ public class OlapDiscoverResource implements Serializable {
             model = OssieRoleContext.filterHidden(model, Set.copyOf(SessionRoles.currentRoles()));
             return Response.ok(model).build();
         } catch (IllegalArgumentException e) {
+            log.warn("No Ossie model for connection {}", connectionName, e);
             return Response.status(Response.Status.NOT_FOUND)
-                    .entity(e.getMessage())
+                    .entity("There is no Ossie model for this connection")
                     .build();
+        } catch (SaikuAccessDeniedException e) {
+            throw e; // 403, by GenericExceptionMapper
         } catch (Exception e) {
             log.error("Failed to resolve Ossie model for connection " + connectionName, e);
-            return Response.serverError().entity(e.getMessage()).build();
+            return Response.serverError()
+                    .entity("The Ossie model is not available")
+                    .build();
         }
     }
 
@@ -238,7 +245,7 @@ public class OlapDiscoverResource implements Serializable {
             throw pass;
         } catch (Exception e) {
             log.error(this.getClass().getName(), e);
-            throw notFound("cube", cubeName, "Cube metadata lookup failed: " + e.getMessage(), e);
+            throw notFound("cube", cubeName, FailureText.of(log, "The cube metadata lookup", e), e);
         }
     }
 
@@ -331,7 +338,7 @@ public class OlapDiscoverResource implements Serializable {
             throw pass;
         } catch (Exception e) {
             log.error(this.getClass().getName(), e);
-            throw notFound("dimension", dimensionName, "Dimension lookup failed: " + e.getMessage(), e);
+            throw notFound("dimension", dimensionName, FailureText.of(log, "The dimension lookup", e), e);
         }
     }
 

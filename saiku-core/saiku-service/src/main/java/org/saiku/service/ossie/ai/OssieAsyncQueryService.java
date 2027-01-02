@@ -6,10 +6,12 @@ package org.saiku.service.ossie.ai;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -56,6 +58,8 @@ public class OssieAsyncQueryService {
     /** Keep completed handles this long so a slow-polling client still gets the result. */
     static final Duration RESULT_TTL = Duration.ofMinutes(10);
 
+    static final int MAX_PER_USER = Math.max(1, Integer.getInteger("saiku.ossie.async.maxPerUser", 20));
+
     private final Map<String, Handle> handles = new ConcurrentHashMap<>();
     private final ExecutorService executor;
     private final OssieQueryService queryService;
@@ -75,9 +79,14 @@ public class OssieAsyncQueryService {
      * @param principalName the caller's principal name for ownership checks on later polls.
      */
     public Handle submit(ThinQuery tq, String principalName) {
-        String id = "ossie-ai-async-" + UUID.randomUUID().toString().substring(0, 8);
+        // saiku#2795: the whole id, because a short one can hit another user's handle.
+        String id = "ossie-ai-async-" + UUID.randomUUID();
         Handle h = new Handle(id, principalName, tq, Instant.now());
-        handles.put(id, h);
+        synchronized (this) {
+            evictExpired();
+            makeRoom(principalName);
+            handles.put(id, h);
+        }
         // saiku#1968 parity (CWE-863, saiku#2323): capture the caller's Spring SecurityContext on
         // THIS (request) thread and re-establish it on the worker. The executor thread has no
         // security context of its own, so without this getSpringRoles() resolves to the empty set
@@ -121,6 +130,29 @@ public class OssieAsyncQueryService {
             return h;
         });
         return h;
+    }
+
+    /** Handles of one user: running queries count, and the oldest finished result goes first. */
+    private void makeRoom(String principalName) {
+        List<Handle> own = handles.values().stream()
+                .filter(h -> Objects.equals(h.principalName, principalName))
+                .sorted(Comparator.comparing(h -> h.submittedAt))
+                .toList();
+        if (own.size() < MAX_PER_USER) {
+            return;
+        }
+        Handle finished = own.stream()
+                .filter(h -> h.completedAt != null)
+                .findFirst()
+                .orElseThrow(() -> new TooManyQueriesException("You have " + MAX_PER_USER
+                        + " queries running or waiting. Please wait for one to finish or cancel it."));
+        handles.remove(finished.id);
+    }
+
+    public static final class TooManyQueriesException extends RuntimeException {
+        TooManyQueriesException(String message) {
+            super(message);
+        }
     }
 
     /**

@@ -86,6 +86,20 @@ public class CsrfIT {
         assertNotEquals("Basic-auth POST must not 403 on CSRF", 403, resp.statusCode());
     }
 
+    /** saiku#2794 */
+    @Test
+    public void aLoginFromAnotherSiteIsRefused() throws Exception {
+        for (String origin : new String[] {"https://other.example", baseUrl}) {
+            HttpRequest login = HttpRequest.newBuilder(URI.create(baseUrl + "/rest/saiku/session"))
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .header("Origin", origin)
+                    .POST(HttpRequest.BodyPublishers.ofString("username=admin&password=admin"))
+                    .build();
+            HttpResponse<String> resp = client.send(login, HttpResponse.BodyHandlers.ofString());
+            assertEquals(origin, origin.equals(baseUrl) ? 200 : 403, resp.statusCode());
+        }
+    }
+
     @Test
     public void loginPostIsExemptFromCsrf() throws Exception {
         // Bootstrap: no session cookie exists yet at login time, so SaikuCsrfRequestMatcher

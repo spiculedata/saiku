@@ -54,6 +54,14 @@ public class NotebookShareViewResourceTest {
     }
 
     private static final class StubDatasources extends DatasourceService {
+        /** Not written since the link was made. */
+        @Override
+        public java.util.List<org.saiku.repository.IRepositoryObject> getFiles(
+                java.util.List<String> type, String username, java.util.List<String> roles, String path) {
+            return java.util.List.of(new org.saiku.repository.RepositoryFileObject(
+                    path, path, "", path, java.util.List.of(), username, 1L));
+        }
+
         String fileData;
 
         @Override

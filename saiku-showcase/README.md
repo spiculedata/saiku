@@ -16,13 +16,9 @@ Pure static HTML + one inline script. No build step. Drop `index.html` anywhere 
 - Alongside the Saiku launcher — the launcher's Jetty EE10 serves anything under `/saiku-home/plugins/showcase/` at `/plugins/showcase/`.
 - In its own container: `docker run -v $(pwd):/usr/share/nginx/html:ro -p 8000:80 nginx`.
 
-## CORS
-
-The AI Query and GraphQL sections make cross-origin requests from wherever this page is hosted to `demo.saiku.bi`. `demo.saiku.bi` needs to allow the deployed origin in its CORS config. The bundled `<saiku-embed>` component is the same script `demo.saiku.bi` ships, so the embed section works from any origin.
-
 ## Session
 
-The AI Query and GraphQL sections warm a session via `POST /rest/saiku/session/` with `admin/admin` (the demo credentials) on load. Every visitor shares the same anonymous session — fine for a public showcase, not for production. Cookies + CSRF tokens are forwarded on each subsequent request.
+The page is the same file as `saiku-ui/static/showcase/index.html`; change both together. It talks to the server that it is served from. If that server says that it runs in demo mode (`GET /rest/saiku/info/capabilities`), the page logs in with the demo credentials; otherwise it uses the visitor's own session.
 
 ## Files
 

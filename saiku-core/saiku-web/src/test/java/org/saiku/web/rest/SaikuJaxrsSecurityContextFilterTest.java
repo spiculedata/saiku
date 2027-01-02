@@ -53,6 +53,34 @@ public class SaikuJaxrsSecurityContextFilterTest {
     }
 
     @Test
+    public void userResourcesNeedALoginWhateverTheFirstWord() {
+        for (String path : List.of(
+                "saiku/info/discover",
+                "saiku/info/discover/",
+                "saiku/demo/query/q1/result",
+                "saiku/session/export/saiku/xls",
+                "saiku/x/filters",
+                "saiku/x/org.saiku.datasources")) {
+            assertTrue(path, SaikuJaxrsSecurityContextFilter.needsLogin(uriInfo(path)));
+        }
+        for (String path : List.of(
+                "saiku/info", "saiku/info/", "saiku/info/capabilities", "saiku/session", "saiku/demo/gate/status")) {
+            assertFalse(path, SaikuJaxrsSecurityContextFilter.needsLogin(uriInfo(path)));
+        }
+    }
+
+    private static jakarta.ws.rs.core.UriInfo uriInfo(String path) {
+        return new org.glassfish.jersey.server.ContainerRequest(
+                        java.net.URI.create("http://localhost/rest/"),
+                        java.net.URI.create("http://localhost/rest/" + path),
+                        "GET",
+                        null,
+                        new org.glassfish.jersey.internal.MapPropertiesDelegate(),
+                        null)
+                .getUriInfo();
+    }
+
+    @Test
     public void adminAuthorityMatchesRoleAdmin() {
         authenticateWith("ROLE_USER", "ROLE_ADMIN");
         SecurityContext ctx = runFilterCapturingContext();
@@ -168,7 +196,7 @@ public class SaikuJaxrsSecurityContextFilterTest {
 
         @Override
         public jakarta.ws.rs.core.UriInfo getUriInfo() {
-            throw new UnsupportedOperationException();
+            return uriInfo("saiku/info");
         }
 
         @Override

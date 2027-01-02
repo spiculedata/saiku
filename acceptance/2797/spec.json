@@ -1,0 +1,22 @@
+{
+  "issue": 2797,
+  "title": "Error answers have a reference, not the text of the exception",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a failure in the warehouse or inside Saiku",
+      "then": "the answer has a reference id and no SQL, table, host or URL; a mistake in the MDX of the caller is still named"
+    },
+    {
+      "id": "C2",
+      "given": "an exception whose message has a line break",
+      "then": "it is one entry in the log"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

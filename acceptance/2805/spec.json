@@ -1,0 +1,27 @@
+{
+  "issue": 2805,
+  "title": "Builds of pull requests run without the packages token",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a pull request",
+      "then": "the scripts that see the token come from the base branch"
+    },
+    {
+      "id": "C2",
+      "given": "the acceptance builds",
+      "then": "the build process does not get the token"
+    },
+    {
+      "id": "C3",
+      "given": "the release build",
+      "then": "the token is used before the build only"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

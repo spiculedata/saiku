@@ -99,7 +99,10 @@ public final class JdbcUrlPolicy {
      * lakehouse drivers an operator commonly drops into {@code saiku-home/plugins/}. Deliberately
      * absent: {@code calcite} / {@code avatica} — Saiku builds its own Calcite URLs internally for
      * Ossie and never accepts one from a datasource descriptor, because a Calcite {@code model=}
-     * can name an arbitrary schema-factory class or nest any other JDBC URL.
+     * can name an arbitrary schema-factory class or nest any other JDBC URL. Also absent, because
+     * their URLs can start a program, read a configuration file or use JNDI: {@code teradata},
+     * {@code ignite} and {@code informix-sqli} (saiku#2801); an operator who needs one sets
+     * {@link #ALLOWED_SCHEMES_PROPERTY}.
      */
     static final Set<String> BUILT_IN_SCHEMES = Set.of(
             // bundled
@@ -119,7 +122,6 @@ public final class JdbcUrlPolicy {
             "oracle",
             "db2",
             "as400",
-            "informix-sqli",
             "sybase",
             "firebirdsql",
             "sap",
@@ -144,7 +146,6 @@ public final class JdbcUrlPolicy {
             "clickhouse",
             "ch",
             "vertica",
-            "teradata",
             "netezza",
             "exa",
             "greenplum",
@@ -160,8 +161,7 @@ public final class JdbcUrlPolicy {
             "materialize",
             "firebolt",
             "elasticsearch",
-            "opensearch",
-            "ignite");
+            "opensearch");
 
     /**
      * Connection-property keys that are never legitimate in a datasource URL, in normalised form
@@ -188,6 +188,18 @@ public final class JdbcUrlPolicy {
             "parseinfocachefactory",
             "queryinfocachefactory",
             "accesstokencallbackclass",
+            // the same in pgjdbc, Connector/J, Redshift and Athena (saiku#2801)
+            "xmlfactoryfactory",
+            "logger",
+            "pluginname",
+            "awscredentialsproviderclass",
+            "credentialsprovider",
+            // JNDI and file writes of Db2, replication target of Derby (saiku#2801)
+            "clientrerouteserverlistjndiname",
+            "clientrerouteserverlistjndicontext",
+            "tracefile",
+            "tracedirectory",
+            "slavehost",
             // deserialisation of server-controlled bytes / local-file exfiltration (Connector/J, MariaDB)
             "autodeserialize",
             "allowloadlocalinfile",
@@ -892,6 +904,26 @@ public final class JdbcUrlPolicy {
                     checkUrl(v, depth + 1);
                 }
                 break;
+            case "catalog":
+                try {
+                    SaikuVirtualFileHandler.checkReference(v);
+                } catch (IllegalArgumentException e) {
+                    throw reject(e.getMessage());
+                }
+                break;
+            case "catalogcontent":
+                try {
+                    SchemaClassPolicy.check(v);
+                } catch (IllegalArgumentException e) {
+                    throw reject(e.getMessage());
+                }
+                break;
+            case "jdbcdrivers":
+                // Mondrian initialises each by name before the driver manager looks at it.
+                for (String driver : v.split(",")) {
+                    checkDriverClass(driver.trim());
+                }
+                break;
             case "datasource":
                 Matcher m = URL_SCHEME_PREFIX.matcher(v);
                 if (m.find()) {
@@ -903,6 +935,20 @@ public final class JdbcUrlPolicy {
                 break;
             default:
                 break;
+        }
+    }
+
+    /** A class that exists has to be a driver; a missing one fails later, with a clearer message. */
+    private static void checkDriverClass(String className) {
+        if (className.isEmpty()) {
+            return;
+        }
+        try {
+            if (!java.sql.Driver.class.isAssignableFrom(loadWithoutInitialising(className))) {
+                throw reject("Mondrian JdbcDrivers= names a class that is not a JDBC driver");
+            }
+        } catch (ClassNotFoundException | LinkageError e) {
+            LOG.debug("JDBC driver class is not available: {}", className);
         }
     }
 

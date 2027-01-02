@@ -79,7 +79,8 @@ public class SmtpMailSender implements MailSender {
             msg.setContent(mixed);
             Transport.send(msg);
         } catch (MessagingException e) {
-            throw new MailException("SMTP send to " + m.to() + " failed: " + e.getMessage(), e);
+            // The text goes to logs and answers, and a mail server often repeats the address (saiku#2802).
+            throw new MailException("SMTP send failed: " + withoutAddresses(e.getMessage()), e);
         }
     }
 
@@ -118,5 +119,9 @@ public class SmtpMailSender implements MailSender {
             return null;
         }
         return s.replace('\r', ' ').replace('\n', ' ').trim();
+    }
+
+    static String withoutAddresses(String text) {
+        return text == null ? "no details" : text.replaceAll("[^\\s<>@\"',;:]+@[^\\s<>@\"',;]+", "(address)");
     }
 }

@@ -431,4 +431,15 @@ public class InfoResourceTest {
         }
         return out;
     }
+
+    /** saiku#2794 */
+    @Test
+    public void theMcpDownloadIsNeverCached() {
+        System.setProperty("saiku.mcp.url", "https://saiku.example/rest/saiku/api/mcp");
+        try {
+            assertEquals("no-store", new InfoResource().getMcpDxt(null).getHeaderString("Cache-Control"));
+        } finally {
+            System.clearProperty("saiku.mcp.url");
+        }
+    }
 }

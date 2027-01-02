@@ -24,6 +24,23 @@ public final class AiAskApi {
 
     /** Wire shape for {@code POST /saiku/api/ai/ask} body. */
     public static class AskRequest {
+        /** See {@link #isCubePinned()}. */
+        private boolean cubePinned;
+
+        /**
+         * True if the answer may only come from {@link #getCube()}: an embed token is limited to one
+         * cube, and its guest writes the whole prompt. Set by the server; never read from JSON.
+         */
+        @com.fasterxml.jackson.annotation.JsonIgnore
+        public boolean isCubePinned() {
+            return cubePinned;
+        }
+
+        @com.fasterxml.jackson.annotation.JsonIgnore
+        public void setCubePinned(boolean cubePinned) {
+            this.cubePinned = cubePinned;
+        }
+
         private String question;
         private AiCubeRef cube;
         private List<NlAskMessageDto> history;

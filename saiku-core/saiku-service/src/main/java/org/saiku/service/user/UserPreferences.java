@@ -15,6 +15,12 @@
  */
 package org.saiku.service.user;
 
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import org.saiku.repository.AclEntry;
+import org.saiku.repository.RepositoryException;
+import org.saiku.service.datasource.IDatasourceManager;
+
 /**
  * Where a user's preferences live in the repository, and the rules for merging an update into them.
  *
@@ -41,40 +47,77 @@ public final class UserPreferences {
      * otherwise let one account's preferences escape its own home.
      */
     public static String pathFor(String username) {
-        return "/homes/" + sanitise(username) + "/.preferences.json";
+        return "/homes/" + encode(username) + "/.preferences.json";
     }
 
     /**
-     * Strip anything that could traverse or escape a single path segment. Everything outside a
-     * conservative allowlist becomes {@code _}, so two distinct usernames can never collapse onto
-     * one path by accident of encoding.
+     * The document to read for {@code username}, or null if there is none. Versions before saiku#2786
+     * mapped every unusual character to {@code _}; such a document is still found, unless its path is
+     * the home of the user who really has that name.
      */
-    static String sanitise(String username) {
+    public static String read(IDatasourceManager repository, String username) {
+        String data = readFile(repository, pathFor(username));
+        String earlier = earlierName(username);
+        if ((data != null && !data.isBlank()) || earlier.equals(encode(username)) || earlier.isEmpty()) {
+            return data;
+        }
+        AclEntry home = repository.getACL("/homes/" + earlier, "admin", List.of("ROLE_ADMIN"));
+        if (home != null && home.getOwner() != null) {
+            return data;
+        }
+        return readFile(repository, "/homes/" + earlier + "/.preferences.json");
+    }
+
+    private static String readFile(IDatasourceManager repository, String path) {
+        try {
+            return repository.getInternalFileData(path);
+        } catch (RepositoryException e) {
+            return null; // absent: every account before its first write
+        }
+    }
+
+    /**
+     * Percent-encodes everything outside a conservative allowlist, so the result is a single path
+     * segment and two usernames never share one. Dots are allowed because email logins need them, but
+     * not first or repeated: no segment may read as a parent reference.
+     */
+    static String encode(String username) {
         if (username == null || username.isBlank()) {
             throw new IllegalArgumentException("username is required to resolve preferences");
         }
+        if (username.chars().noneMatch(c -> isSafe((char) c) && c != '_' && c != '.')) {
+            throw new IllegalArgumentException("username has no usable characters");
+        }
+        StringBuilder out = new StringBuilder(username.length());
+        char previous = '.';
+        for (char c : username.toCharArray()) {
+            if (isSafe(c) && !(c == '.' && previous == '.')) {
+                out.append(c);
+            } else {
+                for (byte b : String.valueOf(c).getBytes(StandardCharsets.UTF_16BE)) {
+                    out.append(String.format("%%%02X", b));
+                }
+            }
+            previous = c;
+        }
+        return out.toString();
+    }
+
+    private static String earlierName(String username) {
         StringBuilder out = new StringBuilder(username.length());
         for (char c : username.toCharArray()) {
-            boolean safe = (c >= 'a' && c <= 'z')
-                    || (c >= 'A' && c <= 'Z')
-                    || (c >= '0' && c <= '9')
-                    || c == '-'
-                    || c == '_'
-                    || c == '.'
-                    || c == '@';
-            out.append(safe ? c : '_');
+            out.append(isSafe(c) ? c : '_');
         }
-        String s = out.toString();
-        // Dots are allowlisted because email logins need them, but that lets "../.." survive as
-        // ".._..": harmless here (the separators are already gone, so it cannot traverse) yet it
-        // hands a literal ".." to whatever repository backend is underneath. Collapse runs of dots
-        // and never lead with one, so no path segment can ever read as a parent reference.
-        s = s.replaceAll("\\.{2,}", ".").replaceAll("^\\.+", "");
-        // A name of only unsafe characters would otherwise become a run of underscores that a
-        // different all-unsafe name also maps to. Refuse rather than risk collapsing two users.
-        if (s.isEmpty() || s.chars().allMatch(c -> c == '_' || c == '.')) {
-            throw new IllegalArgumentException("username has no usable characters: " + username);
-        }
-        return s;
+        return out.toString().replaceAll("\\.{2,}", ".").replaceAll("^\\.+", "");
+    }
+
+    private static boolean isSafe(char c) {
+        return (c >= 'a' && c <= 'z')
+                || (c >= 'A' && c <= 'Z')
+                || (c >= '0' && c <= '9')
+                || c == '-'
+                || c == '_'
+                || c == '.'
+                || c == '@';
     }
 }

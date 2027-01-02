@@ -271,7 +271,7 @@ public class EmbedTokenResource {
                 (all && isAdmin(currentRoles())) ? tokenStore.listAll() : tokenStore.listByOwner(username);
         List<Map<String, Object>> out = new ArrayList<>();
         for (EmbedToken t : tokens) {
-            // Owner gets back the token id (they minted it). Never return the
+            // "token" is the id to revoke it with, not the token (saiku#2802). Never return the
             // owner role snapshot — internal data-scope state, not API data.
             // 10 entries — Map.of's max overload. New fields go through
             // Map.ofEntries below.
@@ -299,7 +299,7 @@ public class EmbedTokenResource {
     @Path("/tokens/{id}")
     @Produces(MediaType.APPLICATION_JSON)
     public Response revokeToken(@PathParam("id") String id) {
-        EmbedToken t = tokenStore.load(id);
+        EmbedToken t = tokenStore.find(id);
         if (t == null) {
             return Response.status(Response.Status.NOT_FOUND)
                     .entity(Map.of("status", "NOT_FOUND", "error", "Unknown embed token"))

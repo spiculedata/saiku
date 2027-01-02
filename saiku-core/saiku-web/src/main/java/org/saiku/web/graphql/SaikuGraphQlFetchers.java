@@ -23,9 +23,12 @@ import org.saiku.service.olap.ai.AiCubeRef;
 import org.saiku.service.olap.ai.AiCubeSummary;
 import org.saiku.service.olap.ai.AiDataKind;
 import org.saiku.service.olap.ai.AiPolicyGuard;
+import org.saiku.service.olap.ai.AiPolicyViolation;
 import org.saiku.service.olap.ai.AiQueryRequest;
 import org.saiku.service.olap.ai.AiSchema;
 import org.saiku.service.olap.ai.OlapAiCubeMetadataService;
+import org.saiku.service.olap.ai.audit.AiAuditEntry;
+import org.saiku.service.olap.ai.audit.AiAuditLog;
 import org.saiku.service.ossie.OssieDiscoverService;
 import org.saiku.service.ossie.OssieModelDto;
 import org.saiku.service.ossie.OssieRoleContext;
@@ -33,6 +36,7 @@ import org.saiku.service.ossie.ai.OssieAiQueryRequest;
 import org.saiku.web.rest.resources.AiOssieResource;
 import org.saiku.web.rest.resources.AiQueryResource;
 import org.saiku.web.rest.util.SessionRoles;
+import org.saiku.web.security.ratelimit.AiRequestPrincipal;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -62,6 +66,7 @@ public class SaikuGraphQlFetchers {
     private AiQueryResource aiQueryResource;
     private AiOssieResource aiOssieResource;
     private AiPolicyGuard aiPolicyGuard;
+    private AiAuditLog auditLog;
     private String serverVersion = "unknown";
 
     public SaikuGraphQlFetchers(ObjectMapper mapper) {
@@ -227,8 +232,58 @@ public class SaikuGraphQlFetchers {
     // Execution fetchers — delegate to the REST resources
     // ------------------------------------------------------------
 
-    public DataFetcher<Object> executeMdx() {
+    public void setAuditLog(AiAuditLog auditLog) {
+        this.auditLog = auditLog;
+    }
+
+    /** One audit entry per executed query, as {@code McpResource} writes for its tools (saiku#2795). */
+    private DataFetcher<Object> audited(String field, DataFetcher<Object> fetcher) {
         return env -> {
+            long start = System.nanoTime();
+            AiAuditEntry entry = new AiAuditEntry();
+            entry.outcome = AiAuditEntry.OUTCOME_SUCCESS;
+            entry.policyDecision = AiAuditEntry.DECISION_ALLOW;
+            try {
+                return fetcher.get(env);
+            } catch (AiPolicyViolation e) {
+                entry.outcome = AiAuditEntry.OUTCOME_DENIED;
+                entry.policyDecision = AiAuditEntry.DECISION_DENY;
+                entry.error = "policy:" + e.getRequired().displayName();
+                throw e;
+            } catch (Exception e) {
+                entry.outcome = AiAuditEntry.OUTCOME_ERROR;
+                entry.error = e.getClass().getSimpleName();
+                throw e;
+            } finally {
+                entry.endpoint = "/saiku/api/graphql";
+                entry.tool = field;
+                entry.latencyMs = (System.nanoTime() - start) / 1_000_000L;
+                record(entry, env.getArgument("input"));
+            }
+        };
+    }
+
+    private void record(AiAuditEntry entry, Object input) {
+        if (auditLog == null) {
+            return;
+        }
+        if (input instanceof Map<?, ?> query) {
+            if (query.get("cube") instanceof Map<?, ?> cube) {
+                entry.cube = cube.get("connectionName") + "/" + cube.get("catalog") + "/" + cube.get("schema") + "/"
+                        + cube.get("cubeName");
+            }
+            entry.model = query.get("model") instanceof String model ? model : null;
+        }
+        String user = AiRequestPrincipal.currentName();
+        entry.user = user == null ? "anonymous" : user;
+        if (aiPolicyGuard != null && aiPolicyGuard.current() != null) {
+            entry.policy = aiPolicyGuard.current().displayName();
+        }
+        auditLog.record(entry);
+    }
+
+    public DataFetcher<Object> executeMdx() {
+        return audited("executeMdx", env -> {
             if (aiQueryResource == null) {
                 throw new IllegalStateException("MDX execution surface is not configured");
             }
@@ -237,11 +292,11 @@ public class SaikuGraphQlFetchers {
             AiQueryRequest req = mapper.convertValue(input, AiQueryRequest.class);
             Response resp = aiQueryResource.executeAi(req, "records");
             return unwrap(resp);
-        };
+        });
     }
 
     public DataFetcher<Object> executeOssie() {
-        return env -> {
+        return audited("executeOssie", env -> {
             if (aiOssieResource == null) {
                 throw new IllegalStateException("Ossie execution surface is not configured");
             }
@@ -250,7 +305,7 @@ public class SaikuGraphQlFetchers {
             OssieAiQueryRequest req = mapper.convertValue(input, OssieAiQueryRequest.class);
             Response resp = aiOssieResource.executeAi(req, "records");
             return unwrap(resp);
-        };
+        });
     }
 
     // ------------------------------------------------------------
@@ -307,7 +362,7 @@ public class SaikuGraphQlFetchers {
      * generator declared.
      */
     DataFetcher<Object> executeCubeField(CubeTypeGenerator gen) {
-        return env -> {
+        return audited(gen.getQueryFieldName(), env -> {
             if (aiQueryResource == null) {
                 throw new IllegalStateException("MDX execution surface is not configured");
             }
@@ -358,7 +413,7 @@ public class SaikuGraphQlFetchers {
             Response resp = aiQueryResource.executeAi(req, "records");
             Object payload = unwrap(resp);
             return materialiseRows(payload, gen, canonicalMeasures, selectedRows, selectedColumns);
-        };
+        });
     }
 
     private static List<CubeTypeGenerator.AxisRef> resolveAxes(CubeTypeGenerator gen, List<String> enums) {

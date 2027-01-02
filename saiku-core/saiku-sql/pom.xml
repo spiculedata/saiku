@@ -6,7 +6,7 @@
     <parent>
         <groupId>org.saikuanalytics</groupId>
         <artifactId>saiku-core</artifactId>
-        <version>4.13.4</version>
+        <version>4.14.0</version>
     </parent>
 
     <artifactId>saiku-sql</artifactId>

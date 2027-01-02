@@ -60,6 +60,14 @@ public class AiExplainResource {
         this.aiCostBudget = b;
     }
 
+    /** The per-minute limit of the ask endpoints (saiku#2795); production injects their singleton. */
+    private org.saiku.web.security.ratelimit.AiRateLimiter askRateLimiter =
+            new org.saiku.web.security.ratelimit.AiRateLimiter();
+
+    public void setAskRateLimiter(org.saiku.web.security.ratelimit.AiRateLimiter askRateLimiter) {
+        this.askRateLimiter = askRateLimiter;
+    }
+
     @POST
     @Path("/explain")
     @Consumes(MediaType.APPLICATION_JSON)
@@ -69,6 +77,9 @@ public class AiExplainResource {
         // the turn later degrades to the deterministic narrative (the gate runs before we know
         // whether the LLM will be used) — a cheap pre-flight refusal beats a free ride.
         String principal = org.saiku.web.security.ratelimit.AiRequestPrincipal.currentName();
+        if (!askRateLimiter.tryAcquire(principal)) {
+            return error(429, "RATE_LIMITED", "Too many AI requests. Please retry shortly.");
+        }
         org.saiku.web.security.ratelimit.AiCostBudget.Denial budgetDenial = aiCostBudget.tryStartCall(principal);
         if (budgetDenial != org.saiku.web.security.ratelimit.AiCostBudget.Denial.ALLOWED) {
             return error(429, "RATE_LIMITED", aiCostBudget.clientReason(budgetDenial));
@@ -78,10 +89,12 @@ public class AiExplainResource {
         }
         try {
             CellExplainResult result = explainService.explain(request);
-            // saiku#2529: the narrative was a real provider turn. CellExplainResult carries no
-            // usage report, so this is the nominal unpriced charge when the LLM actually wrote it.
-            if (result.getNarrativeSource() == CellExplainResult.NarrativeSource.LLM) {
-                aiCostBudget.recordUsage(principal, 0L, 0L);
+            // saiku#2529: the narrative was a real provider turn, also if its text was not usable.
+            // Without a usage report this is the nominal charge.
+            if (result.getNarrativeSource() == CellExplainResult.NarrativeSource.LLM
+                    || result.getInputTokens() > 0
+                    || result.getOutputTokens() > 0) {
+                aiCostBudget.recordUsage(principal, result.getInputTokens(), result.getOutputTokens());
             }
             return Response.ok(result).type(MediaType.APPLICATION_JSON).build();
         } catch (CellExplainException e) {

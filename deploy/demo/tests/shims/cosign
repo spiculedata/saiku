@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Fake `cosign` for tests/run.sh: refuses when $FAKE/unsigned exists.
+set -u
+: "${FAKE:?FAKE must point at the fake docker state dir}"
+printf '%s\n' "cosign $*" >>"$FAKE/calls.log"
+if [[ -f "$FAKE/unsigned" ]]; then echo "no matching attestations" >&2; exit 1; fi

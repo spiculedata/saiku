@@ -59,8 +59,8 @@ jobs:
           mkdir -p records
           count=0
           total=0
-          ids=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=development&per_page=${WINDOW}" \
-            --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")] | .[].id')
+          ids=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?branch=development&event=push&per_page=${WINDOW}" \
+            --jq '[.workflow_runs[] | select(.head_repository.full_name == env.GITHUB_REPOSITORY) | select(.conclusion == "success" or .conclusion == "failure")] | .[].id')
           for id in $ids; do
             total=$((total + 1))
             if gh run download "$id" -p 'flake-records-*' -D "records/ci-$id" >/dev/null 2>&1; then

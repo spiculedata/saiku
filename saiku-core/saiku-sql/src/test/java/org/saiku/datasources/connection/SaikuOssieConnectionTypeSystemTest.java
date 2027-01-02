@@ -4,7 +4,7 @@
  */
 package org.saiku.datasources.connection;
 
-import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.assertEquals;
 
 import bi.saiku.ossie.sql.internal.OssieSchemaFactory;
 import java.nio.file.Files;
@@ -33,9 +33,8 @@ public class SaikuOssieConnectionTypeSystemTest {
     public void currentDocumentGetsTheOssieTypeSystem() throws Exception {
         yaml = Files.createTempFile("ossie-current-", ".yaml");
         Files.writeString(yaml, OssieDocumentFixtures.CURRENT);
-        String url = SaikuOssieConnection.buildCalciteConnectString(yaml, "Cur", "jdbc:h2:mem:x", "sa", "");
-        assertTrue(url, url.startsWith("jdbc:calcite:model="));
-        assertTrue(url, url.endsWith(";caseSensitive=false" + TYPE_SYSTEM));
+        String url = SaikuOssieConnection.connectString(yaml);
+        assertEquals("jdbc:calcite:caseSensitive=false" + TYPE_SYSTEM, url);
     }
 
     @Test
@@ -46,8 +45,8 @@ public class SaikuOssieConnectionTypeSystemTest {
         for (String version : new String[] {"0.1.0", "0.1.1", "0.2.0.dev0"}) {
             yaml = Files.createTempFile("ossie-legacy-", ".yaml");
             Files.writeString(yaml, OssieDocumentFixtures.legacy(version));
-            String url = SaikuOssieConnection.buildCalciteConnectString(yaml, "Leg", "jdbc:h2:mem:x", "sa", "");
-            assertTrue(version + ": " + url, url.endsWith(";caseSensitive=false" + expectedSuffix(version)));
+            String url = SaikuOssieConnection.connectString(yaml);
+            assertEquals(version, "jdbc:calcite:caseSensitive=false" + expectedSuffix(version), url);
             Files.deleteIfExists(yaml);
         }
     }

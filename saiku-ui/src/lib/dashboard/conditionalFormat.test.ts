@@ -319,3 +319,34 @@ describe('cellFormatToStyle', () => {
 		expect(s).not.toContain('--saiku-app-accent');
 	});
 });
+
+describe('colours from a saved dashboard (saiku#2788)', () => {
+	const bad = 'red;position:fixed;inset:0;background:#fff url(https://host/x.png)';
+
+	test('a value that is not a colour is replaced by the default', () => {
+		const rule = {
+			column: 'c',
+			type: 'bar',
+			thresholdMode: 'absolute',
+			colors: { low: bad, high: 'url(x)' },
+			barColor: bad
+		} as ConditionalFormatRule;
+		expect(bandColor('low', rule)).toBe(bandColor('low', { ...rule, colors: undefined }));
+		expect(bandColor('high', rule)).toBe(bandColor('high', { ...rule, colors: undefined }));
+		expect(evaluateCell(rule, 1, [1, 2]).barColor).toContain('--saiku-app-accent');
+	});
+
+	test('the style string never holds anything but colours', () => {
+		const style = cellFormatToStyle({
+			color: bad,
+			backgroundColor: bad,
+			barColor: bad,
+			barWidthPct: 5
+		});
+		expect(style).not.toContain('position');
+		expect(style).not.toContain('url(');
+		expect(cellFormatToStyle({ color: 'tomato', backgroundColor: '#abcdef' })).toBe(
+			'color: tomato; background-color: #abcdef'
+		);
+	});
+});

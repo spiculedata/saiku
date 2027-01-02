@@ -60,7 +60,12 @@ for (const [name, yaml, expectedStaging] of [['ci.yml', ciYml, 2], ['docker.yml'
   const handoffs = (yaml.match(/BUILD_TOKEN:\s*\$\{\{\s*secrets\.GH_PACKAGES_TOKEN/g) ?? []).length;
   assert.ok(handoffs === (name === 'ci.yml' ? 2 : 0), `${name}: ${name === 'ci.yml' ? 'exactly the two external acceptance-spec BUILD_TOKEN handoffs may remain' : 'no BUILD_TOKEN handoff may remain'} (found ${handoffs})`);
   assert.ok((yaml.match(/- name: Stage GitHub Packages artifacts/g) ?? []).length >= 1, `${name}: carries a 'Stage GitHub Packages artifacts' step (saiku#2492)`);
-  assert.ok(/run: \.?\/?scripts\/stage-packages-artifacts\.sh/.test(yaml), `${name}: the staging step runs scripts/stage-packages-artifacts.sh`);
+  // saiku#2805: the script that sees the credential comes from the base commit, never from the pull request.
+  for (const block of stagingBlocks) {
+    assert.ok(/SCRIPTS_REF: \$\{\{ github\.event\.pull_request\.base\.sha \|\|/.test(block), `${name}: the staging script comes from the base commit`);
+    assert.ok(/git archive "\$SCRIPTS_REF" scripts\/stage-packages-artifacts\.sh/.test(block) && /bash "\$RUNNER_TEMP\/staging\/scripts\/stage-packages-artifacts\.sh"/.test(block), `${name}: the staging step runs that copy of the script`);
+    assert.ok(!/(?:run:|bash|sh)\s+\.?\/?scripts\/stage-packages-artifacts\.sh/.test(block), `${name}: the staging step never runs the script of the checkout`);
+  }
 }
 
 // C2: the staging script never runs lifecycle goals over the checkout, and

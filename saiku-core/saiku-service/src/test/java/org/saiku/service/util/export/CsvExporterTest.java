@@ -108,4 +108,14 @@ public class CsvExporterTest {
         assertEquals("Beer", CsvExporter.escapeCsvCell("Beer"));
         assertEquals(null, CsvExporter.escapeCsvCell(null));
     }
+
+    /** saiku#2789 */
+    @Test
+    public void aFormulaBehindLeadingBlanksIsNeutralised() {
+        assertEquals("' =1+1", CsvExporter.neutralizeCsvFormula(" =1+1"));
+        assertEquals("'\u00a0\n@SUM(1)", CsvExporter.neutralizeCsvFormula("\u00a0\n@SUM(1)"));
+        assertEquals(" -5", CsvExporter.neutralizeCsvFormula(" -5"));
+        assertEquals("  Beer", CsvExporter.neutralizeCsvFormula("  Beer"));
+        assertEquals("-1.5E-7", CsvExporter.neutralizeCsvFormula("-1.5E-7"));
+    }
 }

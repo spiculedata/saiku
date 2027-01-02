@@ -23,8 +23,8 @@ import java.util.regex.Pattern;
 import org.junit.Test;
 
 /**
- * saiku#1908 — guards the three public demo pages that ship in the WAR
- * ({@code /embed-demo/}, {@code /aqvira-demo/}, {@code /ui/showcase/}):
+ * saiku#1908 — guards the public demo pages that ship in the WAR
+ * ({@code /embed-demo/}, {@code /aqvira-demo/}, {@code /ui/showcase/}), and the stand-alone copy of the last one:
  *
  * <ul>
  *   <li>the default admin/admin login is gated on the server reporting demo mode
@@ -47,6 +47,7 @@ public class DemoPagesHardeningTest {
         "saiku-webapp/src/main/webapp/embed-demo/index.html",
         "saiku-webapp/src/main/webapp/aqvira-demo/index.html",
         "saiku-ui/static/showcase/index.html",
+        "saiku-showcase/index.html",
     };
 
     private static final Pattern INLINE_SCRIPT = Pattern.compile("<script>(.*?)</script>", Pattern.DOTALL);

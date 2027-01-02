@@ -16,6 +16,7 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -107,10 +108,13 @@ public class McpOutboundAdminResource {
         }
         List<Map<String, Object>> tools = new ArrayList<>();
         for (McpOutboundClient.RemoteTool t : result.tools()) {
+            String approved = server.get().approvedTools().get(t.name());
             tools.add(Map.of(
                     "name", t.name(),
                     "description", t.description(),
-                    "enabled", server.get().isToolEnabled(t.name())));
+                    "enabled", server.get().isToolEnabled(t.name()),
+                    "hash", t.hash(),
+                    "changed", approved != null && !approved.equals(t.hash())));
         }
         return Response.ok(Map.of("tools", tools))
                 .type(MediaType.APPLICATION_JSON)
@@ -170,11 +174,28 @@ public class McpOutboundAdminResource {
 
         Set<String> enabledTools = body.enabledTools == null ? Set.of() : new LinkedHashSet<>(body.enabledTools);
         boolean preTrusted = body.preTrusted;
+        // saiku#2796: an earlier approval stays, unless the admin sends the hash of a text they have seen
+        // or the tools are now those of another address.
+        Map<String, String> approved = new HashMap<>();
+        if (existing.isPresent() && existing.get().url().equals(body.url)) {
+            approved.putAll(existing.get().approvedTools());
+        }
+        if (body.approvedTools != null) {
+            approved.putAll(body.approvedTools);
+        }
 
         McpOutboundServer server;
         try {
             server = new McpOutboundServer(
-                    id, body.name, body.url, authHeaderName, authHeaderValue, enabledTools, preTrusted, id + ".json");
+                    id,
+                    body.name,
+                    body.url,
+                    authHeaderName,
+                    authHeaderValue,
+                    enabledTools,
+                    preTrusted,
+                    approved,
+                    id + ".json");
             registry.save(server);
             if (catalog != null) {
                 catalog.forceRefresh();
@@ -250,6 +271,7 @@ public class McpOutboundAdminResource {
         d.authHeaderName = s.hasAuthHeader() ? s.authHeaderName() : null;
         d.enabledTools = new ArrayList<>(s.enabledTools());
         d.preTrusted = s.preTrusted();
+        d.approvedTools = s.approvedTools();
         return d;
     }
 
@@ -271,5 +293,10 @@ public class McpOutboundAdminResource {
          * to false — confirmation is the default posture for every tool the MODEL picks.
          */
         public boolean preTrusted;
+        /**
+         * Tool name to the {@code hash} that {@code GET /{id}/tools} gave for it (saiku#2796). Send it to
+         * approve the description and schema you have read.
+         */
+        public Map<String, String> approvedTools;
     }
 }

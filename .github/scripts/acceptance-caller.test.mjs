@@ -104,9 +104,12 @@ test('the Saiku specific settings: REST paths, loopback launcher, Maven token, f
     assert.match(block, /ACCEPTANCE_PASSWORD: admin$/m);
     const build = blockInput(block, 'build-command');
     assert.match(build, /mvn -B -ntp -pl saiku-launcher -am -Dmaven\.test\.skip=true package/);
-    for (const server of ['github-mondrian-saiku', 'github-olap4j', 'github-olap4j-xmlaserver', 'github-saiku-query', 'github-ossie']) {
-      assert.ok(build.includes(`<id>${server}</id>`), `${id}: settings.xml server ${server}`);
-    }
+    // saiku#2805: the base branch's staging script uses the token, the build does not see it
+    const staged = build.indexOf('stage-packages-artifacts.sh" "$PWD"');
+    const dropped = build.indexOf('exec env -u BUILD_TOKEN');
+    assert.ok(staged > 0 && staged < dropped && dropped < build.indexOf('mvn '), `${id}: stage, drop the token, build`);
+    assert.match(build, /git archive \$\{\{ github\.event\.pull_request\.base\.sha \}\} scripts\/stage-packages-artifacts\.sh/);
+    assert.doesNotMatch(build, /settings\.xml|<password>/, `${id}: no settings file with the token`);
     const start = blockInput(block, 'start-command');
     assert.match(start, /SAIKU_DEMO=true/);
     assert.match(start, /--host 127\.0\.0\.1 --port 18080/, 'loopback only');

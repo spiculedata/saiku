@@ -1,0 +1,27 @@
+{
+  "issue": 2772,
+  "title": "A member reference in key form is checked like one in name form",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "an AI request that names a member of a PII level, in name or key form, under any declared level",
+      "then": "the request is refused"
+    },
+    {
+      "id": "C2",
+      "given": "a member in key form of another hierarchy or level than the declared one",
+      "then": "the request is refused"
+    },
+    {
+      "id": "C3",
+      "given": "a member in key form at the declared level",
+      "then": "the request still works"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

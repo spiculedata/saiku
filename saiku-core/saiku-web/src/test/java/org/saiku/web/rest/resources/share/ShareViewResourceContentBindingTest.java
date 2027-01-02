@@ -262,6 +262,37 @@ public class ShareViewResourceContentBindingTest {
         assertEquals(ContentBinding.sha256Hex(ORIGINAL), store.load(t.token).contentSha256);
     }
 
+    /** saiku#2783: nobody knows who wrote the file after the link was made. */
+    @Test
+    public void legacy_unbound_token_does_not_bind_to_a_file_written_since() {
+        ShareToken t = store.create(PATH, "alice", List.of("ROLE_USER"), 3600_000L, null, null);
+        pinGuest(t);
+        ds.fileContent = TAMPERED;
+        ds.written.put(PATH, t.createdAt + 1);
+
+        assertEquals(409, resource.tileQuery("t1").getStatus());
+        assertEquals(null, store.load(t.token).contentSha256);
+        assertEquals(null, ai.lastSavedRequest);
+
+        // The owner's own save binds it.
+        store.onContentSaved(PATH, ContentBinding.sha256Hex(TAMPERED), "alice");
+        assertEquals(200, resource.tileQuery("t1").getStatus());
+    }
+
+    /** saiku#2783: the text that was compared with the hash is the text that runs. */
+    @Test
+    public void a_save_between_the_check_and_the_run_has_no_effect() {
+        ShareToken t = mint(ORIGINAL);
+        pinGuest(t);
+        ds.files.put(PATH, ORIGINAL);
+        ds.changedAfterFirstRead.put(PATH, ORIGINAL.replace("p.saiku", "PRIVATE.saiku"));
+
+        Response r = resource.tileQuery("t1");
+
+        assertEquals(200, r.getStatus());
+        assertEquals("/homes/alice/p.saiku", ai.lastSavedRequest.getPath());
+    }
+
     /** A poisoned record refuses even before the content is looked at. */
     @Test
     public void dashboard_read_of_poisoned_record_is_refused() {
@@ -298,9 +329,28 @@ public class ShareViewResourceContentBindingTest {
         String fileContent = ORIGINAL;
         Map<String, String> files = new HashMap<>();
 
+        /** When each file was written; 1 for every file that is not listed. */
+        Map<String, Long> written = new HashMap<>();
+        /** What a second and later read of a path gives: another user's save between two reads. */
+        Map<String, String> changedAfterFirstRead = new HashMap<>();
+
+        @Override
+        public List<org.saiku.repository.IRepositoryObject> getFiles(
+                List<String> type, String username, List<String> roles, String path) {
+            return List.of(new org.saiku.repository.RepositoryFileObject(
+                    path, path, "", path, List.of(), username, written.getOrDefault(path, 1L)));
+        }
+
         @Override
         public String getFileData(String path, String username, List<String> roles) {
-            return files.getOrDefault(path, files.getOrDefault("/" + path, fileContent));
+            String content = files.getOrDefault(path, files.getOrDefault("/" + path, fileContent));
+            String key = files.containsKey(path) ? path : "/" + path;
+            if (changedAfterFirstRead.containsKey(path)) {
+                files.put(path, changedAfterFirstRead.remove(path));
+            } else if (changedAfterFirstRead.containsKey(key)) {
+                files.put(key, changedAfterFirstRead.remove(key));
+            }
+            return content;
         }
     }
 

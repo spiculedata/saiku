@@ -7,7 +7,7 @@
 # Required: DD_API_KEY. Optional: DD_SITE (defaults to US1).
 services:
   datadog-agent:
-    image: gcr.io/datadoghq/agent:7
+    image: gcr.io/datadoghq/agent:7@sha256:209c46fefbac4d297df8aebeb35ffe81a45a98e83a19a822d6f78b583dace2be
     container_name: saiku-dd-agent
     environment:
       DD_API_KEY: ${DD_API_KEY:?DD_API_KEY must be set}
@@ -26,7 +26,7 @@ services:
       - "127.0.0.1:4317:4317"
 
   saiku:
-    image: ghcr.io/spiculedata/saiku:latest
+    image: ghcr.io/spiculedata/saiku:4.14.0
     container_name: saiku
     depends_on:
       - datadog-agent
@@ -39,7 +39,7 @@ services:
       # parentbased_traceidratio for production.
       OTEL_TRACES_SAMPLER: "parentbased_always_on"
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     volumes:
       - saiku-home:/app/saiku-home
 

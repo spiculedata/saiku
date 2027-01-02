@@ -67,7 +67,7 @@ public class EmailResourceTest {
     }
 
     /** Counts sends; always "succeeds" so the resource's happy path is exercised. */
-    private static final class CountingSender implements MailSender {
+    private static class CountingSender implements MailSender {
         final AtomicInteger sendCount = new AtomicInteger();
 
         @Override
@@ -229,6 +229,35 @@ public class EmailResourceTest {
 
         Response resp = r.sendSelf(validBody());
         assertEquals(401, resp.getStatus());
+        assertEquals(0, sender.sendCount.get());
+    }
+
+    /** saiku#2802: every user can send to the operator, so the mail says who did and holds no links. */
+    @Test
+    public void aMailToTheOperatorNamesItsSenderAndHasNoLinks() {
+        login("eve<b>");
+        java.util.List<MailMessage> sent = new java.util.ArrayList<>();
+        EmailResource r = resource(new CountingSender() {
+            @Override
+            public void send(MailMessage message) {
+                sent.add(message);
+            }
+        });
+        EmailSelfRequest body = validBody();
+        body.setSummaryHtml("<p>Sign in <a href=\"https://evil.example\">here</a></p>");
+        assertEquals(200, r.sendSelf(body).getStatus());
+        String html = sent.get(0).htmlBody();
+        assertTrue(html, html.contains("by user eve&lt;b&gt;."));
+        assertFalse(html, html.contains("evil.example"));
+    }
+
+    @Test
+    public void anAttachmentThatIsNotAPdfIsRefused() {
+        login("alice");
+        CountingSender sender = new CountingSender();
+        EmailSelfRequest body = validBody();
+        body.setPdfBase64(Base64.getEncoder().encodeToString("MZ program".getBytes()));
+        assertEquals(400, resource(sender).sendSelf(body).getStatus());
         assertEquals(0, sender.sendCount.get());
     }
 }

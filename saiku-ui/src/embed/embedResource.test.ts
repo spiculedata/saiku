@@ -114,3 +114,12 @@ describe('coerceGridInt', () => {
 		expect(coerceGridInt(10 ** 9, 1, 1)).toBe(MAX_GRID_SPAN);
 	});
 });
+
+describe('safeEmbedImageSrc — backslash (saiku#2787)', () => {
+	test.each(['/\\evil.example/l.png', '\\\\evil.example/l.png', '/\\/evil.example/l.png'])(
+		'refuses %s, which a browser reads as //host',
+		(ref) => {
+			expect(safeEmbedImageSrc(ref)).toBeNull();
+		}
+	);
+});

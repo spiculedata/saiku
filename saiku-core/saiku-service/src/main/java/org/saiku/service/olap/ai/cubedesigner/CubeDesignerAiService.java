@@ -536,7 +536,10 @@ public class CubeDesignerAiService {
 
     private HttpResponse<String> send(HttpRequest req) throws IOException {
         try {
-            return http.send(req, HttpResponse.BodyHandlers.ofString());
+            return http.send(
+                    req,
+                    org.saiku.service.util.LimitedBody.string(
+                            org.saiku.service.util.LimitedBody.LLM_MAX_BYTES, timeout));
         } catch (java.net.http.HttpTimeoutException e) {
             throw new IOException("AI provider request timed out", e);
         } catch (InterruptedException e) {

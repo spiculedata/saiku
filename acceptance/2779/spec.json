@@ -1,0 +1,22 @@
+{
+  "issue": 2779,
+  "title": "The warehouse password of an Ossie connection is not written to a file",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "an Ossie connection that is opened",
+      "then": "no file in the temp directory has its password"
+    },
+    {
+      "id": "C2",
+      "given": "repeated schema and value requests",
+      "then": "they share one connection"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

@@ -1,5 +1,5 @@
 import * as csstree from 'css-tree';
-import { normalizeUrlLike } from './urlNormalise';
+import { isLocalRef, normalizeUrlLike } from './urlNormalise';
 
 /**
  * Scoped + fail-closed custom-CSS sanitiser for the App Builder.
@@ -31,6 +31,10 @@ import { normalizeUrlLike } from './urlNormalise';
 /** Declaration properties that are removed outright regardless of value. */
 const FORBIDDEN_DECL = /^(behavior|-moz-binding)$/i;
 
+/** What `position` may be. `fixed` would leave the app's own area. */
+const ALLOWED_POSITION =
+	/^(static|relative|absolute|sticky|-webkit-sticky|inherit|initial|unset|revert)$/;
+
 /** At-rules removed outright (name compared case-insensitively). */
 const FORBIDDEN_ATRULES = ['import', 'font-face', 'charset', 'namespace', 'page'];
 
@@ -48,7 +52,7 @@ const IMAGE_STRING_FUNCTIONS = /(^|[^-\w])(-webkit-)?(image-set|image|src)\s*\(/
  *  protocol-relative `//host` reference. Deliberately narrower than
  *  {@link urlIsAllowed}: this is applied to arbitrary custom-property text, so
  *  it must not fire on ordinary label copy such as `"Revenue: total"`. */
-const REMOTE_STRING_REF = /^(?:[a-z][a-z0-9+.-]*:)?\/\//i;
+const REMOTE_STRING_REF = /^(?:[a-z][a-z0-9+.-]*:)?[\\/]{2}/i;
 
 /** `data:` payloads that are safe in an image/resource position. Mirrors
  *  `echartsOption`'s `ALLOWED_DATA_IMAGE`: raster formats only — SVG is
@@ -84,7 +88,8 @@ function decodeCssEscapes(input: string): string {
 function valueIsHostile(prop: string, value: string): boolean {
 	const v = value.toLowerCase();
 	if (/expression\s*\(/.test(v)) return true;
-	if (prop.toLowerCase() === 'position' && /\bfixed\b/.test(v)) return true;
+	// An allowlist: `var(--p)` can hold `fixed` (saiku#2788).
+	if (prop.toLowerCase() === 'position' && !ALLOWED_POSITION.test(v.trim())) return true;
 	return false;
 }
 
@@ -121,9 +126,7 @@ function urlIsAllowed(raw: string): boolean {
 	u = normalizeUrlLike(u);
 	if (u === '') return true;
 	if (/^data:/i.test(u)) return ALLOWED_DATA_IMAGE.test(u);
-	if (u.startsWith('//')) return false;
-	if (/^[a-z][a-z0-9+.-]*:/i.test(u)) return false;
-	return true;
+	return isLocalRef(u);
 }
 
 /**
@@ -233,7 +236,7 @@ function customPropertyStringIsHostile(property: string, value: string): boolean
 /** True when a string is a remote resource reference (`https://host`, `//host`)
  *  or a `data:` payload that is not a raster image. */
 function isRemoteStringRef(raw: string): boolean {
-	const s = raw.trim();
+	const s = normalizeUrlLike(raw);
 	if (s === '') return false;
 	if (REMOTE_STRING_REF.test(s)) return true;
 	if (/^data:/i.test(s)) return !ALLOWED_DATA_IMAGE.test(s);

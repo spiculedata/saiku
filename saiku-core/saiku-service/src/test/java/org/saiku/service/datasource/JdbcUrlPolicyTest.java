@@ -203,6 +203,7 @@ public class JdbcUrlPolicyTest {
         // MySQL address=(...)(...) form — the denied key is in a second parenthesised group.
         assertRejected("jdbc:mysql://address=(host=h)(socketFactory=com.evil.Factory)/db", "socketfactory");
         // Teradata comma-separated params.
+        System.setProperty(JdbcUrlPolicy.ALLOWED_SCHEMES_PROPERTY, "teradata"); // not built in since saiku#2801
         assertRejected("jdbc:teradata://h/DATABASE=x,LOGMECH=LDAP,socketFactory=com.evil.Factory", "socketfactory");
         // Second occurrence after a benign first key in the same ?query token (comma-joined).
         assertRejected("jdbc:postgresql://h/db?ApplicationName=ok,socketFactory=com.evil.Factory", "socketfactory");
@@ -499,5 +500,35 @@ public class JdbcUrlPolicyTest {
                     "rejection reason should mention '" + expectedReasonFragment + "', was: " + msg,
                     msg.toLowerCase().contains(expectedReasonFragment.toLowerCase()));
         }
+    }
+
+    /* ------------------------------------------------------------------ saiku#2801 */
+
+    @Test
+    public void refusesMoreSettingsThatNameAClassOrAFile() {
+        assertRejected("jdbc:mysql://h/db?logger=com.evil.Log", "logger");
+        assertRejected("jdbc:postgresql://h/db?xmlFactoryFactory=com.evil.F", "xmlfactoryfactory");
+        assertRejected("jdbc:redshift://h/db?plugin_name=com.evil.P", "plugin");
+        assertRejected("jdbc:db2://h:50000/db:clientRerouteServerListJNDIName=ldap://evil/x;", "jndi");
+    }
+
+    @Test
+    public void driversThatCanStartAProgramNeedTheOperator() {
+        for (String url : java.util.List.of(
+                "jdbc:teradata://h/DATABASE=x", "jdbc:ignite:cfg://file:///tmp/x.xml", "jdbc:informix-sqli://h:1/db")) {
+            System.clearProperty(JdbcUrlPolicy.ALLOWED_SCHEMES_PROPERTY);
+            assertRejected(url, "scheme");
+            System.setProperty(JdbcUrlPolicy.ALLOWED_SCHEMES_PROPERTY, "teradata,ignite,informix-sqli");
+            JdbcUrlPolicy.validate(url);
+        }
+    }
+
+    @Test
+    public void jdbcDriversHaveToBeDrivers() {
+        JdbcUrlPolicy.validate("jdbc:mondrian:Jdbc=jdbc:h2:mem:x;JdbcDrivers=org.h2.Driver;Catalog=mondrian://S");
+        JdbcUrlPolicy.validate("jdbc:mondrian:Jdbc=jdbc:h2:mem:x;JdbcDrivers=com.acme.Missing;Catalog=mondrian://S");
+        assertRejected(
+                "jdbc:mondrian:Jdbc=jdbc:h2:mem:x;JdbcDrivers=org.h2.Driver,java.lang.String;Catalog=mondrian://S",
+                "not a JDBC driver");
     }
 }

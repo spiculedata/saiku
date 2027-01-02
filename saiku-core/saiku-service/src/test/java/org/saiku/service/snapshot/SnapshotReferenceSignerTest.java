@@ -363,4 +363,15 @@ public class SnapshotReferenceSignerTest {
         mac.init(new javax.crypto.spec.SecretKeySpec(installKey, "HmacSHA256"));
         return mac.doFinal("saiku:snapshot-ref:v1".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
     }
+
+    @Test
+    public void aMemberCannotAddAnotherFilter() {
+        SnapshotReference ref = new SnapshotReference(
+                "alice",
+                "shared/exec.saikudash",
+                "T",
+                List.of(new SnapshotPanel("p", "a/b/c/d", "m", Map.of("Store", List.of("USA;Year=1997")))),
+                FUTURE);
+        assertThrows(SnapshotReferenceException.class, () -> signer.sign(ref));
+    }
 }

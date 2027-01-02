@@ -1,0 +1,27 @@
+{
+  "issue": 2782,
+  "title": "A session does not outlive its password",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a session from before a password change",
+      "then": "it is refused after the restart"
+    },
+    {
+      "id": "C2",
+      "given": "demo mode is turned off",
+      "then": "the stored sessions are removed"
+    },
+    {
+      "id": "C3",
+      "given": "a session that is always in use",
+      "then": "it ends at a maximum age"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

@@ -10,6 +10,21 @@ export default defineConfig({
 			preprocess: vitePreprocess(),
 			adapter: adapter(),
 			paths: { base: '/enigma' },
+			csp: {
+				directives: {
+					'default-src': ['self'],
+					'script-src': ['self'],
+					// Svelte and the chart libraries set style attributes.
+					'style-src': ['self', 'unsafe-inline', 'https://fonts.googleapis.com'],
+					'font-src': ['self', 'https://fonts.gstatic.com'],
+					'img-src': ['self', 'data:', 'blob:'],
+					'connect-src': ['self'],
+					'object-src': ['none'],
+					'base-uri': ['self'],
+					'form-action': ['self'],
+					'frame-ancestors': ['self']
+				}
+			},
 			// SvelteKit 3 dropped the built-in `$lib`; keep the existing imports working
 			// the same way saiku-ui does (kit.config.js).
 			alias: { $lib: 'src/lib' }

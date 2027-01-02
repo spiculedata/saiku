@@ -57,7 +57,9 @@ assert.equal(
 // C2 — every ecosystem in .github/dependabot.yml waits out a cooldown of at least 3 days.
 const dependabot = readFileSync(join(root, '.github', 'dependabot.yml'), 'utf8');
 const blocks = dependabot.split(/^\s*-\s+package-ecosystem:/m).slice(1);
-assert.equal(blocks.length, 4, 'dependabot.yml covers four ecosystems (maven, github-actions, docker, npm)');
+const ecosystems = new Set(blocks.map((block) => block.split('\n')[0].trim()));
+assert.deepEqual([...ecosystems].sort(), ['docker', 'github-actions', 'maven', 'npm'], 'dependabot.yml covers four ecosystems');
+assert.ok(blocks.length >= 4);
 for (const block of blocks) {
   const ecosystem = block.split('\n')[0].trim();
   const match = /cooldown:\s*\n\s+default-days:\s*(\d+)/.exec(block);

@@ -126,6 +126,39 @@ public class AiOssieResourcePolicyTest {
         }
     }
 
+    private static OssieAiQueryRequest withoutValues() {
+        OssieAiQueryRequest req = query();
+        OssieAiQueryRequest.FieldRef row = new OssieAiQueryRequest.FieldRef();
+        row.setDataset("flight");
+        row.setField("tail_num");
+        req.setRows(java.util.List.of(row));
+        return req;
+    }
+
+    /** saiku#2775: without values a query returns rows as they are, like /row-detail. */
+    @Test
+    public void query_without_values_is_raw_rows() {
+        for (String endpoint : java.util.List.of("query", "async")) {
+            AiOssieResource r = resourceWith(AiPolicy.AGGREGATED);
+            AiPolicyViolation v = org.junit.Assert.assertThrows(endpoint, AiPolicyViolation.class, () -> {
+                if (endpoint.equals("query")) r.executeAi(withoutValues(), "records");
+                else r.executeAsync(withoutValues());
+            });
+            assertEquals(endpoint, AiDataKind.RAW_ROW_DATA, v.getKind());
+        }
+    }
+
+    /** saiku#2775: and it gets the limit of /row-detail. */
+    @Test
+    public void query_without_values_is_limited() {
+        for (Integer asked : new Integer[] {null, 0, 5_000_000, 7}) {
+            OssieAiQueryRequest req = withoutValues();
+            req.setLimit(asked);
+            resourceWith(AiPolicy.FULL).executeAi(req, "records");
+            assertEquals(Integer.valueOf(asked != null && asked == 7 ? 7 : 10_000), req.getLimit());
+        }
+    }
+
     /* --------------------------- passes the guard cases ---------------------------- */
 
     @Test

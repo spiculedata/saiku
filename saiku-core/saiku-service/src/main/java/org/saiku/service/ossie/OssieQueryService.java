@@ -20,6 +20,7 @@ import org.saiku.olap.dto.resultset.DataCell;
 import org.saiku.olap.dto.resultset.MemberCell;
 import org.saiku.olap.query2.OssieQueryModel;
 import org.saiku.olap.query2.ThinQuery;
+import org.saiku.olap.util.QueryGuardrails;
 import org.saiku.service.olap.OlapDiscoverService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -72,7 +73,7 @@ public class OssieQueryService {
      * module, not the other way round. An absent, unauthenticated, or anonymous principal yields an
      * empty set (fail-closed: no role is ever granted to an unauthenticated caller).
      */
-    private static Set<String> getSpringRoles() {
+    static Set<String> getSpringRoles() {
         Authentication auth = SecurityContextHolder.getContext() == null
                 ? null
                 : SecurityContextHolder.getContext().getAuthentication();
@@ -151,6 +152,11 @@ public class OssieQueryService {
         OssieModelDto semantic = discoverService.getModel(connectionName);
         String sql = translator.translate(
                 model, semantic, getSpringRoles(), warehouseJdbcUrl(connectionName), columnTypes(connectionName));
+        int requested = model.getLimit() == null ? 0 : model.getLimit();
+        int maxRows = QueryGuardrails.clampMaxRows(requested);
+        if (requested <= 0) {
+            sql += " LIMIT " + maxRows;
+        }
         log.info("Ossie execute (query='{}', connection='{}'): {}", tq.getName(), connectionName, sql);
 
         long startMs = System.currentTimeMillis();
@@ -163,11 +169,14 @@ public class OssieQueryService {
             throw new IllegalStateException(
                     "Connection '" + connectionName + "' is not initialised — check safemode / disabled flags");
         }
-        try (Statement stmt = calcite.createStatement();
-                ResultSet rs = stmt.executeQuery(sql)) {
-            CellDataSet result = toCellDataSet(rs, model);
-            result.setRuntime((int) (System.currentTimeMillis() - startMs));
-            return result;
+        try (Statement stmt = calcite.createStatement()) {
+            stmt.setMaxRows(maxRows);
+            QueryGuardrails.applyQueryTimeout(stmt);
+            try (ResultSet rs = stmt.executeQuery(sql)) {
+                CellDataSet result = toCellDataSet(rs, model);
+                result.setRuntime((int) (System.currentTimeMillis() - startMs));
+                return result;
+            }
         }
     }
 

@@ -1,0 +1,42 @@
+{
+  "issue": 2795,
+  "title": "Limits for the AI and MCP endpoints",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "an MCP tools/call with a tool name of 1 MB",
+      "then": "the audit entry is small, and the log starts a new file at a configured size"
+    },
+    {
+      "id": "C2",
+      "given": "a query through GraphQL",
+      "then": "it has an audit entry"
+    },
+    {
+      "id": "C3",
+      "given": "one user with very many MCP sessions or Ossie queries",
+      "then": "other users are not affected"
+    },
+    {
+      "id": "C4",
+      "given": "approving a parked tool call, or explain",
+      "then": "the per-minute limit and the daily budget hold"
+    },
+    {
+      "id": "C5",
+      "given": "a browser from another origin, or a token without the scope",
+      "then": "the MCP endpoint refuses it"
+    },
+    {
+      "id": "C6",
+      "given": "a very long cellsetDigest or currentQuery",
+      "then": "it is refused with 413"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

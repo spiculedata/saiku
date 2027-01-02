@@ -19,6 +19,9 @@ import type { CellEntry, QueryResult } from '$lib/api/query';
 
 const MAX_DATA_ROWS = 50;
 const MAX_HEADER_ROWS = 4;
+/** The server refuses more than 60,000 characters (saiku#2795); a wide grid gets there within 50 rows. */
+const MAX_CHARS = 50_000;
+const CUT_NOTE = '(Shortened: the table is too wide to send in full.)';
 
 /**
  * Build the markdown digest. Returns "" when there's nothing useful to send (no cellset, no rows,
@@ -71,7 +74,11 @@ export function buildCellsetDigest(result: QueryResult | null | undefined): stri
 		lines.push(formatRow(row, colCount));
 	}
 
-	return lines.join('\n');
+	const digest = lines.join('\n');
+	if (digest.length <= MAX_CHARS) return digest;
+	// Only whole lines, so that no value is cut in the middle.
+	const end = digest.lastIndexOf('\n', MAX_CHARS);
+	return digest.slice(0, end) + '\n' + CUT_NOTE;
 }
 
 function formatRow(row: CellEntry[], width: number): string {

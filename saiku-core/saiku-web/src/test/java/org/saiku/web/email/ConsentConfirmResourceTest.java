@@ -157,4 +157,42 @@ public class ConsentConfirmResourceTest {
         assertEquals(429, capped.getStatus());
         assertFalse(capped.getEntity().toString().contains("secret@example.com"));
     }
+
+    /** saiku#2791 */
+    @Test
+    public void junkForAnAddressDoesNotBlockItsRealLink() {
+        ConsentConfirmResource r = resource();
+        r.setRateLimiter(new org.saiku.web.security.ratelimit.AiRateLimiter(1000, 60_000L));
+        String token = store.requestConsent("alice@example.com");
+        for (int i = 0; i < 12; i++) {
+            r.confirm("junk", "alice@example.com");
+        }
+        assertEquals(429, r.confirm("junk", "alice@example.com").getStatus());
+        assertEquals(200, r.confirm(token, "alice@example.com").getStatus());
+        assertTrue(store.isConfirmed("alice@example.com"));
+    }
+
+    @Test
+    public void clientsBehindATrustedProxyHaveTheirOwnBudget() {
+        ConsentConfirmResource r = resource();
+        r.setRateLimiter(new org.saiku.web.security.ratelimit.AiRateLimiter(1, 60_000L));
+        System.setProperty("saiku.auth.trustedProxyHops", "1");
+        try {
+            r.setRequest(from("192.0.2.1"));
+            assertEquals(200, r.confirm("x", "a@example.com").getStatus());
+            assertEquals(429, r.confirm("x", "b@example.com").getStatus());
+            r.setRequest(from("192.0.2.2"));
+            assertEquals(200, r.confirm("x", "c@example.com").getStatus());
+        } finally {
+            System.clearProperty("saiku.auth.trustedProxyHops");
+        }
+    }
+
+    private static jakarta.servlet.http.HttpServletRequest from(String client) {
+        org.springframework.mock.web.MockHttpServletRequest request =
+                new org.springframework.mock.web.MockHttpServletRequest();
+        request.setRemoteAddr("10.0.0.1");
+        request.addHeader("X-Forwarded-For", client);
+        return request;
+    }
 }

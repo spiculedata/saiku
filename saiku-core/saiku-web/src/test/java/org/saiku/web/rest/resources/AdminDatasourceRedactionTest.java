@@ -84,7 +84,7 @@ public class AdminDatasourceRedactionTest {
         return new DataSourceMapper() {
             @Override
             public SaikuDatasource toSaikuDataSource() {
-                return null;
+                return new SaikuDatasource("any", SaikuDatasource.Type.OLAP, new java.util.Properties());
             }
         };
     }

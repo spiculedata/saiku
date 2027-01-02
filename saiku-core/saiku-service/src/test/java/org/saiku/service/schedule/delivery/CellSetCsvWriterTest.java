@@ -110,6 +110,16 @@ public class CellSetCsvWriterTest {
         assertEquals("'@SUM(A1)", CellSetCsvWriter.escape("@SUM(A1)"));
     }
 
+    /** saiku#2789 */
+    @Test
+    public void defusesAFormulaBehindLeadingBlanks() {
+        assertEquals("'\t=1+1", CellSetCsvWriter.escape("\t=1+1"));
+        assertEquals("\"'\r=1+1\"", CellSetCsvWriter.escape("\r=1+1"));
+        assertEquals("'  @SUM(A1)", CellSetCsvWriter.escape("  @SUM(A1)"));
+        assertEquals("'\ttext", CellSetCsvWriter.escape("\ttext"));
+        assertEquals("  text", CellSetCsvWriter.escape("  text"));
+    }
+
     @Test
     public void aFormulaCharacterInTheMiddleIsNotTreatedAsAFormula() {
         assertEquals("a=b", CellSetCsvWriter.escape("a=b"));

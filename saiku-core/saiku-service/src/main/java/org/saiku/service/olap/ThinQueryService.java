@@ -930,6 +930,11 @@ public class ThinQueryService implements Serializable {
      * type-name — the label is what {@code returns=} expects.
      */
     public List<Map<String, String>> drillthroughColumns(String queryName) {
+        return drillthroughColumns(queryName, null);
+    }
+
+    /** As {@link #drillthroughColumns(String)}, with a {@code RETURN} clause. */
+    public List<Map<String, String>> drillthroughColumns(String queryName, String returns) {
         OlapStatement stmt = null;
         ResultSet rs = null;
         try {
@@ -942,6 +947,9 @@ public class ThinQueryService implements Serializable {
             // MAXROWS 0 raises "out of bounds (0,0)" on some Mondrian
             // builds, so we deliberately fetch one row and discard.
             String mdx = "DRILLTHROUGH MAXROWS 1 " + query.getMdx();
+            if (StringUtils.isNotBlank(returns)) {
+                mdx += "\r\n RETURN " + returns;
+            }
             rs = stmt.executeQuery(mdx);
             java.sql.ResultSetMetaData md = rs.getMetaData();
             int n = md.getColumnCount();
@@ -965,6 +973,33 @@ public class ThinQueryService implements Serializable {
             } catch (Exception e) {
             }
         }
+    }
+
+    /**
+     * The unique name of the stored measure of a cell, or null if the query names none or a calculated
+     * one. Without a position it is that of the first cell.
+     */
+    public String drillthroughMeasure(String queryName, List<Integer> cellPosition) {
+        QueryContext qc = getContext(queryName);
+        CellSet cs = qc == null ? null : qc.getOlapResult();
+        if (cs == null) return null;
+        List<Member> members = new ArrayList<>();
+        for (int i = 0; i < cs.getAxes().size(); i++) {
+            int ordinal = cellPosition != null && i < cellPosition.size() ? cellPosition.get(i) : 0;
+            List<Position> positions = cs.getAxes().get(i).getPositions();
+            if (ordinal >= 0 && ordinal < positions.size()) {
+                members.addAll(positions.get(ordinal).getMembers());
+            }
+        }
+        if (cs.getFilterAxis() != null) {
+            cs.getFilterAxis().getPositions().forEach(p -> members.addAll(p.getMembers()));
+        }
+        for (Member member : members) {
+            if (member instanceof Measure) {
+                return member.isCalculated() ? null : member.getUniqueName();
+            }
+        }
+        return null;
     }
 
     public boolean isMdxDrillthrough(ThinQuery query) {

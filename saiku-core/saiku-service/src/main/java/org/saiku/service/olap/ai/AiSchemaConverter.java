@@ -1057,7 +1057,6 @@ public class AiSchemaConverter {
     /** The dim/hierarchy half of {@link #validateMemberLevelMatch}, split out so the
      *  saiku#1774 ancestor path can keep enforcing it while relaxing only depth. */
     private static void validateMemberDimHierMatch(String memberRef, AiSchema.Hierarchy hier, String fieldPath) {
-        if (memberRef != null && memberRef.indexOf("&[") >= 0) return;
         String[] dimHier = firstTwoSegments(memberRef);
         if (hier == null || dimHier == null || dimHier[0] == null) return;
         String expectedDim = extractDimFromHierarchyUniqueName(hier.uniqueName);
@@ -1083,12 +1082,20 @@ public class AiSchemaConverter {
 
     private static void validateMemberLevelMatch(
             String memberRef, AiSchema.Level declared, AiSchema.Hierarchy hier, String fieldPath) {
-        // Skip key-form refs ([Lvl].&[Key]) — their depth is set by the
-        // level-name segments, which require a richer parser than we have
-        // here. Name-form refs are the agent-friendly default and are the
-        // ones LLMs typically emit, so the validator covers the practical
-        // failure mode while staying conservative.
-        if (memberRef != null && memberRef.indexOf("&[") >= 0) return;
+        if (memberRef != null && memberRef.indexOf("&[") >= 0) {
+            validateMemberDimHierMatch(memberRef, hier, fieldPath);
+            AiSchema.Level actual = referencedLevel(memberRef, hier);
+            if (hier != null && actual != declared) {
+                throw new AiValidationException(
+                        fieldPath,
+                        "Member '" + memberRef + "' is at level '"
+                                + (actual == null ? "unknown" : actual.name)
+                                + "', but the axis declares level '" + declared.name + "'. "
+                                + "Use the form " + declared.uniqueName + ".&[key].",
+                        null);
+            }
+            return;
+        }
 
         // First two segments of the ref must match the declared dim and hier
         // (saiku#798, saiku#799). Without this, refs from a wrong dim or wrong
@@ -1152,6 +1159,53 @@ public class AiSchemaConverter {
                             + "Either change the declared level to match the member, or supply a member "
                             + "at the declared level.",
                     null);
+        }
+    }
+
+    /**
+     * The level that a member reference is at. {@code [Dim].[Hier].[Level].&[key]} names its level, and
+     * otherwise each segment goes one level down. {@code null} if that is not a known level, for
+     * example in a parent-child hierarchy.
+     */
+    private static AiSchema.Level referencedLevel(String memberRef, AiSchema.Hierarchy hier) {
+        if (memberRef == null || hier == null) return null;
+        List<String> segments = new ArrayList<>();
+        java.util.regex.Matcher m = MEMBER_REF_SEGMENT.matcher(memberRef);
+        while (m.find()) segments.add(m.group());
+        if (segments.size() < 3) return null;
+        List<String> below = segments.subList(2, segments.size());
+        List<AiSchema.Level> levels = new ArrayList<>(hier.levels.values());
+
+        int depth = below.size() - (hierHasAllLevel(hier) ? 0 : 1);
+        String first = below.get(0);
+        if (below.size() > 1 && !first.startsWith("&")) {
+            String name = first.substring(1, first.length() - 1);
+            for (int i = 0; i < levels.size(); i++) {
+                if (name.equalsIgnoreCase(levels.get(i).name)) {
+                    // Each name after the first member goes down one level. More keys are parts of a key.
+                    long names = below.stream()
+                            .skip(2)
+                            .filter(x -> !x.startsWith("&"))
+                            .count();
+                    depth = i + (int) names;
+                    break;
+                }
+            }
+        }
+        return depth >= 0 && depth < levels.size() ? levels.get(depth) : null;
+    }
+
+    /** Refuse a member of a PII level, whatever level the axis or filter declares. */
+    private static void checkMembersForPii(List<String> members, AiSchema.Hierarchy hier, String fieldPath) {
+        if (members == null || hier == null || hier.levels.values().stream().noneMatch(l -> l.pii)) return;
+        for (int i = 0; i < members.size(); i++) {
+            String ref = members.get(i);
+            // Other references get their own error later on.
+            if (ref == null || !MEMBER_REF_PATTERN.matcher(ref).matches() || countBracketedSegments(ref) < 3) continue;
+            AiSchema.Level level = referencedLevel(ref, hier);
+            if (level == null || level.pii) {
+                throw piiRefusal(fieldPath + ".members[" + i + "]", "Member reference " + (i + 1));
+            }
         }
     }
 
@@ -1282,6 +1336,9 @@ public class AiSchemaConverter {
      *    {@code Foo} — bare identifier (must be bracketed) */
     private static final java.util.regex.Pattern MEMBER_REF_PATTERN =
             java.util.regex.Pattern.compile("^\\s*\\[[^\\[\\]]*\\](\\s*\\.\\s*&?\\[[^\\[\\]]*\\])*\\s*$");
+
+    private static final java.util.regex.Pattern MEMBER_REF_SEGMENT =
+            java.util.regex.Pattern.compile("&?\\[[^\\[\\]]*\\]");
 
     /**
      * Reject anything that isn't a strict member-reference shape. Prevents
@@ -1898,6 +1955,10 @@ public class AiSchemaConverter {
                 if (lvl != null && lvl.pii) {
                     throw piiRefusal(fieldPath + ".level", "Level '" + lvl.name + "'");
                 }
+                checkMembersForPii(
+                        f.getMembers(),
+                        resolveHierarchyPiiAware(f.getDimension(), f.getHierarchy(), schema),
+                        fieldPath);
             }
         }
     }
@@ -1912,6 +1973,8 @@ public class AiSchemaConverter {
             if (lvl != null && lvl.pii) {
                 throw piiRefusal(fieldPath + ".level", "Level '" + lvl.name + "'");
             }
+            checkMembersForPii(
+                    a.getMembers(), resolveHierarchyPiiAware(a.getDimension(), a.getHierarchy(), schema), fieldPath);
         }
     }
 
@@ -1928,9 +1991,20 @@ public class AiSchemaConverter {
      */
     private static AiSchema.Level resolveLevelPiiAware(
             String dimName, String hierName, String levelName, AiSchema schema) {
-        if (dimName == null || dimName.isEmpty() || levelName == null || levelName.isEmpty()) {
-            return null;
+        if (levelName == null || levelName.isEmpty()) return null;
+        AiSchema.Hierarchy h = resolveHierarchyPiiAware(dimName, hierName, schema);
+        if (h == null) return null;
+        String lk = AiSchema.key(levelName);
+        AiSchema.Level l = h.levels.get(lk);
+        if (l == null) {
+            String t = h.levelAliases.get(lk);
+            if (t != null) l = h.levels.get(t);
         }
+        return l;
+    }
+
+    private static AiSchema.Hierarchy resolveHierarchyPiiAware(String dimName, String hierName, AiSchema schema) {
+        if (dimName == null || dimName.isEmpty()) return null;
         String dimK = AiSchema.key(dimName);
         AiSchema.Dimension d = schema.dimensions.get(dimK);
         if (d == null) {
@@ -1950,14 +2024,7 @@ public class AiSchemaConverter {
                 if (t != null) h = d.hierarchies.get(t);
             }
         }
-        if (h == null) return null;
-        String lk = AiSchema.key(levelName);
-        AiSchema.Level l = h.levels.get(lk);
-        if (l == null) {
-            String t = h.levelAliases.get(lk);
-            if (t != null) l = h.levels.get(t);
-        }
-        return l;
+        return h;
     }
 
     /** Canonical-or-alias measure lookup that returns {@code null} instead of throwing, so the

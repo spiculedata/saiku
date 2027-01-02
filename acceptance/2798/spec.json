@@ -1,0 +1,17 @@
+{
+  "issue": 2798,
+  "title": "The query cache key has the parameter values",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "two executions that differ only in a parameter value",
+      "then": "they have different cache keys"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

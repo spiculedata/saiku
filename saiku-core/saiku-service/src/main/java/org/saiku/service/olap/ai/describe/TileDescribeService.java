@@ -143,7 +143,10 @@ public class TileDescribeService implements TileDescriber {
                     .header("anthropic-version", API_VERSION)
                     .POST(HttpRequest.BodyPublishers.ofString(requestBody, StandardCharsets.UTF_8))
                     .build();
-            HttpResponse<String> response = http.send(httpRequest, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = http.send(
+                    httpRequest,
+                    org.saiku.service.util.LimitedBody.string(
+                            org.saiku.service.util.LimitedBody.LLM_MAX_BYTES, timeout));
             if (response.statusCode() / 100 != 2) {
                 return DescribeQueryResult.degraded(
                         "HTTP " + response.statusCode() + ": " + truncate(response.body(), 200));

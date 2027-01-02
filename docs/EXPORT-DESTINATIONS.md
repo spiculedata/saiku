@@ -99,6 +99,11 @@ The owner is **server-minted** from the request `SecurityContext` (never from th
 runs **as that owner** — the owner-identity `JobRunner` establishes the `SecurityContext` and the
 handler does not re-impersonate — so row-level security is exactly the owner's.
 
+The job is tied to the query **as it was when you created the job** (saiku#2793). If anyone changes the file,
+the job owner included, runs fail with a clear message until an administrator has checked the query and enabled
+the job again: `POST /rest/saiku/admin/jobs/{id}/enabled` with `{"enabled": true}`. The same is needed once for
+jobs made with Saiku 4.13.4 or earlier.
+
 ## Security model
 
 ### A job payload never contains a credential

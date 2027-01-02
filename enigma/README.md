@@ -1,42 +1,25 @@
-# sv
+# Enigma
 
-Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
+An example app on top of a Saiku semantic model: ownership graphs, cases and questions. It talks to Saiku as
+one user, so everyone who can use it sees what that user sees and can spend that user's AI budget.
 
-## Creating a project
+## Settings
 
-If you're seeing this, you've probably already done this step. Congrats!
+| Variable | Meaning |
+|---|---|
+| `SAIKU_API`, `SAIKU_USER`, `SAIKU_PASS` | The Saiku server and the user to query it as. The default password `admin` is refused. |
+| `ENIGMA_USER`, `ENIGMA_PASSWORD` | What users of this app log in with (HTTP basic; the user is `enigma` by default). Put TLS in front. |
+| `ENIGMA_DEMO` | `true` starts without any of these passwords and lets **everyone** in. Only for a demo that nobody else can reach. |
+| `DATABASE_URL` | Postgres for the cases. |
 
-```sh
-# create a new project
-npx sv create my-app
-```
+It does not start until `SAIKU_PASS` and `ENIGMA_PASSWORD` are set, or `ENIGMA_DEMO=true`.
 
-To recreate this project with the same configuration:
-
-```sh
-# recreate this project
-npx sv@0.16.3 create --template minimal --types ts --no-install enigma
-```
-
-## Developing
-
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
+## Develop
 
 ```sh
-npm run dev
-
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
-```
-
-## Building
-
-To create a production version of your app:
-
-```sh
+npm install
+ENIGMA_DEMO=true npm run dev
+npm test
+npm run check
 npm run build
 ```
-
-You can preview the production build with `npm run preview`.
-
-> To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.

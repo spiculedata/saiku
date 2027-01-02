@@ -18,6 +18,7 @@ import java.util.Map;
 import org.saiku.service.mail.trust.SuppressionStore;
 import org.saiku.service.mail.trust.UnsubscribeTokens;
 import org.saiku.web.security.ratelimit.AiRateLimiter;
+import org.saiku.web.security.ratelimit.ClientIpResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -108,14 +109,15 @@ public class UnsubscribeResource {
     // ---- core ----
 
     private Response handle(String address, String token) {
-        if (!rateLimiter.tryAcquire(clientIp())) {
-            // Even the throttle response stays generic-ish; 429 is a transport signal, not an oracle
-            // about the address (we never looked at it before throttling).
+        // The signature comes first: a full limiter must never lose a real unsubscribe (saiku#2791).
+        boolean valid = unsubscribeTokens != null && unsubscribeTokens.verify(address, token);
+        if (!valid && !rateLimiter.tryAcquire(clientIp())) {
+            // The 429 only says that the token is wrong, which its sender can learn nowhere else but
+            // also cannot use: the token is a full-length HMAC.
             return Response.status(429)
                     .entity(Map.of("status", "rate_limited", "message", "Too many requests. Please retry shortly."))
                     .build();
         }
-        boolean valid = unsubscribeTokens != null && unsubscribeTokens.verify(address, token);
         if (valid && suppressionStore != null) {
             // Idempotent add. Never log the address — record only whether a NEW suppression landed.
             boolean added = suppressionStore.suppress(address, "unsubscribe");
@@ -132,7 +134,7 @@ public class UnsubscribeResource {
     /** Client IP for the rate-limit key; {@code "unknown"} when no request is bound (tests). */
     private String clientIp() {
         try {
-            String ip = request == null ? null : request.getRemoteAddr();
+            String ip = request == null ? null : ClientIpResolver.resolve(request);
             return ip == null ? "unknown" : ip;
         } catch (RuntimeException e) {
             return "unknown";

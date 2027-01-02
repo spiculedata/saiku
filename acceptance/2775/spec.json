@@ -1,0 +1,27 @@
+{
+  "issue": 2775,
+  "title": "An Ossie query without values follows the rules for raw rows",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "an Ossie AI query without values under the aggregated policy",
+      "then": "it is refused, because it returns raw rows"
+    },
+    {
+      "id": "C2",
+      "given": "the same query under the full policy",
+      "then": "its limit is at most that of a row detail"
+    },
+    {
+      "id": "C3",
+      "given": "an Ossie query without a limit",
+      "then": "the row and time limits of the server apply"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

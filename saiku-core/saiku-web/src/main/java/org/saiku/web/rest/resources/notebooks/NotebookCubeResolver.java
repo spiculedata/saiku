@@ -41,18 +41,26 @@ public final class NotebookCubeResolver {
             return null;
         }
         try {
+            SaikuCube decorated = null;
             for (SaikuCube cube : discoverService.getAllCubes()) {
-                if (matches(cube, ref)) {
+                if (!matches(cube, ref)) {
+                    continue;
+                }
+                // The exact connection wins over one that only differs in a prefix.
+                if (ref.getConnectionName() == null || equalsCi(cube.getConnection(), ref.getConnectionName())) {
                     return cube;
                 }
+                if (decorated == null) {
+                    decorated = cube;
+                }
             }
+            return decorated;
         } catch (Exception e) {
             // getAllCubes() throws the checked SaikuOlapException on a bad
             // connection/schema; treat that the same as "not found" here —
             // callers turn a null into a client-facing 400/404.
             return null;
         }
-        return null;
     }
 
     private static boolean matches(SaikuCube cube, AiCubeRef ref) {

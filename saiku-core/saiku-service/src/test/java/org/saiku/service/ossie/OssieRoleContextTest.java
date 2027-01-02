@@ -11,6 +11,7 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.Test;
 import org.saiku.olap.query2.OssieQueryModel;
@@ -162,12 +163,39 @@ public class OssieRoleContextTest {
         semantic.getDatasets().add(ds);
 
         assertEquals(
-                "REGION = 'APAC'",
+                "(REGION = 'APAC')",
                 OssieRoleContext.resolve(Set.of("ROLE_APAC"), semantic).combinedRowPredicateFor("geography"));
         assertEquals(
-                "(REGION = 'APAC' OR REGION = 'EMEA')",
+                "((REGION = 'APAC') OR (REGION = 'EMEA'))",
                 OssieRoleContext.resolve(Set.of("ROLE_APAC", "ROLE_EMEA"), semantic)
                         .combinedRowPredicateFor("geography"));
+    }
+
+    @Test
+    public void aliasesOfHiddenNamesAreHiddenToo() {
+        OssieModelDto semantic = new OssieModelDto();
+        OssieModelDto.Dataset ds = new OssieModelDto.Dataset();
+        ds.setName("staff");
+        for (String name : List.of("city", "salary")) {
+            OssieModelDto.Field field = new OssieModelDto.Field();
+            field.setName(name);
+            if (name.equals("salary")) field.setDenyRoles(List.of("ROLE_APAC"));
+            ds.getFields().add(field);
+        }
+        semantic.getDatasets().add(ds);
+        OssieModelDto.Metric metric = new OssieModelDto.Metric();
+        metric.setName("payroll");
+        metric.setDenyRoles(List.of("ROLE_APAC"));
+        semantic.getMetrics().add(metric);
+        semantic.setFieldAliases(Map.of("town", "city", "wage", "salary", "pay", "staff.salary"));
+        semantic.setMetricAliases(Map.of("wages", "payroll"));
+
+        OssieModelDto visible = OssieRoleContext.filterHidden(semantic, Set.of("ROLE_APAC"));
+        assertEquals(Map.of("town", "city"), visible.getFieldAliases());
+        assertEquals(Map.of(), visible.getMetricAliases());
+        OssieModelDto all = OssieRoleContext.filterHidden(semantic, Set.of("ROLE_OTHER"));
+        assertEquals(3, all.getFieldAliases().size());
+        assertEquals(1, all.getMetricAliases().size());
     }
 
     @Test

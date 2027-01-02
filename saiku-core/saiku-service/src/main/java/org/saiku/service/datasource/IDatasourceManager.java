@@ -92,6 +92,11 @@ public interface IDatasourceManager {
 
     void deleteFolder(String folder);
 
+    /** See {@link org.saiku.repository.IRepositoryManager#archiveHome}. */
+    default boolean archiveHome(String username) {
+        return false;
+    }
+
     AclEntry getACL(String object, String username, List<String> roles);
 
     void setACL(String object, String acl, String username, List<String> roles);

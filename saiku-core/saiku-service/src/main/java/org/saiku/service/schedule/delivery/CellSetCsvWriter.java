@@ -6,6 +6,7 @@ package org.saiku.service.schedule.delivery;
 
 import org.saiku.olap.dto.resultset.AbstractBaseCell;
 import org.saiku.olap.dto.resultset.CellDataSet;
+import org.saiku.service.util.export.CsvExporter;
 
 /**
  * Flattens an executed {@link CellDataSet} into RFC-4180 CSV (saiku#1987) — the bytes the
@@ -70,11 +71,7 @@ public final class CellSetCsvWriter {
         if (raw == null) {
             return "";
         }
-        String value = raw;
-        char first = raw.isEmpty() ? 0 : raw.charAt(0);
-        if (first == '=' || first == '+' || first == '-' || first == '@') {
-            value = "'" + value;
-        }
+        String value = CsvExporter.startsLikeFormula(raw) ? "'" + raw : raw;
         boolean quote = false;
         for (char c : NEEDS_QUOTING) {
             quote |= value.indexOf(c) >= 0;

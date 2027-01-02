@@ -1,0 +1,27 @@
+{
+  "issue": 2785,
+  "title": "Comments and history follow their dashboard",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a dashboard deleted through any endpoint",
+      "then": "its history and comments are gone"
+    },
+    {
+      "id": "C2",
+      "given": "a dashboard or its folder is moved",
+      "then": "they are under the new path"
+    },
+    {
+      "id": "C3",
+      "given": "several spellings of one path",
+      "then": "they share one history and one comments file"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

@@ -1,0 +1,22 @@
+{
+  "issue": 2776,
+  "title": "A row predicate with an OR keeps its meaning",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a row predicate with an OR and a filter on the shelf",
+      "then": "the predicate is in parentheses, and the filter does not widen it"
+    },
+    {
+      "id": "C2",
+      "given": "the same on a running server",
+      "then": "a user gets only the rows of their role"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

@@ -4,8 +4,11 @@
  */
 package org.saiku.service.mcp.outbound;
 
+import java.util.Collections;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 
 /**
  * An admin-registered outbound MCP server (saiku#1425): a remote streamable-http MCP endpoint that
@@ -35,6 +38,10 @@ import java.util.Set;
  * endpoints) — unless the admin flagged this server {@code preTrusted}. Pre-trusting is an explicit
  * per-server escape hatch for connectors an operator vouches for; it defaults OFF, exactly like
  * {@code enabledTools}, because widening what the model may fire unattended must be an admin act.
+ *
+ * <p><strong>saiku#2796: an approval is for a text, not for a name.</strong> {@code approvedTools} holds
+ * the hash of the description and schema of each enabled tool. A tool whose text has changed since is
+ * withheld from the model until an admin approves it again.
  */
 public record McpOutboundServer(
         String id,
@@ -44,7 +51,21 @@ public record McpOutboundServer(
         String authHeaderValue,
         Set<String> enabledTools,
         boolean preTrusted,
+        Map<String, String> approvedTools,
         String sourcePath) {
+
+    /** Without approvals: the first description that Saiku sees of a tool is then the approved one. */
+    public McpOutboundServer(
+            String id,
+            String name,
+            String url,
+            String authHeaderName,
+            String authHeaderValue,
+            Set<String> enabledTools,
+            boolean preTrusted,
+            String sourcePath) {
+        this(id, name, url, authHeaderName, authHeaderValue, enabledTools, preTrusted, Map.of(), sourcePath);
+    }
 
     /** Back-compatible arity (saiku#1425 shape): {@code preTrusted} defaults to false. */
     public McpOutboundServer(
@@ -73,6 +94,9 @@ public record McpOutboundServer(
             throw new IllegalArgumentException("server url must be non-blank");
         }
         enabledTools = enabledTools == null ? Set.of() : Set.copyOf(enabledTools);
+        Map<String, String> approved = new TreeMap<>(approvedTools == null ? Map.of() : approvedTools);
+        approved.keySet().retainAll(enabledTools);
+        approvedTools = Collections.unmodifiableMap(approved);
     }
 
     /** True when the server carries a header credential to send with every outbound call. */

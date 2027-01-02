@@ -82,7 +82,7 @@ curl -X POST 'https://YOUR-SAIKU.example.com/rest/saiku/api/embed/tokens' \
 
 Keep the `token` value — that's the only thing the host page needs. Tokens
 are server-authoritative (opaque ids, no embedded claims): revoke any time
-with `DELETE /rest/saiku/api/embed/tokens/<token>` and it dies on the next
+with `DELETE /rest/saiku/api/embed/tokens/<token or id>` and it dies on the next
 request.
 
 ## 3. Drop the tag (30 seconds)

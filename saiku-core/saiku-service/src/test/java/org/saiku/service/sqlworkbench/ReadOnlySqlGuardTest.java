@@ -589,4 +589,60 @@ public class ReadOnlySqlGuardTest {
         assertFalse(stacked instanceof ReadOnlySqlGuard.SqlSyntaxException);
         assertTrue(stacked.getMessage().contains("single SQL statement"));
     }
+
+    /** saiku#2780: a SELECT that reaches files, other servers or the session, per engine. */
+    @Test
+    public void functionsWithSideEffectsAreRefusedOnEveryEngine() {
+        for (String sql : new String[] {
+            // PostgreSQL
+            "SELECT pg_read_file('/etc/hostname')",
+            "SELECT pg_catalog.pg_read_file('/etc/hostname')",
+            "SELECT \"pg_read_binary_file\"('/x')",
+            "SELECT * FROM pg_ls_dir('/')",
+            "SELECT lo_get(1)",
+            "SELECT pg_terminate_backend(1)",
+            "SELECT set_config('default_transaction_read_only', 'off', false)",
+            "SELECT query_to_xml('delete from t', true, true, '')",
+            "SELECT * FROM dblink('dbname=x', 'select 1')",
+            // SQL Server
+            "SELECT * FROM OPENROWSET('SQLNCLI', 'x', 'select 1')",
+            "SELECT * FROM OPENQUERY(srv, 'select 1')",
+            // ClickHouse
+            "SELECT * FROM url('http://host/', 'CSV')",
+            "SELECT * FROM file('/etc/passwd')",
+            "SELECT file('/etc/passwd')",
+            "SELECT * FROM remote('host', 'db', 't')",
+            "SELECT * FROM s3('https://host/x')",
+            // Oracle
+            "SELECT UTL_HTTP.REQUEST('http://host/') FROM dual",
+            "SELECT sys.utl_inaddr.get_host_address('x') FROM dual",
+            "SELECT DBMS_LDAP.INIT('host', 1) FROM dual",
+            // DuckDB and others
+            "SELECT * FROM iceberg_scan('x')",
+            "SELECT getenv('HOME')",
+            "SELECT * FROM TABLE(any_new_function('x'))",
+            "SELECT * FROM t JOIN any_new_function('x') AS f ON TRUE",
+            "SELECT (SELECT max(a) FROM any_new_function('x'))",
+            "DESC ANALYZE SELECT 1",
+            "DESCRIBE TABLE url('http://host/')",
+            "SHOW COLUMNS FROM t WHERE sleep(5)",
+        }) {
+            assertThrows(sql, IllegalArgumentException.class, () -> ReadOnlySqlGuard.checkReadOnly(sql));
+        }
+    }
+
+    @Test
+    public void ordinaryFunctionsStayAllowed() {
+        for (String sql : new String[] {
+            "SELECT date_trunc('month', d), my_schema.my_function(a), coalesce(b, 0), count(*) FROM t GROUP BY 1, 2, 3",
+            "SELECT pg_typeof(a), pg_size_pretty(b) FROM t",
+            "SELECT url, file, \"query\" FROM s3_buckets",
+            "SELECT * FROM UNNEST(ARRAY[1, 2]) AS x",
+            "SELECT * FROM TABLE(generate_series(1, 5))",
+            "SHOW TABLES",
+            "DESC foo"
+        }) {
+            ReadOnlySqlGuard.checkReadOnly(sql);
+        }
+    }
 }

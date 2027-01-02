@@ -5,6 +5,55 @@ All notable changes to Saiku are documented here. This project follows
 
 ## Unreleased
 
+## 4.14.0 — 2027-01-02
+
+A security release. We recommend it to everyone. It includes Mondrian 4.8.1.37 and saiku-query 0.4.
+
+### Upgrade notes (read before upgrading)
+
+**Back up `saiku.home` first.** Share links, embed tokens, export credentials and datasource passwords are converted at the first start. An older version cannot read them afterwards.
+
+**Logins and sessions**
+
+- Everyone has to log in once after the upgrade, and again after a change to `users.properties`, the admin password or demo mode. Sessions end after 30 days.
+- A login sent from another site is refused. A proxy should pass the `Host` header on.
+- OAuth tokens for MCP need the scope `mcp:query`; change it with `saiku.oauth.requiredScope`.
+- Enigma needs a login, or `ENIGMA_DEMO=true`.
+
+**Schemas and datasources**
+
+- Schema files must be in the schema folder or under a path in `saiku.schema.allowedRoots`.
+- A schema that names classes or scripts, or has a DOCTYPE, is refused unless you allow it.
+- Teradata, Ignite and Informix need an entry in `saiku.jdbc.allowedSchemes`.
+- The SQL workbench is off for databases without an enforced read-only session, until an administrator turns it on.
+- `ParamRef` returns an empty string for properties that are not listed in `mondrian.olap.readableParameters`.
+
+**Share links, embedding and exports**
+
+- Lists of links and tokens show an id instead of the token.
+- Links from before 4.10 open only if the file has not been saved since.
+- `ai` and `authoring` tokens with row filters are refused.
+- Existing export jobs must be enabled once again, and after every change to their query.
+- CSV exports write cells that look like formulas as text.
+
+**Limits and errors**
+
+- AI, MCP and Ossie calls have limits for each user.
+- An outbound MCP tool whose description changes is off until you approve it again.
+- Error answers give a reference to the server log. Mistakes in MDX are still named.
+
+### Fixed
+
+- **AI and Ossie:** roles, datasource access, PII rules and limits apply to every kind of query (saiku#2772 to saiku#2779).
+- **Datasources and SQL:** stored passwords are encrypted, each set of roles has its own connection, and functions with side effects are refused (saiku#2780, saiku#2781, saiku#2799).
+- **Sharing, repository and jobs:** a link or job runs only what was checked, and nothing is left behind for the next owner of a name (saiku#2783 to saiku#2786, saiku#2793).
+- **Browser and exports:** unsafe addresses, styles, formulas and SVG content are refused or written as text (saiku#2787 to saiku#2789, saiku#2792).
+- **Login, mail and sessions** (saiku#2782, saiku#2791, saiku#2794).
+- **MCP, errors and caching** (saiku#2795 to saiku#2798).
+- **Queries on busy servers:** the cell cache of Mondrian could be damaged when several queries wrote to it at the same moment. Queries then failed until a restart.
+- **Schemas** (saiku#2800, saiku#2801), **ten smaller items** (saiku#2802) and **Enigma** (saiku#2790).
+- **Build and release:** pinned tools, a signed demo image and no snapshot versions in a release (saiku#2803 to saiku#2807).
+
 ## 4.13.4 — 2027-01-01
 
 This release makes Mondrian roles apply in the same way to every query. We recommend it to everyone who uses roles to limit what people see. It includes Mondrian 4.8.1.36.

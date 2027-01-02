@@ -133,7 +133,12 @@ public class JobStore {
         try (var stream = Files.list(dir)) {
             stream.filter(p -> p.getFileName().toString().endsWith(".json")).forEach(p -> {
                 try {
-                    out.add(MAPPER.readValue(p.toFile(), ScheduledJobFile.class));
+                    ScheduledJobFile job = MAPPER.readValue(p.toFile(), ScheduledJobFile.class);
+                    if (!isValidId(job.getId()) || !p.getFileName().toString().equals(job.getId() + ".json")) {
+                        log.warn("Skipping {}: its name is not the id of the job in it", p);
+                        return;
+                    }
+                    out.add(job);
                 } catch (IOException e) {
                     log.warn("Skipping unreadable job {}", p, e);
                 }

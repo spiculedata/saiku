@@ -96,7 +96,8 @@ public class OssieGraphService {
         if (model == null) {
             throw new IllegalStateException("No Ossie model for connection '" + connectionName + "'");
         }
-        Resolved r = resolve(model);
+        OssieRoleContext roles = OssieRoleContext.resolve(OssieQueryService.getSpringRoles(), model);
+        Resolved r = resolve(model, roles);
 
         ISaikuConnection saikuConn = olapDiscoverService.getConnectionManager().getConnection(connectionName);
         if (saikuConn == null) {
@@ -111,14 +112,14 @@ public class OssieGraphService {
         }
 
         String walkSql = "WITH RECURSIVE walk(depth, owned_id, owner_id, pct, path, cyc) AS ("
-                + "  SELECT 0, f.\"" + r.subjectCol + "\", f.\"" + r.partyCol + "\", " + r.pctExpr + ","
-                + "         [f.\"" + r.subjectCol + "\", f.\"" + r.partyCol + "\"], false"
-                + "  FROM \"" + r.factTable + "\" f WHERE f.\"" + r.subjectCol + "\" = ?"
+                + "  SELECT 0, f." + r.subjectCol + ", f." + r.partyCol + ", " + r.pctExpr + ","
+                + "         [f." + r.subjectCol + ", f." + r.partyCol + "], false"
+                + "  FROM " + r.factTable + " f WHERE f." + r.subjectCol + " = ?"
                 + "  UNION ALL"
-                + "  SELECT w.depth+1, f.\"" + r.subjectCol + "\", f.\"" + r.partyCol + "\", " + r.pctExpr + ","
-                + "         list_append(w.path, f.\"" + r.partyCol + "\"),"
-                + "         list_contains(w.path, f.\"" + r.partyCol + "\")"
-                + "  FROM \"" + r.factTable + "\" f JOIN walk w ON f.\"" + r.subjectCol + "\" = w.owner_id"
+                + "  SELECT w.depth+1, f." + r.subjectCol + ", f." + r.partyCol + ", " + r.pctExpr + ","
+                + "         list_append(w.path, f." + r.partyCol + "),"
+                + "         list_contains(w.path, f." + r.partyCol + ")"
+                + "  FROM " + r.factTable + " f JOIN walk w ON f." + r.subjectCol + " = w.owner_id"
                 + "  WHERE w.depth < ? AND NOT w.cyc"
                 + ") SELECT depth, owned_id, owner_id, pct, cyc FROM walk ORDER BY depth";
 
@@ -170,16 +171,20 @@ public class OssieGraphService {
         OssieModelDto model = discoverService.getModel(connectionName);
         if (model == null) throw new IllegalStateException("No Ossie model for '" + connectionName + "'");
         OssieModelDto.Dataset entity = datasetWithField(model, "jurisdiction", "entity");
+        OssieRoleContext roles = OssieRoleContext.resolve(OssieQueryService.getSpringRoles(), model);
+        roles.assertNoOtherRowPredicates(entity);
         String table = entity.getSource();
+        String rows = rowsOf(entity, roles);
         String idCol =
                 entity.getPrimaryKey().isEmpty() ? "id" : entity.getPrimaryKey().get(0);
         int lim = Math.max(1, Math.min(limit, 25));
 
-        String cols =
-                "\"" + idCol + "\" AS id, \"name\" AS name, \"jurisdiction\" AS jurisdiction, \"status\" AS status";
-        String ftsSql = "SELECT " + cols + " FROM (SELECT *, fts_main_" + table + ".match_bm25(\"" + idCol
-                + "\", ?) AS _score FROM \"" + table + "\") WHERE _score IS NOT NULL ORDER BY _score DESC LIMIT " + lim;
-        String likeSql = "SELECT " + cols + " FROM \"" + table + "\" WHERE \"name\" ILIKE ? LIMIT " + lim;
+        roles.assertReadable(entity, idCol, "name", "jurisdiction", "status");
+        String cols = quote(idCol) + " AS id, \"name\" AS name, \"jurisdiction\" AS jurisdiction, \"status\" AS status";
+        String ftsSql = "SELECT " + cols + " FROM (SELECT *, " + quote("fts_main_" + table) + ".match_bm25("
+                + quote(idCol) + ", ?) AS _score FROM " + rows
+                + ") WHERE _score IS NOT NULL ORDER BY _score DESC LIMIT " + lim;
+        String likeSql = "SELECT " + cols + " FROM " + rows + " WHERE \"name\" ILIKE ? LIMIT " + lim;
 
         ISaikuConnection saikuConn = olapDiscoverService.getConnectionManager().getConnection(connectionName);
         if (saikuConn == null) throw new IllegalStateException("No live connection for '" + connectionName + "'");
@@ -221,40 +226,22 @@ public class OssieGraphService {
         OssieModelDto.Dataset entity = datasetWithField(model, "jurisdiction", "entity");
         OssieModelDto.Dataset riskDs = datasetWithFieldOrNull(model, "risk_score");
         OssieModelDto.Dataset featDs = datasetWithFieldOrNull(model, "opacity_score");
-        String entityTable = entity.getSource();
+        OssieRoleContext roles = OssieRoleContext.resolve(OssieQueryService.getSpringRoles(), model);
+        roles.assertNoOtherRowPredicates(entity, riskDs, featDs);
         String entityId =
                 entity.getPrimaryKey().isEmpty() ? "id" : entity.getPrimaryKey().get(0);
+        roles.assertReadable(entity, entityId, "name", "jurisdiction", "status");
+        if (riskDs != null) roles.assertReadable(riskDs, "risk_score");
+        if (featDs != null) roles.assertReadable(featDs, "opacity_score");
 
-        StringBuilder sql = new StringBuilder("SELECT e.\"" + entityId + "\" AS id, e.\"name\" AS name, "
+        StringBuilder sql = new StringBuilder("SELECT e." + quote(entityId) + " AS id, e.\"name\" AS name, "
                 + "e.\"jurisdiction\" AS jurisdiction, e.\"status\" AS status");
         if (riskDs != null) sql.append(", r.\"risk_score\" AS risk_score");
         if (featDs != null) sql.append(", f.\"opacity_score\" AS opacity_score");
-        sql.append(" FROM \"").append(entityTable).append("\" e");
-        if (riskDs != null) {
-            sql.append(" LEFT JOIN \"")
-                    .append(riskDs.getSource())
-                    .append("\" r ON r.\"")
-                    .append(
-                            riskDs.getPrimaryKey().isEmpty()
-                                    ? "entity_id"
-                                    : riskDs.getPrimaryKey().get(0))
-                    .append("\" = e.\"")
-                    .append(entityId)
-                    .append("\"");
-        }
-        if (featDs != null) {
-            sql.append(" LEFT JOIN \"")
-                    .append(featDs.getSource())
-                    .append("\" f ON f.\"")
-                    .append(
-                            featDs.getPrimaryKey().isEmpty()
-                                    ? "entity_id"
-                                    : featDs.getPrimaryKey().get(0))
-                    .append("\" = e.\"")
-                    .append(entityId)
-                    .append("\"");
-        }
-        sql.append(" WHERE e.\"").append(entityId).append("\" = ? LIMIT 1");
+        sql.append(" FROM ").append(rowsOf(entity, roles)).append(" e");
+        if (riskDs != null) sql.append(joinOn(riskDs, "r", entityId, roles));
+        if (featDs != null) sql.append(joinOn(featDs, "f", entityId, roles));
+        sql.append(" WHERE e.").append(quote(entityId)).append(" = ? LIMIT 1");
 
         ISaikuConnection saikuConn = olapDiscoverService.getConnectionManager().getConnection(connectionName);
         if (saikuConn == null) throw new IllegalStateException("No live connection for '" + connectionName + "'");
@@ -291,39 +278,46 @@ public class OssieGraphService {
         if (riskDs == null || flagDs == null) {
             throw new IllegalStateException("Model has no risk_score / risk_topics datasets — Signals unavailable");
         }
-        String entityTable = entity.getSource();
+        OssieRoleContext roles = OssieRoleContext.resolve(OssieQueryService.getSpringRoles(), model);
+        // The counts and the feed have no key to the other datasets, so a limit on rows cannot be applied.
+        roles.assertNoOtherRowPredicates();
+        String entityTable = quote(entity.getSource());
         String entityId =
                 entity.getPrimaryKey().isEmpty() ? "id" : entity.getPrimaryKey().get(0);
-        String riskTable = riskDs.getSource();
+        String riskTable = quote(riskDs.getSource());
         String riskFk = riskDs.getPrimaryKey().isEmpty()
                 ? "entity_id"
                 : riskDs.getPrimaryKey().get(0);
-        String flagTable = flagDs.getSource();
+        String flagTable = quote(flagDs.getSource());
+        roles.assertReadable(entity, entityId, "name", "jurisdiction");
+        roles.assertReadable(riskDs, riskFk, "risk_score");
+        roles.assertReadable(flagDs, "id", "os_name", "risk_topics", "match_type", "status");
         int fLim = Math.max(1, Math.min(flagLimit, SIGNALS_FLAG_CAP));
         int rLim = Math.max(1, Math.min(riskLimit, SIGNALS_RISK_CAP));
 
         // Secondary sort on id is load-bearing: hundreds of entities tie at the top risk score
         // (134 at exactly 30.0), so risk_score alone leaves LIMIT free to return a different
         // arbitrary subset each run. Ordering by id after the score makes the leaderboard stable.
-        String topRiskSql = "SELECT e.\"" + entityId + "\" AS id, e.\"name\" AS name, "
+        String topRiskSql = "SELECT e." + quote(entityId) + " AS id, e.\"name\" AS name, "
                 + "e.\"jurisdiction\" AS jurisdiction, r.\"risk_score\" AS risk_score "
-                + "FROM \"" + entityTable + "\" e JOIN \"" + riskTable + "\" r ON r.\"" + riskFk + "\" = e.\""
-                + entityId
-                + "\" WHERE r.\"risk_score\" > 0 ORDER BY r.\"risk_score\" DESC, e.\"" + entityId + "\" LIMIT " + rLim;
+                + "FROM " + entityTable + " e JOIN " + riskTable + " r ON r." + quote(riskFk) + " = e."
+                + quote(entityId) + " WHERE r.\"risk_score\" > 0 ORDER BY r.\"risk_score\" DESC, e." + quote(entityId)
+                + " LIMIT "
+                + rLim;
 
         String flagsSql = "SELECT \"os_name\" AS name, \"risk_topics\" AS topics, "
-                + "\"match_type\" AS match_type, \"status\" AS status FROM \"" + flagTable + "\" "
+                + "\"match_type\" AS match_type, \"status\" AS status FROM " + flagTable + " "
                 + "ORDER BY (CASE WHEN \"risk_topics\" ILIKE '%sanction%' THEN 0 ELSE 1 END), \"os_name\", \"id\" LIMIT "
                 + fLim;
 
-        String topicsSql = "SELECT trim(t) AS topic, count(*) AS c FROM \"" + flagTable
-                + "\", unnest(string_split(\"risk_topics\", ';')) AS u(t) "
+        String topicsSql = "SELECT trim(t) AS topic, count(*) AS c FROM " + flagTable
+                + ", unnest(string_split(\"risk_topics\", ';')) AS u(t) "
                 + "WHERE trim(t) <> '' GROUP BY 1 ORDER BY 2 DESC LIMIT " + SIGNALS_TOPIC_CAP;
 
-        String statsSql = "SELECT (SELECT count(*) FROM \"" + flagTable + "\") AS total_flags, "
-                + "(SELECT count(*) FROM \"" + flagTable
-                + "\" WHERE \"risk_topics\" ILIKE '%sanction%') AS sanction_flags, "
-                + "(SELECT count(*) FROM \"" + riskTable + "\" WHERE \"risk_score\" >= " + HIGH_RISK_THRESHOLD
+        String statsSql = "SELECT (SELECT count(*) FROM " + flagTable + ") AS total_flags, "
+                + "(SELECT count(*) FROM " + flagTable
+                + " WHERE \"risk_topics\" ILIKE '%sanction%') AS sanction_flags, "
+                + "(SELECT count(*) FROM " + riskTable + " WHERE \"risk_score\" >= " + HIGH_RISK_THRESHOLD
                 + ") AS high_risk";
 
         ISaikuConnection saikuConn = olapDiscoverService.getConnectionManager().getConnection(connectionName);
@@ -438,15 +432,15 @@ public class OssieGraphService {
         // entities first, then persons — a person id never collides with an entity id here.
         resolveLabels(
                 c,
-                "SELECT \"" + r.entityIdCol + "\" AS id, \"" + r.entityNameCol + "\" AS nm FROM \"" + r.entityTable
-                        + "\" WHERE \"" + r.entityIdCol + "\" IN (" + placeholders + ")",
+                "SELECT " + r.entityIdCol + " AS id, " + r.entityNameCol + " AS nm FROM " + r.entityTable + " WHERE "
+                        + r.entityIdCol + " IN (" + placeholders + ")",
                 ids,
                 nodes,
                 "entity");
         resolveLabels(
                 c,
-                "SELECT \"" + r.personIdCol + "\" AS id, \"" + r.personNameCol + "\" AS nm FROM \"" + r.personTable
-                        + "\" WHERE \"" + r.personIdCol + "\" IN (" + placeholders + ")",
+                "SELECT " + r.personIdCol + " AS id, " + r.personNameCol + " AS nm FROM " + r.personTable + " WHERE "
+                        + r.personIdCol + " IN (" + placeholders + ")",
                 ids,
                 nodes,
                 "person");
@@ -471,7 +465,7 @@ public class OssieGraphService {
         }
     }
 
-    /** Table/column names resolved from the model's declared datasets + relationships. */
+    /** Quoted table and column names resolved from the model's declared datasets + relationships. */
     private static final class Resolved {
         String factTable, subjectCol, partyCol, pctExpr;
         String entityTable, entityIdCol, entityNameCol;
@@ -483,7 +477,7 @@ public class OssieGraphService {
      * to}) and, from its two relationships, the owned-side column (→ the entity dataset) and the
      * owner-side column (→ the person dataset). Node label tables come from those two datasets.
      */
-    private Resolved resolve(OssieModelDto model) {
+    private Resolved resolve(OssieModelDto model, OssieRoleContext roles) {
         List<OssieModelDto.Relationship> rels = model.getRelationships();
         // datasets that are ever a relationship target
         java.util.Set<String> targets = new java.util.HashSet<>();
@@ -514,16 +508,26 @@ public class OssieGraphService {
             throw new IllegalStateException("Fact '" + factName + "' does not have two node relationships");
         }
         Resolved r = new Resolved();
-        r.factTable = source(model, factName);
-        r.subjectCol = toEntity.getFromColumns().get(0);
-        r.partyCol = toPerson.getFromColumns().get(0);
+        OssieModelDto.Dataset fact = dataset(model, factName);
+        OssieModelDto.Dataset entity = dataset(model, toEntity.getTo());
+        OssieModelDto.Dataset person = dataset(model, toPerson.getTo());
+        // An edge names both of its ends, so a limit on the entities or persons cannot be applied.
+        roles.assertNoOtherRowPredicates(fact);
+        String subject = toEntity.getFromColumns().get(0);
+        String party = toPerson.getFromColumns().get(0);
+        roles.assertReadable(fact, subject, party, "percentage");
+        r.factTable = rowsOf(fact, roles);
+        r.subjectCol = quote(subject);
+        r.partyCol = quote(party);
         r.pctExpr = pctColumn(model, factName);
-        r.entityTable = source(model, toEntity.getTo());
-        r.entityIdCol = toEntity.getToColumns().get(0);
-        r.entityNameCol = nameField(model, toEntity.getTo());
-        r.personTable = source(model, toPerson.getTo());
-        r.personIdCol = toPerson.getToColumns().get(0);
-        r.personNameCol = nameField(model, toPerson.getTo());
+        r.entityTable = quote(entity.getSource());
+        r.entityIdCol = quote(toEntity.getToColumns().get(0));
+        r.entityNameCol = quote(nameField(model, toEntity.getTo()));
+        roles.assertReadable(entity, toEntity.getToColumns().get(0), nameField(model, toEntity.getTo()));
+        r.personTable = quote(person.getSource());
+        r.personIdCol = quote(toPerson.getToColumns().get(0));
+        r.personNameCol = quote(nameField(model, toPerson.getTo()));
+        roles.assertReadable(person, toPerson.getToColumns().get(0), nameField(model, toPerson.getTo()));
         return r;
     }
 
@@ -534,8 +538,23 @@ public class OssieGraphService {
         throw new IllegalStateException("Model has no dataset '" + name + "'");
     }
 
-    private String source(OssieModelDto model, String datasetName) {
-        return dataset(model, datasetName).getSource();
+    private static String quote(String identifier) {
+        return "\"" + identifier.replace("\"", "\"\"") + "\"";
+    }
+
+    /** The table of a dataset, or if the caller's rows are limited, a query for the rows that they may see. */
+    private static String rowsOf(OssieModelDto.Dataset ds, OssieRoleContext roles) {
+        String predicate = roles.combinedRowPredicateFor(ds.getName());
+        if (predicate == null) return quote(ds.getSource());
+        return "(SELECT * FROM " + quote(ds.getSource()) + " AS " + quote(ds.getName()) + " WHERE " + predicate + ")";
+    }
+
+    /** A left join of a dataset with one row per entity. */
+    private static String joinOn(OssieModelDto.Dataset ds, String alias, String entityId, OssieRoleContext roles) {
+        String key =
+                ds.getPrimaryKey().isEmpty() ? "entity_id" : ds.getPrimaryKey().get(0);
+        return " LEFT JOIN " + rowsOf(ds, roles) + " " + alias + " ON " + alias + "." + quote(key) + " = e."
+                + quote(entityId);
     }
 
     /** A field literally named {@code percentage}, else the SQL literal NULL. */

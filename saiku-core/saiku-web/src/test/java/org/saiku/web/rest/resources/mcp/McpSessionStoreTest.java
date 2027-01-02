@@ -155,4 +155,18 @@ public class McpSessionStoreTest {
         assertEquals("2025-03-26", s.protocolVersion());
         assertEquals("alice", s.principal());
     }
+
+    /** saiku#2795 */
+    @Test
+    public void oneUserHoldsOnlyPartOfTheStore() {
+        long[] now = {1L};
+        McpSessionStore store = new McpSessionStore(60_000L, 100, () -> now[0]);
+        String bob = store.create("v", "bob");
+        for (int i = 0; i < 200; i++) {
+            now[0]++;
+            store.create("v", "alice");
+        }
+        assertEquals(51, store.size());
+        assertNotNull(store.touch(bob, "bob"));
+    }
 }

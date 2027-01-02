@@ -69,7 +69,7 @@ test('the tool list is claude.yml-shaped: workspace-scoped edits, no bare Read/E
   const args = /--allowed-tools\s+"([^"]*)"/.exec(agent);
   assert.ok(args, '--allowed-tools present');
   const tools = args[1].split(',').map((s) => s.trim());
-  for (const good of ['Read(**)', 'Edit(**)', 'Write(**)', 'Glob', 'Grep', 'Bash(git status:*)', 'Bash(git add:*)', 'Bash(git commit:*)']) {
+  for (const good of ['Read(**)', 'Edit(**)', 'Write(**)', 'Glob', 'Grep', 'Bash(git status:*)', 'Bash(git add:*)', 'Bash(git commit -m:*)']) {
     assert.ok(tools.includes(good), `--allowed-tools must contain ${good}`);
   }
   for (const bad of ['Read', 'Edit', 'Write', 'Bash(git diff:*)', 'Bash(git log:*)', 'Bash(git push:*)']) {
