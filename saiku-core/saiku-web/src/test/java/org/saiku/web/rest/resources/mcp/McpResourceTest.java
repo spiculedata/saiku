@@ -922,4 +922,17 @@ public class McpResourceTest {
         assertTrue(MAPPER.valueToTree(limited.getEntity()).toString().contains("Too many tool calls"));
         assertEquals(1, auditLog.count());
     }
+
+    /** saiku#2797: the message of the JSON parser names our classes. */
+    @Test
+    public void wrongArgumentsNameTheFieldOnly() throws Exception {
+        String sid = initSession();
+        ObjectNode args = runQueryArgs();
+        args.put("rows", "not a list");
+        JsonNode body = MAPPER.valueToTree(resource.handle(rpc("tools/call", 9, callParams("run_query", args)), sid)
+                .getEntity());
+        String message = body.path("error").path("message").asText();
+        assertTrue(message, message.contains("'rows'"));
+        assertFalse(message, message.contains("org.saiku") || message.contains("java."));
+    }
 }

@@ -17,6 +17,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Iterator;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.function.LongSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -43,6 +44,8 @@ import org.saiku.service.util.LimitedBody;
  * <p>Package-private by design — it is an internal sharing point, not a public extension API.
  */
 abstract class AbstractNlAskProvider implements NlAskProvider {
+
+    private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger(AbstractNlAskProvider.class);
 
     /** Name of the query-building tool. Picks when the user wants new data / a new breakdown. */
     protected static final String TOOL_NAME = "emit_query";
@@ -253,7 +256,10 @@ abstract class AbstractNlAskProvider implements NlAskProvider {
 
     /** Map a non-2xx upstream response onto the right degradation (rate limit / retryable / plain). */
     private NlAskResponse classifyHttpFailure(int status, String body, Optional<String> retryAfter, String model) {
-        String reason = "HTTP " + status + ": " + truncate(body, 200);
+        // saiku#2797: the body can name the account, the deployment or a part of the key.
+        String ref = UUID.randomUUID().toString().substring(0, 8);
+        LOG.warn("AI provider answered HTTP {} [ref={}]: {}", status, ref, truncate(body, 500));
+        String reason = "HTTP " + status + " from the AI provider; see the server log for ref " + ref;
         if (status == 429) {
             return NlAskResponse.rateLimited(reason, model, parseRetryAfterMs(retryAfter, body));
         }

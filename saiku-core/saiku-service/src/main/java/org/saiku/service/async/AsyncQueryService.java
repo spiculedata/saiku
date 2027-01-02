@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.olap4j.CellSet;
 import org.saiku.olap.query2.ThinQuery;
 import org.saiku.service.olap.ThinQueryService;
+import org.saiku.service.util.FailureText;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.security.core.context.SecurityContext;
@@ -261,9 +262,9 @@ public class AsyncQueryService {
                 // CompletableFuture wraps in CompletionException — unwrap.
                 Throwable root = err.getCause() != null ? err.getCause() : err;
                 if (handle.getStatus() != AsyncQueryHandle.Status.CANCELLED) {
+                    // The message first: whoever sees FAILED reads it at once.
+                    handle.setErrorMessage(FailureText.of(log, "The query", root));
                     handle.setStatus(AsyncQueryHandle.Status.FAILED);
-                    handle.setErrorMessage(
-                            root.getMessage() == null ? root.getClass().getSimpleName() : root.getMessage());
                 }
                 log.debug("Async query {} failed: {}", id, root.toString());
             } else {

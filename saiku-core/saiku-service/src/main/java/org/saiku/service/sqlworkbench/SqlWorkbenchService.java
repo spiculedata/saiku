@@ -690,7 +690,8 @@ public class SqlWorkbenchService {
 
     /** The JDBC driver's own error text, bounded — never a stack trace or Java class name. */
     private static String safeMessage(SQLException e) {
-        String message = e.getMessage();
+        // saiku#2797: a driver may quote the URL it was given.
+        String message = redactUrl(e.getMessage());
         if (message == null || message.isBlank()) {
             return "The query failed to execute";
         }

@@ -1050,4 +1050,20 @@ public class SqlWorkbenchServiceTest {
             return Map.of(id, new SaikuDatasource(id, SaikuDatasource.Type.OLAP, null));
         }
     }
+
+    /** saiku#2797: a driver may quote the URL it was given. */
+    @Test
+    public void aQueryErrorHasNoPasswordOfAUrl() {
+        SqlWorkbenchException ex = assertThrows(
+                SqlWorkbenchException.class,
+                () -> service.execute(
+                        "alice",
+                        sqlExecRoles,
+                        DATA_SOURCE_ID,
+                        "SELECT CAST('jdbc:postgresql://svc:hunter2@db/dw' AS INT)",
+                        null));
+        assertEquals(SqlWorkbenchException.Code.QUERY_FAILED, ex.getCode());
+        assertTrue(ex.getMessage(), ex.getMessage().contains("jdbc:postgresql://***@db/dw"));
+        assertFalse(ex.getMessage(), ex.getMessage().contains("hunter2"));
+    }
 }

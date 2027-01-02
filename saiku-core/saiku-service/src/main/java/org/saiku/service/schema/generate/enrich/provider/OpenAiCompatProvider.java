@@ -166,7 +166,12 @@ public final class OpenAiCompatProvider implements LlmProvider {
                     org.saiku.service.util.LimitedBody.string(
                             org.saiku.service.util.LimitedBody.LLM_MAX_BYTES, config.requestTimeout()));
             if (response.statusCode() / 100 != 2) {
-                return degraded("HTTP " + response.statusCode() + ": " + truncate(response.body(), 200));
+                org.slf4j.LoggerFactory.getLogger(OpenAiCompatProvider.class)
+                        .warn(
+                                "AI provider answered HTTP {}: {}",
+                                response.statusCode(),
+                                truncate(response.body(), 500));
+                return degraded("HTTP " + response.statusCode() + " from the AI provider; see the server log");
             }
             return parseToolResponse(response.body());
         } catch (IOException | InterruptedException e) {

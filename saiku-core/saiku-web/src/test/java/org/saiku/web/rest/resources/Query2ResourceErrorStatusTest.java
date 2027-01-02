@@ -243,4 +243,29 @@ public class Query2ResourceErrorStatusTest {
             async.shutdown();
         }
     }
+
+    /** saiku#2797: the caller gets a reference; SQL, hosts and tables stay in the log. */
+    @Test
+    public void aWarehouseFailureIsReportedByReferenceOnly() {
+        String detail = "ERROR: column secret_salary; sql=[select secret_salary from hr.pay] jdbc:postgresql://db/dw";
+        for (RuntimeException failure : new RuntimeException[] {
+            new MondrianException("Mondrian Error:Internal error: " + detail, new java.sql.SQLException(detail)),
+            new MondrianException("Mondrian Error:Internal error: " + detail),
+            new SaikuServiceException("wrapped", new SaikuOlapException(detail, new java.sql.SQLException(detail))),
+            new IllegalStateException(detail)
+        }) {
+            String error = ((QueryResult) executeFailing(failure).getEntity()).getError();
+            assertTrue(error, error.contains(" ref "));
+            assertTrue(error, !error.contains("secret_salary"));
+        }
+    }
+
+    /** Without the name nobody could correct their MDX, and it is what the caller has sent. */
+    @Test
+    public void aMisspeltMemberIsStillNamed() {
+        Response resp = executeFailing(new SaikuServiceException(
+                "wrapped",
+                new MondrianException("Mondrian Error:MDX object '[Measures].[Nope]' not found in cube 'Sales'")));
+        assertTrue(((QueryResult) resp.getEntity()).getError().contains("[Measures].[Nope]"));
+    }
 }

@@ -31,6 +31,7 @@ import java.util.*;
 import org.apache.commons.io.IOUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.saiku.olap.query2.ThinQuery;
+import org.saiku.service.util.FailureText;
 import org.saiku.web.rest.util.ContentDispositions;
 import org.saiku.web.rest.util.ServletUtil;
 import org.saiku.web.svg.Converter;
@@ -102,9 +103,8 @@ public class ExporterResource {
             query2Resource.execute(tq, null);
             return query2Resource.getQueryExcelExport(queryName, formatter, name);
         } catch (Exception e) {
-            log.error("Error exporting XLS for file: " + file, e);
             return Response.serverError()
-                    .entity(e.getMessage())
+                    .entity(FailureText.of(log, "The XLS export", e))
                     .status(Status.INTERNAL_SERVER_ERROR)
                     .build();
         }
@@ -150,9 +150,8 @@ public class ExporterResource {
             query2Resource.execute(tq, null);
             return query2Resource.getQueryCsvExport(queryName);
         } catch (Exception e) {
-            log.error("Error exporting CSV for file: " + file, e);
             return Response.serverError()
-                    .entity(e.getMessage())
+                    .entity(FailureText.of(log, "The CSV export", e))
                     .status(Status.INTERNAL_SERVER_ERROR)
                     .build();
         }
@@ -196,9 +195,8 @@ public class ExporterResource {
             }
             return query2Resource.execute(tq, null);
         } catch (Exception e) {
-            log.error("Error exporting JSON for file: " + file, e);
             return Response.serverError()
-                    .entity(e.getMessage())
+                    .entity(FailureText.of(log, "The JSON export", e))
                     .status(Status.INTERNAL_SERVER_ERROR)
                     .build();
         }
@@ -233,9 +231,8 @@ public class ExporterResource {
             query2Resource.createQuery(queryName, fileContent, null, null);
             return query2Resource.exportHtml(queryName, formatter, css, tableonly, wrapcontent);
         } catch (Exception e) {
-            log.error("Error exporting JSON for file: " + file, e);
             return Response.serverError()
-                    .entity(e.getMessage())
+                    .entity(FailureText.of(log, "The HTML export", e))
                     .status(Status.INTERNAL_SERVER_ERROR)
                     .build();
         }
@@ -260,7 +257,7 @@ public class ExporterResource {
             @FormParam("name") String name) {
         try {
             if (StringUtils.isBlank(svg)) {
-                throw new Exception("Missing 'svg' parameter");
+                throw new SvgExportException(400, "Missing 'svg' parameter");
             }
             if (getVersion() != null && !getVersion().contains("EE")) {
                 String watermark =
@@ -272,7 +269,7 @@ public class ExporterResource {
             out.flush();
             Converter converter = Converter.byType(type.toUpperCase());
             if (converter == null) {
-                throw new Exception("Missing converter.");
+                throw new SvgExportException(400, "Unknown chart type");
             }
             converter.convert(in, out, size);
             byte[] b = out.toByteArray();
@@ -293,9 +290,8 @@ public class ExporterResource {
             log.warn("Chart export to {} rejected: {}", type, e.getMessage());
             return Response.status(e.getHttpStatus()).entity(e.getMessage()).build();
         } catch (Exception e) {
-            log.error("Error exporting Chart to  " + type, e);
             return Response.serverError()
-                    .entity(e.getMessage())
+                    .entity(FailureText.of(log, "The chart export", e))
                     .status(Status.INTERNAL_SERVER_ERROR)
                     .build();
         }

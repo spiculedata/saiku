@@ -657,6 +657,21 @@ public class McpResource {
         }
     }
 
+    /** The place of the mistake; the message of the parser names our classes (saiku#2797). */
+    private static String where(JsonProcessingException e) {
+        StringBuilder path = new StringBuilder();
+        if (e instanceof com.fasterxml.jackson.databind.JsonMappingException mapping) {
+            for (com.fasterxml.jackson.databind.JsonMappingException.Reference step : mapping.getPath()) {
+                if (step.getFieldName() == null) {
+                    path.append('[').append(step.getIndex()).append(']');
+                } else {
+                    path.append(path.length() == 0 ? "" : ".").append(step.getFieldName());
+                }
+            }
+        }
+        return path.length() == 0 ? "" : ": '" + path + "' is unknown or has the wrong type";
+    }
+
     /** Bind a JSON args object to {@link org.saiku.service.ossie.ai.OssieAiQueryRequest}. */
     private org.saiku.service.ossie.ai.OssieAiQueryRequest toOssieAiQueryRequest(JsonNode args) {
         ObjectNode copy = args.isObject() ? ((ObjectNode) args).deepCopy() : MAPPER.createObjectNode();
@@ -664,7 +679,7 @@ public class McpResource {
         try {
             return MAPPER.treeToValue(copy, org.saiku.service.ossie.ai.OssieAiQueryRequest.class);
         } catch (JsonProcessingException e) {
-            throw new InvalidArgsException("invalid ossie query arguments: " + e.getMessage());
+            throw new InvalidArgsException("invalid ossie query arguments" + where(e));
         }
     }
 
@@ -736,7 +751,7 @@ public class McpResource {
         try {
             return MAPPER.treeToValue(copy, AiQueryRequest.class);
         } catch (JsonProcessingException e) {
-            throw new InvalidArgsException("invalid query arguments: " + e.getMessage());
+            throw new InvalidArgsException("invalid query arguments" + where(e));
         }
     }
 
