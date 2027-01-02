@@ -146,11 +146,23 @@ export function resolveCuts(
 	return { lowCut: lowT, highCut: highT };
 }
 
+/** A colour from a saved rule: hex or a name. It goes into a `style` attribute, where `red;position:fixed`
+ *  would style the whole page of everyone who opens the dashboard (saiku#2788). */
+function ownColor(value: unknown): string | undefined {
+	return typeof value === 'string' && /^(#[0-9a-f]{3,8}|[a-z]+)$/i.test(value) ? value : undefined;
+}
+
+/** As {@link ownColor}, or one of the theme defaults in this file. */
+function styleColor(value: string | undefined): string | undefined {
+	return value && /^var\(--saiku-[a-z0-9-]+(, ?#[0-9a-f]{3,8})?\)$/i.test(value)
+		? value
+		: ownColor(value);
+}
+
 /** Band → colour, honouring per-rule overrides then the default palette. */
 export function bandColor(band: Band, rule: ConditionalFormatRule): string | undefined {
 	if (band === 'none') return undefined;
-	const override = rule.colors?.[band];
-	return override ?? DEFAULT_BAND_COLORS[band];
+	return ownColor(rule.colors?.[band]) ?? DEFAULT_BAND_COLORS[band];
 }
 
 /** Compute the data-bar width (0–100%) for {@code value} relative to the
@@ -209,7 +221,7 @@ export function evaluateCell(
 		case 'bar': {
 			const width = barWidthPct(value, columnNumbers);
 			if (width === null) return {};
-			return { barWidthPct: width, barColor: rule.barColor ?? DEFAULT_BAR_COLOR };
+			return { barWidthPct: width, barColor: ownColor(rule.barColor) ?? DEFAULT_BAR_COLOR };
 		}
 		case 'background': {
 			const { lowCut, highCut } = resolveCuts(rule, columnNumbers);
@@ -276,10 +288,12 @@ export function formatCell(
  *  rendered as a left-anchored linear-gradient so it needs no extra DOM. */
 export function cellFormatToStyle(fmt: CellFormat): string | undefined {
 	const parts: string[] = [];
-	if (fmt.color) parts.push(`color: ${fmt.color}`);
-	if (fmt.backgroundColor) parts.push(`background-color: ${fmt.backgroundColor}`);
+	const color = styleColor(fmt.color);
+	const background = styleColor(fmt.backgroundColor);
+	if (color) parts.push(`color: ${color}`);
+	if (background) parts.push(`background-color: ${background}`);
 	if (fmt.barWidthPct != null) {
-		const color = fmt.barColor ?? DEFAULT_BAR_COLOR;
+		const color = styleColor(fmt.barColor) ?? DEFAULT_BAR_COLOR;
 		const w = Math.min(100, Math.max(0, fmt.barWidthPct));
 		// Tinted fill from the left edge to w%, transparent beyond.
 		parts.push(

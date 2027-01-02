@@ -30,3 +30,12 @@ export function normalizeUrlLike(s: string): string {
 	const stripped = s.replace(/^[\x00-\x20]+/, '').replace(/[\x00-\x20]+$/, '');
 	return stripped.replace(/[\t\r\n]/g, '');
 }
+
+/**
+ * True when a {@link normalizeUrlLike}-normalised reference stays on this origin: it has no scheme and
+ * does not start with two slashes. A backslash counts as a slash, because browsers read it as one:
+ * `/\\host/x` is `https://host/x` (saiku#2787).
+ */
+export function isLocalRef(ref: string): boolean {
+	return !/^[\\/]{2}/.test(ref) && !/^[a-z][a-z0-9+.-]*:/i.test(ref);
+}

@@ -20,6 +20,7 @@
  *
  * Pure (vitest env=node) — no DOM, no `window`, so both are SSR/test-safe.
  */
+import { isLocalRef } from '../lib/dashboard/urlNormalise';
 
 /** Raster `data:` images only. `data:image/svg+xml` is deliberately absent:
  *  an SVG document carries script/animation payloads that `<img>` would still
@@ -51,12 +52,8 @@ export function safeEmbedImageSrc(raw: string | null | undefined): string | null
 	const s = (raw ?? '').replace(CONTROL_CHARS, '').trim();
 	if (!s) return null;
 	if (ALLOWED_DATA_IMAGE.test(s)) return s;
-	// Protocol-relative host reference — an origin swap dressed as a path.
-	if (s.startsWith('//')) return null;
-	// Any explicit scheme is rejected outright.
-	if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return null;
-	// No scheme and not protocol-relative → relative / same-origin → allowed.
-	return s;
+	// Rejects any explicit scheme and a protocol-relative host: an origin swap dressed as a path.
+	return isLocalRef(s) ? s : null;
 }
 
 /** Tile spans are clamped to a sane grid so a hostile document cannot ask for a
