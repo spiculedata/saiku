@@ -133,14 +133,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "22"
-          # saiku#2530: a dispatch with `pr` executes PR content ON the
-          # default-branch ref, so its runs read AND save the default-branch
-          # cache scope — and Maven does not re-verify artifacts already in
-          # ~/.m2. PR builds therefore run with no Maven cache at all; normal
-          # runs (push / pull_request / plain dispatch) keep it. This job holds
-          # only `contents: read`, so the gate is accident-prevention, not a
-          # security boundary — the privileged push job restores nothing at all.
-          cache: ${{ needs.target.outputs.pr == '' && 'maven' || '' }}
+          # No Maven cache (saiku#2530, saiku#2806): a build of pull request code on the default branch's ref
+          # could have written it, and Maven does not check again what is already in ~/.m2.
 
       # Credentialed staging only (saiku#2492, design on #2459): the script
       # parses coordinates from the reactor poms as plain XML and runs
@@ -152,7 +146,16 @@ jobs:
         env:
           GH_PACKAGES_USER: ${{ github.actor }}
           GH_PACKAGES_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
-        run: ./scripts/stage-packages-artifacts.sh
+          # saiku#2805: the scripts that see the token come from the base branch, never from the
+          # pull request. They only read the checkout's poms, as XML.
+          SCRIPTS_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          git fetch -q --depth 1 origin "$SCRIPTS_REF"
+          mkdir -p "$RUNNER_TEMP/staging"
+          git archive "$SCRIPTS_REF" scripts/stage-packages-artifacts.sh .github/scripts/stage_packages_artifacts.py \
+            | tar -x -C "$RUNNER_TEMP/staging"
+          bash "$RUNNER_TEMP/staging/scripts/stage-packages-artifacts.sh" "$GITHUB_WORKSPACE"
 
       - name: Resolve project version
         id: ver
@@ -230,12 +233,14 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           REPO: ${{ github.repository }}
-          ACTOR: ${{ github.actor }}
+          # The author, not github.actor: a maintainer who presses "Update branch" on a Dependabot
+          # pull request is the actor of that run (saiku#2804).
+          AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
           set -euo pipefail
-          if [ "$EVENT_NAME" = "pull_request" ] && { [ "$HEAD_REPO" != "$REPO" ] || [ "$ACTOR" = "dependabot[bot]" ]; }; then
+          if [ "$EVENT_NAME" = "pull_request" ] && { [ "$HEAD_REPO" != "$REPO" ] || [ "$AUTHOR" = "dependabot[bot]" ]; }; then
             echo "push=false" >> "$GITHUB_OUTPUT"
-            echo "PR from $HEAD_REPO by $ACTOR: build only, no registry push."
+            echo "PR from $HEAD_REPO by $AUTHOR: build only, no registry push."
           else
             echo "push=true" >> "$GITHUB_OUTPUT"
           fi

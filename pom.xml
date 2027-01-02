@@ -68,26 +68,6 @@
             <releases><enabled>true</enabled></releases>
             <snapshots><enabled>false</enabled></snapshots>
         </repository>
-        <repository>
-            <id>apache</id>
-            <name>Apache repo</name>
-            <layout>default</layout>
-            <url>https://repository.apache.org/content/repositories/snapshots/</url>
-            <snapshots>
-                <enabled>true</enabled>
-            </snapshots>
-        </repository>
-
-        <repository>
-            <id>atlassian</id>
-            <name>Atlassian Public</name>
-            <layout>default</layout>
-            <url>https://maven.atlassian.com/content/repositories/atlassian-public</url>
-            <snapshots>
-                <enabled>true</enabled>
-            </snapshots>
-        </repository>
-
         <!-- Spicule-published Maven artifacts on GitHub Packages. GH Packages
              requires authentication for downloads even when the package is public;
              each <id> below needs a matching <server> entry in ~/.m2/settings.xml
@@ -402,6 +382,35 @@
         <url>http://jira.meteorite.bi/browse/SKU</url>
     </issueManagement>
     <profiles>
+        <!-- Release gate (saiku#2807): release.yml and release-prep.yml run
+             `mvn -Prelease-gate validate`, which fails while any dependency is a SNAPSHOT. A
+             snapshot can be republished with other content, so a release must not contain one. -->
+        <profile>
+            <id>release-gate</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-enforcer-plugin</artifactId>
+                        <version>3.5.0</version>
+                        <executions>
+                            <execution>
+                                <id>no-snapshots-in-a-release</id>
+                                <phase>validate</phase>
+                                <goals><goal>enforce</goal></goals>
+                                <configuration>
+                                    <rules>
+                                        <requireReleaseDeps>
+                                            <message>A release must not depend on a SNAPSHOT.</message>
+                                        </requireReleaseDeps>
+                                    </rules>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
         <!-- Phase 0 note: the legacy "ci" profile (which used to exclude the
              Pentaho plugin from the reactor) has been removed; its membership
              is now the default top-level <modules> list. -->

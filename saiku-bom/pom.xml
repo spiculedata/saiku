@@ -289,16 +289,6 @@
             <!-- avalon-framework-api / -impl 4.2.0 (2006!) were only needed to
                  override fop 2.2's transitive avalon coords. fop 2.6+ no longer
                  depends on avalon — removed. -->
-            <!-- batik-js was folded into batik-bridge in 1.10+; the 1.8 standalone
-                 artifact is what the legacy saiku-web pom still references. Keep
-                 a managed coords here but pin batik-js to the last published 1.x
-                 (1.8) since the bridge module supersedes it. The bridge bump to
-                 1.17 below picks up the JS engine internally. -->
-            <dependency>
-                <groupId>org.apache.xmlgraphics</groupId>
-                <artifactId>batik-js</artifactId>
-                <version>1.8</version>
-            </dependency>
 <!-- hamcrest 2.x unified all the split artifacts (hamcrest-core,
                  hamcrest-library, hamcrest-all) under org.hamcrest:hamcrest.
                  JUnit 4.13.x's Assume.assumeNotNull / assumeTrue calls
@@ -672,11 +662,6 @@
                 <groupId>commons-io</groupId>
                 <artifactId>commons-io</artifactId>
                 <version>2.22.0</version>
-            </dependency>
-            <dependency>
-                <groupId>commons-httpclient</groupId>
-                <artifactId>commons-httpclient</artifactId>
-                <version>20020423</version>
             </dependency>
             <dependency>
                 <groupId>com.fasterxml.jackson.core</groupId>

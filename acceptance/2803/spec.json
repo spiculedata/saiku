@@ -1,0 +1,22 @@
+{
+  "issue": 2803,
+  "title": "The Claude workflows use only the tools they name",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a repository with settings and hooks",
+      "then": "no Claude run loads them"
+    },
+    {
+      "id": "C2",
+      "given": "claude.yml",
+      "then": "it is as narrow as auto-review.yml"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

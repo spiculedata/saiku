@@ -272,6 +272,10 @@ yarn.lock
 
 # package.json Lock file
 package-lock.json
+# ... except for what is deployed or run from this repository (saiku#2807)
+!/telemetry/package-lock.json
+!/enigma/package-lock.json
+!/examples/mcp-agent/typescript/package-lock.json
 
 # dotenv environment variables file
 .env

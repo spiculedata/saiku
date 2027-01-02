@@ -65,6 +65,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
+          persist-credentials: false
 
       # Materialise the plugin marketplace at the pinned commit above, so the
       # `code-review` plugin comes from a reviewed SHA rather than whatever
@@ -93,6 +94,10 @@ jobs:
           plugin_marketplaces: ${{ env.MARKETPLACE_DIR }}
           plugins: 'code-review@claude-code-plugins'
           prompt: '/code-review:code-review ${{ github.repository }}/pull/${{ github.event.pull_request.number }}'
+          # saiku#2803: --setting-sources user keeps the repository's .claude/settings.json (its allow
+          # rules and its hooks, which run scripts from the checkout) out of this run.
+          claude_args: >-
+            --setting-sources user
           # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
           # or https://code.claude.com/docs/en/cli-reference for available options
 

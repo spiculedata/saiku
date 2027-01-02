@@ -14,13 +14,20 @@
 # Environment:
 #   GH_PACKAGES_USER / GH_PACKAGES_TOKEN        required (read:packages PAT)
 #   CHAINGUARD_JAVA_IDENTITY_ID / _TOKEN        required unless SKIP_CHAINGUARD=true
+#   WITHOUT_GH_PACKAGES=true                    leave the PAT out (artifacts were staged before; saiku#2805)
 #   SKIP_CHAINGUARD=true                        emergency bypass: plain Maven, loud warning
 #   CHAINGUARD_ONLY=true                        coverage mode: mirror central to Chainguard, NO fallback
 #   SETTINGS_FILE                               default ~/.m2/settings.xml
 set -euo pipefail
 
-: "${GH_PACKAGES_USER:?GH_PACKAGES_USER is empty}"
-: "${GH_PACKAGES_TOKEN:?GH_PACKAGES_TOKEN is empty - see AGENTS.md (GitHub Packages auth)}"
+github_servers=""
+if [ "${WITHOUT_GH_PACKAGES:-false}" != "true" ]; then
+  : "${GH_PACKAGES_USER:?GH_PACKAGES_USER is empty}"
+  : "${GH_PACKAGES_TOKEN:?GH_PACKAGES_TOKEN is empty - see AGENTS.md (GitHub Packages auth)}"
+  for id in mondrian-saiku olap4j olap4j-xmlaserver saiku-query ossie; do
+    github_servers="${github_servers}<server><id>github-${id}</id><username>${GH_PACKAGES_USER}</username><password>${GH_PACKAGES_TOKEN}</password></server>"
+  done
+fi
 SETTINGS_FILE="${SETTINGS_FILE:-$HOME/.m2/settings.xml}"
 CHAINGUARD_JAVA_URL="https://libraries.cgr.dev/java/"
 
@@ -46,11 +53,7 @@ umask 077
 cat >"$SETTINGS_FILE" <<XML
 <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
   <servers>
-    <server><id>github-mondrian-saiku</id><username>${GH_PACKAGES_USER}</username><password>${GH_PACKAGES_TOKEN}</password></server>
-    <server><id>github-olap4j</id><username>${GH_PACKAGES_USER}</username><password>${GH_PACKAGES_TOKEN}</password></server>
-    <server><id>github-olap4j-xmlaserver</id><username>${GH_PACKAGES_USER}</username><password>${GH_PACKAGES_TOKEN}</password></server>
-    <server><id>github-saiku-query</id><username>${GH_PACKAGES_USER}</username><password>${GH_PACKAGES_TOKEN}</password></server>
-    <server><id>github-ossie</id><username>${GH_PACKAGES_USER}</username><password>${GH_PACKAGES_TOKEN}</password></server>
+    ${github_servers}
     ${chainguard_server}
   </servers>
   ${mirror}

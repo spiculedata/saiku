@@ -39,7 +39,7 @@ setup() { # fresh fake world; sets FAKE, STATE, and PATH
   mkdir -p "$FAKE/registry" "$FAKE/tags" "$FAKE/containers" "$FAKE/labels" "$STATE"
   : >"$FAKE/imagelist"
   BIN="$FAKE/bin"; mkdir -p "$BIN"
-  cp "$SHIMS/docker" "$SHIMS/curl" "$BIN/"
+  cp "$SHIMS/docker" "$SHIMS/curl" "$SHIMS/cosign" "$BIN/"
   [[ "$HAVE_REAL_FLOCK" -eq 1 ]] || cp "$SHIMS/flock" "$BIN/"
   chmod +x "$BIN"/*
   # shellcheck disable=SC2123  # deliberate: the shims must win
@@ -170,6 +170,48 @@ test_successful_deploy() {
   run_deploy
   assert_eq "$RC" 0 "second exit"
   assert_eq "$(count_calls '^docker run')" 0 "idempotent: no second deploy"
+}
+
+test_unverified_image_is_refused() {
+  setup unsigned
+  set_green "$ID_B"; make_running saiku-demo "$ID_A"; touch "$FAKE/unsigned"
+  run_deploy
+  assert_eq "$RC" 1 "exit"
+  assert_contains "$OUT" "no valid build record" "says why"
+  assert_eq "$(count_calls '^docker (run|stop|rename)')" 0 "the image never runs and the live container stays"
+  assert_eq "$(cat "$FAKE/containers/saiku-demo/image")" "$ID_A" "still serving A"
+  assert_eq "$(webhooks)" 1 "one failure webhook"
+  OUT="$(env SAIKU_STATE_DIR="$STATE" bash "$SCRIPT" --check 2>&1)"; RC=$?
+  assert_eq "$RC" 1 "check mode reports it too"
+  rm "$FAKE/unsigned"
+  run_deploy SAIKU_NOW_EPOCH=$((NOW0 + 3600))
+  assert_eq "$RC" 0 "deployed once the record is there"
+}
+
+test_missing_verifier_is_a_refusal() {
+  setup nocosign
+  set_green "$ID_B"; make_running saiku-demo "$ID_A"
+  run_deploy SAIKU_COSIGN=no-such-cosign
+  assert_eq "$RC" 1 "exit"
+  assert_contains "$OUT" "cosign is not installed" "says why"
+  assert_eq "$(count_calls '^docker (run|stop|rename)')" 0 "nothing ran"
+}
+
+test_what_is_verified_and_how_it_runs() {
+  setup verify_args
+  set_green "$ID_B"; make_running saiku-demo "$ID_A"
+  run_deploy
+  local v; v="$(calls | grep '^cosign ')"
+  assert_contains "$v" "ghcr.io/spiculedata/saiku@$ID_B" "by digest"
+  assert_contains "$v" "docker.yml@refs/heads/development" "signer and branch"
+  assert_contains "$v" "--certificate-github-workflow-trigger push" "not an image built on request for a pull request"
+  local name args
+  for name in saiku-demo-candidate "saiku-demo "; do
+    args="$(calls | grep 'docker run' | grep -- "--name $name")"
+    assert_contains "$args" "--cap-drop=ALL" "$name: no capabilities"
+    assert_contains "$args" "--security-opt no-new-privileges" "$name: no new privileges"
+    assert_contains "$args" "--memory " "$name: memory limit"
+  done
 }
 
 test_candidate_health_failure_leaves_live_untouched() {

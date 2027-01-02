@@ -43,7 +43,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "22"
-          cache: maven
+          # No Maven cache (saiku#2806): a build of pull request code on the default branch's ref
+          # could have written it, and Maven does not check again what is already in ~/.m2.
       # Identical to ci.yml: five GH Packages registries, one classic PAT with
       # read:packages. The auto-issued GITHUB_TOKEN cannot read across orgs.
       - name: Configure Maven settings.xml
@@ -160,7 +161,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "22"
-          cache: maven
+          # No Maven cache (saiku#2806): a build of pull request code on the default branch's ref
+          # could have written it, and Maven does not check again what is already in ~/.m2.
       - name: Configure Maven settings.xml
         env:
           GH_PACKAGES_USER: ${{ github.actor }}

@@ -391,12 +391,11 @@ def repository_findings() -> dict[str, list[str]]:
 # saiku#2492 landed for the four same-repo jobs (ci.yml build/dist,
 # docker.yml build, release-prep.yml verify): each now stages the artifacts
 # via scripts/stage-packages-artifacts.sh and builds with no credential.
-# The two reusable-workflow callers below still hand BUILD_TOKEN to the
-# external spiculedata/acceptance-spec run-specs.yml / base-check.yml, whose
-# only surface for building is a build-command run with the secret in the
-# environment — removing these entries needs that repo to grow a
-# credentialed-staging / uncredentialed-build split, so they stay here until
-# then.
+# The two reusable-workflow callers below hand BUILD_TOKEN to the external
+# spiculedata/acceptance-spec run-specs.yml / base-check.yml. Since saiku#2805
+# their build-command stages with the base branch's script and then builds in a
+# process without the token, but the shared workflow's own shell still holds it.
+# The entries go when that repository has a separate step for staging.
 ALLOWED: dict[str, str] = {
     "ci.yml:run-specs": "remediation issue #2492 — needs a staging/build split in spiculedata/acceptance-spec",
     "ci.yml:spec-first": "remediation issue #2492 — needs a staging/build split in spiculedata/acceptance-spec",

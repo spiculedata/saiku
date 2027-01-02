@@ -4,7 +4,8 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -47,6 +48,44 @@ test('the workflow keeps its safety shape', () => {
   assert.match(code, /ISSUE_BODY: \$\{\{ github\.event\.issue\.body \}\}/);
   assert.doesNotMatch(code, /actions\/checkout/);
   assert.doesNotMatch(code, /^\s+uses:/m);
-  const scripts = code.slice(code.indexOf('run: |'));
-  assert.doesNotMatch(scripts, /\$\{\{/, 'no expression interpolation inside the script');
+  const scripts = [...code.matchAll(/^( +)run: \|\n((?:\1 .*\n|\n)*)/gm)].map((m) => m[2]);
+  assert.equal(scripts.length, 2);
+  for (const script of scripts) assert.doesNotMatch(script, /\$\{\{/, 'no expression interpolation inside a script');
+});
+
+// saiku#2806: the approval is for the text as the maintainer read it.
+const editedJob = workflow.slice(workflow.indexOf('\n  edited:'));
+const editedScript = editedJob
+  .slice(editedJob.indexOf('run: |\n') + 'run: |\n'.length)
+  .replace(/^ {10}/gm, '');
+
+function runEdited(permission) {
+  const dir = mkdtempSync(join(tmpdir(), 'issue-gate-'));
+  const log = join(dir, 'calls');
+  writeFileSync(log, '');
+  const answer = permission === null ? 'exit 1' : `echo ${permission}`;
+  writeFileSync(join(dir, 'gh'), `#!/bin/sh\necho "$*" >> "${log}"\n[ "$1" = api ] && { ${answer}; }\nexit 0\n`, { mode: 0o755 });
+  const run = spawnSync('bash', ['-e', '-c', editedScript], {
+    env: { PATH: `${dir}:${process.env.PATH}`, GH_REPO: 'o/r', ISSUE_NUMBER: '7', EDITOR: 'someone' },
+    encoding: 'utf8',
+  });
+  const calls = readFileSync(log, 'utf8');
+  rmSync(dir, { recursive: true });
+  assert.equal(run.status, 0, run.stderr);
+  return calls;
+}
+
+test('the gate also runs on edits, for approved issues only, when the title or the body changed', () => {
+  assert.match(workflow, /types: \[labeled, edited\]/);
+  assert.match(editedJob, /contains\(github\.event\.issue\.labels\.\*\.name, 'issue-approved'\)/);
+  assert.match(editedJob, /github\.event\.changes\.body != null \|\| github\.event\.changes\.title != null/);
+});
+
+test('an edit by someone without write access removes the label; a maintainer edit does not', () => {
+  for (const permission of ['read', 'triage', 'none', null]) {
+    assert.match(runEdited(permission), /issue edit 7 --remove-label issue-approved/, String(permission));
+  }
+  for (const permission of ['admin', 'maintain', 'write']) {
+    assert.doesNotMatch(runEdited(permission), /remove-label/, permission);
+  }
 });

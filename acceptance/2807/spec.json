@@ -1,0 +1,27 @@
+{
+  "issue": 2807,
+  "title": "Releases have no SNAPSHOT dependency and the small projects are pinned",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a SNAPSHOT dependency",
+      "then": "the release build fails"
+    },
+    {
+      "id": "C2",
+      "given": "the small npm and Python projects",
+      "then": "their dependencies are locked"
+    },
+    {
+      "id": "C3",
+      "given": "the old libraries",
+      "then": "each has a scan result and a decision"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

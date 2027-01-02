@@ -5,9 +5,12 @@ name: issue-gate
 # neither an "Acceptance criteria" heading nor a markdown task-list item, this removes the label
 # and explains why. The issue body reaches the shell only through an environment variable, never
 # through interpolation. The matching patterns are pinned by .github/scripts/issue-gate.test.mjs.
+#
+# An edit counts too (saiku#2806): a maintainer approved the text as it was. When someone without
+# write access changes the title or the body of an approved issue, the label goes away.
 on:
   issues:
-    types: [labeled]
+    types: [labeled, edited]
 
 permissions: {}
 
@@ -17,7 +20,7 @@ concurrency:
 
 jobs:
   gate:
-    if: github.event.label.name == 'issue-approved'
+    if: github.event.action == 'labeled' && github.event.label.name == 'issue-approved'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -38,3 +41,30 @@ jobs:
           fi
           gh issue edit "$ISSUE_NUMBER" --remove-label issue-approved
           gh issue comment "$ISSUE_NUMBER" --body "Removed \`issue-approved\`: this issue has no acceptance criteria. Add an **Acceptance criteria** heading, or a checklist (\`- [ ] ...\`) that says how done is verified, then re-apply the label. Agents only pick up issues that carry \`issue-approved\`."
+
+  edited:
+    if: >-
+      github.event.action == 'edited' &&
+      contains(github.event.issue.labels.*.name, 'issue-approved') &&
+      (github.event.changes.body != null || github.event.changes.title != null)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Withdraw the approval after an edit by a non-maintainer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          EDITOR: ${{ github.event.sender.login }}
+        run: |
+          # An error here (no such collaborator, API down) counts as no write access.
+          permission=$(gh api "repos/$GH_REPO/collaborators/$EDITOR/permission" --jq .permission || echo none)
+          case "$permission" in
+            admin|maintain|write)
+              echo "Edited by a maintainer; leaving issue-approved in place."
+              exit 0 ;;
+          esac
+          gh issue edit "$ISSUE_NUMBER" --remove-label issue-approved
+          gh issue comment "$ISSUE_NUMBER" --body "Removed \`issue-approved\`: the issue was edited after it was approved. A maintainer needs to read the new text and apply the label again."

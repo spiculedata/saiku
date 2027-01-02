@@ -126,10 +126,19 @@ jobs:
       # repos remain reachable after it (client-side fallback: Starter cannot enable Chainguard's
       # upstream policy). The log shows `Downloaded from chainguard-java:` vs `... from central:`.
       # `skip_chainguard` (workflow_dispatch only) is the deliberate, warned-about bypass.
-      - name: Configure Maven settings.xml
+      #
+      # saiku#2805: the PAT is used only to fetch the GitHub Packages artifacts, before any build code
+      # runs, and is not in settings.xml. The Chainguard token stays (plugins resolve during the build);
+      # it can only download public libraries.
+      - name: Stage GitHub Packages artifacts
         env:
           GH_PACKAGES_USER: ${{ github.actor }}
           GH_PACKAGES_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
+        run: ./scripts/stage-packages-artifacts.sh
+
+      - name: Configure Maven settings.xml
+        env:
+          WITHOUT_GH_PACKAGES: "true"
           CHAINGUARD_JAVA_IDENTITY_ID: ${{ secrets.CHAINGUARD_JAVA_IDENTITY_ID }}
           CHAINGUARD_JAVA_TOKEN: ${{ secrets.CHAINGUARD_JAVA_TOKEN }}
           SKIP_CHAINGUARD: ${{ github.event.inputs.skip_chainguard == 'true' }}
@@ -169,6 +178,9 @@ jobs:
           # rather than merged into it — one file per ecosystem keeps
           # `grype sbom:` / `jq` usage obvious for both.
           echo "ui_sbom_name=saiku-ui-sbom-${VERSION}.cdx.json" >> "$GITHUB_OUTPUT"
+
+      - name: No SNAPSHOT dependency in a release
+        run: mvn -B -ntp -Prelease-gate validate
 
       - name: "mvn verify (fail-fast: spotless + tests)"
         # Defence in depth — branch protection SHOULD have caught any

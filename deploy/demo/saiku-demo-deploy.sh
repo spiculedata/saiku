@@ -21,6 +21,10 @@
 #             1 deploy or pull failed (previous version still serving),
 #             2 deploy AND rollback failed - the demo needs a human.
 #
+# The image is trusted only after its signed build record was checked (saiku#2804): built by
+# docker.yml, from a push to `development`. A tag alone is not enough: any job that can write
+# packages can move it, and an image built on request for a pull request is signed too.
+#
 # No CI credential lives on this host and no host credential lives on GitHub: the
 # VM only ever pulls. The script never prints environment values. Config comes
 # from the environment (see saiku-demo-deploy.env.example); every decision is a
@@ -34,6 +38,7 @@ err() { printf '%s: ERROR: %s\n' "$SELF" "$*" >&2; }
 
 readonly MCP_INIT_BODY='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"saiku-demo-deploy","version":"1"}}}'
 readonly NAME_RE='^[A-Za-z0-9][A-Za-z0-9_.-]*$'
+readonly DIGEST_RE='^sha256:[0-9a-f]{64}$'
 readonly IMAGE_ID_RE='^sha256:[0-9a-f]{64}$'
 readonly REV_RE='^[0-9a-f]{7,40}$'
 readonly PORT_RE='^[0-9]{1,5}$'
@@ -141,6 +146,9 @@ config() {
   SMOKE_PASS="${SAIKU_SMOKE_PASS:-admin}"
   SMOKE_WRONG_PASS="not-${SMOKE_PASS}" # deliberately wrong: must be refused with 401
   CANDIDATE_MEMORY="${SAIKU_CANDIDATE_MEMORY:-1536m}"
+  MEMORY="${SAIKU_MEMORY:-3g}"
+  COSIGN="${SAIKU_COSIGN:-cosign}"
+  SIGNER="${SAIKU_IMAGE_SIGNER:-https://github.com/spiculedata/saiku/.github/workflows/docker.yml@refs/heads/development}"
   CANDIDATE_TMPFS_SIZE="${SAIKU_CANDIDATE_TMPFS_SIZE:-1g}"
   HEALTH_ATTEMPTS="${SAIKU_HEALTH_ATTEMPTS:-60}"
   HEALTH_INTERVAL="${SAIKU_HEALTH_INTERVAL:-5}"
@@ -193,6 +201,29 @@ acquire_lock() {
 # ---------------------------------------------------------------------------
 
 image_id() { docker image inspect --format '{{.Id}}' "$1" 2>/dev/null; }
+
+# pull_digest: pulls the green tag and prints the digest the registry served for it.
+pull_digest() {
+  local out digest
+  out="$(docker pull "$IMAGE_REPO:$GREEN_TAG")" || return 1
+  digest="$(sed -n 's/^Digest: //p' <<<"$out" | head -n 1)"
+  [[ "$digest" =~ $DIGEST_RE ]] || return 1
+  echo "$digest"
+}
+
+# verify_image <digest>: 0 only if this exact image has a valid, logged build record signed by
+# docker.yml on `development` for a push. No credential is needed. Any doubt is a refusal.
+verify_image() {
+  command -v "$COSIGN" >/dev/null 2>&1 || { err "cosign is not installed; cannot verify the image"; return 1; }
+  # systemd gives a service no HOME; cosign keeps its trust root there.
+  HOME="${HOME:-$STATE_DIR}" TUF_ROOT="$STATE_DIR/sigstore" "$COSIGN" verify-attestation \
+    --new-bundle-format \
+    --type slsaprovenance1 \
+    --certificate-identity "$SIGNER" \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate-github-workflow-trigger push \
+    "$IMAGE_REPO@$1" >/dev/null 2>"$STATE_DIR/verify.log"
+}
 
 image_rev() { # short revision label for log lines; empty if absent/odd
   local rev
@@ -290,6 +321,7 @@ candidate_smoke() { # <image_id>
   remove_container "$CAND_NAME"
   docker run -d --name "$CAND_NAME" \
     --memory "$CANDIDATE_MEMORY" \
+    --cap-drop=ALL --security-opt no-new-privileges --pids-limit 1024 \
     --tmpfs "/app/saiku-home:rw,uid=10001,gid=10001,mode=0755,size=$CANDIDATE_TMPFS_SIZE" \
     -p 127.0.0.1::8080 \
     -e SAIKU_DEMO=true \
@@ -312,6 +344,8 @@ candidate_cleanup() { remove_container "$CAND_NAME"; }
 
 run_real() { # <image ref or id>
   local -a args=(-d --name "$CONTAINER" --restart unless-stopped
+    --memory "$MEMORY"
+    --cap-drop=ALL --security-opt no-new-privileges --pids-limit 1024
     -p "$PUBLISH:8080"
     -v "$HOME_DIR:/app/saiku-home"
     -e SAIKU_DEMO=true
@@ -472,9 +506,10 @@ main() {
   acquire_lock
   trap candidate_cleanup EXIT
 
-  docker pull --quiet "$IMAGE_REPO:$GREEN_TAG" >/dev/null || { err "pull of $IMAGE_REPO:$GREEN_TAG failed"; exit 1; }
-  local cand run is_running action
-  cand="$(image_id "$IMAGE_REPO:$GREEN_TAG")"
+  local digest cand run is_running action
+  digest="$(pull_digest)" || { err "pull of $IMAGE_REPO:$GREEN_TAG failed"; exit 1; }
+  # By digest from here on, so that what was checked is what runs.
+  cand="$(image_id "$IMAGE_REPO@$digest")"
   [[ "$cand" =~ $IMAGE_ID_RE ]] || { err "unexpected image id for $GREEN_TAG: '$cand'"; exit 1; }
 
   run=""
@@ -493,14 +528,22 @@ main() {
     exit 0
   fi
 
+  if [[ "$check_only" != "true" ]] && should_skip_failed "$cand" "$(state_get failed_id)" "$(state_get failed_at)" "$NOW" "$FAIL_BACKOFF"; then
+    err "candidate $(short "$cand") failed earlier; not retrying for ${FAIL_BACKOFF}s (promote a fixed or older sha)"
+    exit 1
+  fi
+
+  if ! verify_image "$digest"; then
+    err "no valid build record for $IMAGE_REPO@$digest; live container untouched (details: $STATE_DIR/verify.log)"
+    if [[ "$check_only" != "true" ]]; then
+      notify failed "$cand" "saiku demo deploy REFUSED: image $(short "$digest") has no valid build record"
+    fi
+    exit 1
+  fi
+
   if [[ "$check_only" == "true" ]]; then
     log "check only: would deploy $(short "$cand") (rev $(image_rev "$cand")) over ${run:+$(short "$run")}${run:-nothing}"
     exit 0
-  fi
-
-  if should_skip_failed "$cand" "$(state_get failed_id)" "$(state_get failed_at)" "$NOW" "$FAIL_BACKOFF"; then
-    err "candidate $(short "$cand") failed earlier; not retrying for ${FAIL_BACKOFF}s (promote a fixed or older sha)"
-    exit 1
   fi
 
   local rc=0
