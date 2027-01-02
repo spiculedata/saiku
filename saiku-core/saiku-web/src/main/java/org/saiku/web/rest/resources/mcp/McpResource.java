@@ -18,14 +18,18 @@ import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import java.net.URI;
 import org.saiku.service.olap.ai.AiQueryRequest;
 import org.saiku.service.olap.ai.AiSchemaConverter;
 import org.saiku.service.olap.ai.OlapAiCubeMetadataService;
 import org.saiku.service.olap.ai.audit.AiAuditEntry;
 import org.saiku.service.olap.ai.audit.AiAuditLog;
 import org.saiku.web.rest.resources.AiQueryResource;
+import org.saiku.web.security.ratelimit.AiRateLimiter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 /**
  * Native streamable-http MCP endpoint. Replaces the standalone saiku-mcp
@@ -120,6 +124,12 @@ public class McpResource {
     @Consumes(MediaType.APPLICATION_JSON)
     @Produces(MediaType.APPLICATION_JSON)
     public Response handle(JsonNode request, @HeaderParam(SESSION_HEADER) String sessionId) {
+        if (!isFromAllowedOrigin()) {
+            return Response.status(Response.Status.FORBIDDEN)
+                    .entity(java.util.Map.of("error", "this origin is not allowed"))
+                    .type(MediaType.APPLICATION_JSON)
+                    .build();
+        }
         if (request == null || !request.isObject()) {
             return rpcError(null, RPC_INVALID_REQUEST, "Request body must be a JSON-RPC object", null);
         }
@@ -210,6 +220,42 @@ public class McpResource {
         return rpcResult(idNode, result, newSessionId);
     }
 
+    private AiRateLimiter toolCallLimiter =
+            AiRateLimiter.sharedFromProperty("mcp.tools.call", "saiku.mcp.ratelimit.maxPerMinute", 300);
+
+    public void setToolCallLimiter(AiRateLimiter toolCallLimiter) {
+        this.toolCallLimiter = toolCallLimiter;
+    }
+
+    /**
+     * The transport asks for this check: a page on another site must not talk to the endpoint with a
+     * visitor's login (saiku#2795). Clients other than browsers send no {@code Origin}. More origins can
+     * be allowed with {@code saiku.mcp.allowedOrigins}, separated by commas.
+     */
+    static boolean isAllowedOrigin(String origin, String serverName) {
+        if (origin == null || origin.isBlank()) {
+            return true;
+        }
+        for (String allowed : System.getProperty("saiku.mcp.allowedOrigins", "").split(",")) {
+            if (origin.equalsIgnoreCase(allowed.trim())) {
+                return true;
+            }
+        }
+        try {
+            String host = URI.create(origin).getHost();
+            return host != null && host.equalsIgnoreCase(serverName);
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private static boolean isFromAllowedOrigin() {
+        return !(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes)
+                || isAllowedOrigin(
+                        attributes.getRequest().getHeader("Origin"),
+                        attributes.getRequest().getServerName());
+    }
+
     private Response handleToolsCall(JsonNode idNode, JsonNode params, String sessionId) {
         if (params == null || !params.isObject()) {
             auditToolCall(
@@ -222,6 +268,11 @@ public class McpResource {
                     "invalid_params");
             return rpcError(
                     idNode, RPC_INVALID_PARAMS, "tools/call requires params.name + params.arguments", sessionId);
+        }
+        // saiku#2795. Not audited: a flood of refused calls must not fill the log either.
+        String caller = auditUser();
+        if (!toolCallLimiter.tryAcquire(caller == null ? "anonymous" : caller)) {
+            return rpcError(idNode, RPC_INTERNAL_ERROR, "Too many tool calls. Please retry shortly.", sessionId);
         }
         String name = textOrNull(params.get("name"));
         if (name == null) {

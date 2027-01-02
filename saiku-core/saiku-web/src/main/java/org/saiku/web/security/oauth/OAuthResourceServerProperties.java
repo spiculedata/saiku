@@ -32,6 +32,8 @@ import org.slf4j.LoggerFactory;
  *   <li>{@code saiku.oauth.roleClaim} — which claim carries the caller's groups/roles. Supports a
  *       dotted path for nested claims (Keycloak's {@code realm_access.roles}). Defaults to {@code
  *       "roles"}.
+ *   <li>{@code saiku.oauth.requiredScope} — the scope a token must have, {@code mcp:query} by default.
+ *       Set it to nothing if the IdP cannot issue one.
  *   <li>{@code saiku.oauth.roleMapping.<claimValue>=<saikuRole>} — maps one claim value to a Saiku
  *       role name. Only mapped values are granted: an unmapped claim value yields no authority at
  *       all (saiku#2543 — an unmapped value must never be able to mint {@code ROLE_ADMIN}).
@@ -45,6 +47,8 @@ public final class OAuthResourceServerProperties {
     public static final String PROP_AUDIENCE = "saiku.oauth.audience";
     public static final String PROP_RESOURCE = "saiku.oauth.resource";
     public static final String PROP_ROLE_CLAIM = "saiku.oauth.roleClaim";
+    public static final String PROP_REQUIRED_SCOPE = "saiku.oauth.requiredScope";
+    public static final String DEFAULT_REQUIRED_SCOPE = "mcp:query";
     public static final String PROP_ROLE_MAPPING_PREFIX = "saiku.oauth.roleMapping.";
     public static final String DEFAULT_ROLE_CLAIM = "roles";
 
@@ -53,13 +57,20 @@ public final class OAuthResourceServerProperties {
     private final String resource;
     private final String roleClaim;
     private final Map<String, String> roleMapping;
+    private final String requiredScope;
 
     OAuthResourceServerProperties(
-            String issuerUri, String audience, String resource, String roleClaim, Map<String, String> roleMapping) {
+            String issuerUri,
+            String audience,
+            String resource,
+            String roleClaim,
+            Map<String, String> roleMapping,
+            String requiredScope) {
         this.issuerUri = blankToNull(issuerUri);
         this.audience = blankToNull(audience);
         this.resource = blankToNull(resource);
         this.roleClaim = (roleClaim == null || roleClaim.isBlank()) ? DEFAULT_ROLE_CLAIM : roleClaim.trim();
+        this.requiredScope = blankToNull(requiredScope == null ? DEFAULT_REQUIRED_SCOPE : requiredScope);
         this.roleMapping = roleMapping == null ? Collections.emptyMap() : Map.copyOf(roleMapping);
         // saiku#2543: fail closed on a half-configured OAuth mode. Without an audience check every
         // token the issuer signed for any client would be accepted, so an issuer WITHOUT an audience
@@ -92,7 +103,8 @@ public final class OAuthResourceServerProperties {
                 props.getProperty(PROP_AUDIENCE),
                 props.getProperty(PROP_RESOURCE),
                 props.getProperty(PROP_ROLE_CLAIM),
-                mapping);
+                mapping,
+                props.getProperty(PROP_REQUIRED_SCOPE));
     }
 
     /** Whether the OAuth resource-server path is properly configured and enabled. Requires BOTH
@@ -102,6 +114,11 @@ public final class OAuthResourceServerProperties {
      *  rejected. */
     public boolean isEnabled() {
         return issuerUri != null && audience != null;
+    }
+
+    /** The scope that a token needs (saiku#2795), or null if the operator has set it to nothing. */
+    public String getRequiredScope() {
+        return requiredScope;
     }
 
     public String getIssuerUri() {

@@ -1730,6 +1730,13 @@ public class AiQueryResource {
     @Path("/ask/mcp/{pendingId}/approve")
     @Produces("text/event-stream")
     public Response approveMcpToolCall(@PathParam("pendingId") String pendingId) {
+        // saiku#2795: parked calls could be approved after the budget was spent. Nothing is consumed
+        // here, so a refused approval can be repeated.
+        aiPolicyGuard.assertCanSend(org.saiku.service.olap.ai.AiDataKind.AGGREGATED_RESULT_VALUES);
+        Response refused = startAsk();
+        if (refused != null) {
+            return refused;
+        }
         org.saiku.web.security.ratelimit.AiCostBudget.ChainSlot slot = aiCostBudget.tryAcquireChainSlot();
         if (slot == null) {
             return askLimitResponse(429, "Too many AI chains in progress on this instance. Please retry shortly.");
@@ -4210,6 +4217,11 @@ public class AiQueryResource {
         if (sizeViolation != null) {
             return askLimitResponse(sizeViolation.isPayloadTooLarge() ? 413 : 400, sizeViolation.getMessage());
         }
+        return startAsk();
+    }
+
+    /** The part of the preamble that also holds for a resumed chain: rate, daily budget, provider. */
+    private Response startAsk() {
         if (!askRateLimiter.tryAcquire(askRateKey())) {
             return askLimitResponse(
                     429,

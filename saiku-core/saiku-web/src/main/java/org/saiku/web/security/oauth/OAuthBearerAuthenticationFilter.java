@@ -9,7 +9,10 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import org.saiku.web.security.RequestPaths;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -102,6 +105,15 @@ public class OAuthBearerAuthenticationFilter extends OncePerRequestFilter {
             return;
         }
 
+        String scope = properties.getRequiredScope();
+        if (scope != null && !scopesOf(jwt).contains(scope)) {
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            response.setHeader("WWW-Authenticate", "Bearer error=\"insufficient_scope\", scope=\"" + scope + "\"");
+            response.setContentType("application/json");
+            response.getWriter().write("{\"error\":\"insufficient_scope\"}");
+            return;
+        }
+
         List<GrantedAuthority> authorities = roleMapper.mapAuthorities(jwt);
         JwtAuthenticationToken authentication = new JwtAuthenticationToken(jwt, authorities, jwt.getSubject());
         // saiku#2543 / saiku#2520: install the JWT identity in a FRESH context, never in the one the outer
@@ -117,6 +129,20 @@ public class OAuthBearerAuthenticationFilter extends OncePerRequestFilter {
         } finally {
             SecurityContextHolder.setContext(previous);
         }
+    }
+
+    /** {@code scope} (RFC 9068) or {@code scp} (Entra, Okta), as text with blanks or as a list. */
+    private static Set<String> scopesOf(Jwt jwt) {
+        Set<String> scopes = new HashSet<>();
+        for (String claim : new String[] {"scope", "scp"}) {
+            Object value = jwt.getClaims().get(claim);
+            if (value instanceof String text) {
+                scopes.addAll(List.of(text.trim().split("\\s+")));
+            } else if (value instanceof Collection<?> list) {
+                list.forEach(item -> scopes.add(String.valueOf(item)));
+            }
+        }
+        return scopes;
     }
 
     private static void unauthorized(HttpServletResponse response) throws IOException {

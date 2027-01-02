@@ -883,4 +883,43 @@ public class McpResourceTest {
             return Response.status(orig.getStatus()).entity(entity).build();
         }
     }
+
+    /** saiku#2795: a page on another site must not use a visitor's login here. */
+    @Test
+    public void aBrowserFromAnotherSiteIsRefused() throws Exception {
+        for (String[] c : new String[][] {
+            {"https://other.example", "403"}, {"null", "403"}, {"https://saiku.example", "200"}, {null, "200"}
+        }) {
+            org.springframework.mock.web.MockHttpServletRequest request =
+                    new org.springframework.mock.web.MockHttpServletRequest();
+            request.setServerName("saiku.example");
+            if (c[0] != null) {
+                request.addHeader("Origin", c[0]);
+            }
+            org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                    new org.springframework.web.context.request.ServletRequestAttributes(request));
+            try {
+                int status = resource.handle(rpc("initialize", 1, MAPPER.createObjectNode()), null)
+                        .getStatus();
+                assertEquals(c[0], Integer.parseInt(c[1]), status);
+            } finally {
+                org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+            }
+        }
+    }
+
+    @Test
+    public void toolCallsHaveALimitAndShortAuditEntries() throws Exception {
+        AiAuditLog auditLog = wireAuditLog();
+        new org.springframework.beans.BeanWrapperImpl(resource)
+                .setPropertyValue("toolCallLimiter", new org.saiku.web.security.ratelimit.AiRateLimiter(1, 60_000L));
+        String sid = initSession();
+        ObjectNode params = callParams("x".repeat(1024 * 1024), MAPPER.createObjectNode());
+        resource.handle(rpc("tools/call", 2, params), sid);
+        assertTrue(Files.size(auditLog.getFile()) < 4096);
+
+        Response limited = resource.handle(rpc("tools/call", 3, params), sid);
+        assertTrue(MAPPER.valueToTree(limited.getEntity()).toString().contains("Too many tool calls"));
+        assertEquals(1, auditLog.count());
+    }
 }

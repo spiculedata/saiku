@@ -144,4 +144,54 @@ public class AiAuditLogTest {
         assertNull(AiAuditLog.fingerprint(null));
         assertNull(AiAuditLog.fingerprint(java.util.Collections.emptyList()));
     }
+
+    /** saiku#2795: a tool name is as long as the caller likes. */
+    @Test
+    public void longTextIsCut() throws Exception {
+        AiAuditLog auditLog = newLog();
+        AiAuditEntry e = entry("alice", AiAuditEntry.OUTCOME_ERROR);
+        e.tool = "x".repeat(1024 * 1024);
+        auditLog.record(e);
+        assertTrue(java.nio.file.Files.size(auditLog.getFile()) < 4096);
+    }
+
+    @Test
+    public void aFullFileIsSetAsideAndStillRead() throws Exception {
+        System.setProperty("ai.audit.maxFileMb", "1");
+        try {
+            AiAuditLog auditLog = newLog();
+            for (int file = 0; file < 2; file++) {
+                auditLog.record(entry("first" + file, AiAuditEntry.OUTCOME_SUCCESS));
+                // Blank lines are no records; they only fill the file.
+                java.nio.file.Files.write(
+                        auditLog.getFile(),
+                        "\n".repeat(1024 * 1024).getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                        java.nio.file.StandardOpenOption.APPEND);
+            }
+            auditLog.record(entry("last", AiAuditEntry.OUTCOME_SUCCESS));
+
+            assertTrue("the current file is small", java.nio.file.Files.size(auditLog.getFile()) < 4096);
+            assertEquals(3L, auditLog.count());
+            assertEquals(3, auditLog.getFile().getParent().toFile().list().length);
+            assertEquals("last", auditLog.recent(1, 0, null, null).get(0).user);
+        } finally {
+            System.clearProperty("ai.audit.maxFileMb");
+        }
+    }
+
+    /** The file is read in blocks of 64 KB from the end; lines cross the block borders. */
+    @Test
+    public void aLongFileIsPagedInOrder() {
+        AiAuditLog auditLog = newLog();
+        for (int i = 0; i < 1500; i++) {
+            auditLog.record(entry("usér" + i, AiAuditEntry.OUTCOME_SUCCESS));
+        }
+        List<AiAuditEntry> all = auditLog.recent(5000, 0, null, null);
+        assertEquals(1500, all.size());
+        for (int i = 0; i < 1500; i++) {
+            assertEquals("usér" + (1499 - i), all.get(i).user);
+        }
+        assertEquals("usér1399", auditLog.recent(1, 100, null, null).get(0).user);
+        assertEquals(1500L, auditLog.count());
+    }
 }

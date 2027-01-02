@@ -690,6 +690,7 @@
         <!-- saiku#2529: the explain narrative is a real provider turn — same shared cost budget
              as the ask surfaces. -->
         <property name="aiCostBudget" ref="aiCostBudget"/>
+        <property name="askRateLimiter" ref="aiQueryAskRateLimiter"/>
     </bean>
 
     <!-- Ossie AI Query API (#1394) — parallel to aiQueryResource but for semantic-YAML
@@ -752,6 +753,8 @@
              the guard at every data endpoint since saiku#2322), but wiring it here means audit
              logs show the policy gate at the entry point too. -->
         <property name="aiPolicyGuard" ref="aiPolicyGuard"/>
+        <!-- saiku#2795: the resources are called in-process, past the audit filter. -->
+        <property name="auditLog" ref="aiAuditLog"/>
         <property name="serverVersion" value="${saiku.version:4.6.0}"/>
     </bean>
 

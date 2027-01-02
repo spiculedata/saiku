@@ -35,6 +35,15 @@ public final class AiAskGuard {
     /** Max combined characters across the question + all history content. */
     public static final int MAX_TOTAL_CHARS = intProp("saiku.ai.ask.maxTotalChars", 40_000);
 
+    /** Max characters in {@code cellsetDigest}. */
+    public static final int MAX_DIGEST_CHARS = intProp("saiku.ai.ask.maxDigestChars", 60_000);
+
+    /** Max characters in {@code currentQuery}, as JSON. */
+    public static final int MAX_CURRENT_QUERY_CHARS = intProp("saiku.ai.ask.maxCurrentQueryChars", 40_000);
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper MAPPER =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
     /**
      * @return the first size violation found, or {@code null} if the request is
      *     within all limits. A {@code null} body is treated as in-bounds — the
@@ -47,6 +56,17 @@ public final class AiAskGuard {
             for (AiAskApi.NlAskMessageDto m : body.getHistory()) {
                 historyContents.add(m == null ? null : m.getContent());
             }
+        }
+        // saiku#2795: these two go to the provider as well.
+        String digest = body.getCellsetDigest();
+        if (digest != null && digest.length() > MAX_DIGEST_CHARS) {
+            return new Violation(
+                    "cellsetDigest", "cellsetDigest exceeds the " + MAX_DIGEST_CHARS + "-character limit.", true);
+        }
+        if (body.getCurrentQuery() != null
+                && MAPPER.valueToTree(body.getCurrentQuery()).toString().length() > MAX_CURRENT_QUERY_CHARS) {
+            return new Violation(
+                    "currentQuery", "currentQuery exceeds the " + MAX_CURRENT_QUERY_CHARS + "-character limit.", true);
         }
         return checkSize(body.getQuestion(), historyContents);
     }

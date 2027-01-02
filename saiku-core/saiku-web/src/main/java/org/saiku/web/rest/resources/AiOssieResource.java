@@ -1077,6 +1077,11 @@ public class AiOssieResource {
                     .build();
         } catch (OssieAiValidationException e) {
             return badRequest(e.getField(), e.getMessage(), e.getAvailable());
+        } catch (OssieAsyncQueryService.TooManyQueriesException e) {
+            return Response.status(429)
+                    .entity(Map.of("status", "RATE_LIMITED", "error", e.getMessage()))
+                    .type(MediaType.APPLICATION_JSON)
+                    .build();
         } catch (Exception e) {
             log.error("Ossie AI async submit failed", e);
             return serverError("submit", e);
