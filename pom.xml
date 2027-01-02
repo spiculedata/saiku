@@ -268,7 +268,7 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-enforcer-plugin</artifactId>
-                <version>3.5.0</version>
+                <version>3.8.0</version>
                 <executions>
                     <execution>
                         <id>ban-hadoop-and-log4j1</id>
@@ -392,7 +392,7 @@
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-enforcer-plugin</artifactId>
-                        <version>3.5.0</version>
+                        <version>3.8.0</version>
                         <executions>
                             <execution>
                                 <id>no-snapshots-in-a-release</id>
