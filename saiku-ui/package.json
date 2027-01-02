@@ -67,7 +67,7 @@
 		"prettier": "^3.10.2",
 		"prettier-plugin-svelte": "~4.1.1",
 		"prettier-plugin-tailwindcss": "^0.8.1",
-		"storybook": "^10.6.8",
+		"storybook": "^11.1.0",
 		"svelte": "^5.61.0",
 		"svelte-check": "^4.8.0",
 		"tailwindcss": "^4.3.1",
