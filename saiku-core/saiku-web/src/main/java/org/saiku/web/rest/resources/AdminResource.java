@@ -351,6 +351,12 @@ public class AdminResource {
         try {
             datasourceService.addSchema(schema, path, name);
             return Response.ok().entity(datasourceService.getAvailableSchema()).build();
+        } catch (IllegalArgumentException e) {
+            // saiku#2800: our own text about the schema
+            return Response.status(Response.Status.BAD_REQUEST)
+                    .entity(e.getMessage())
+                    .type("text/plain")
+                    .build();
         } catch (Exception e) {
             log.error("Error uploading schema: " + name, e);
             return Response.serverError()
@@ -389,6 +395,12 @@ public class AdminResource {
         try {
             datasourceService.addSchema(schema, path, name);
             return Response.ok().entity(datasourceService.getAvailableSchema()).build();
+        } catch (IllegalArgumentException e) {
+            // saiku#2800: our own text about the schema
+            return Response.status(Response.Status.BAD_REQUEST)
+                    .entity(e.getMessage())
+                    .type("text/plain")
+                    .build();
         } catch (Exception e) {
             log.error("Error uploading schema: " + name, e);
             return Response.serverError()

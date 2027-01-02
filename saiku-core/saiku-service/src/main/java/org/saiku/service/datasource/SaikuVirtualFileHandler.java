@@ -40,8 +40,8 @@ import org.slf4j.LoggerFactory;
  * a no-arg constructor, so the repository is injected through {@link #setRepositoryReader} at
  * startup rather than through the constructor. Until that call lands — and for every reference this
  * class doesn't own — reads are delegated to Mondrian's stock {@link ApacheVfs2VirtualFileHandler},
- * except that {@code http(s)} catalogs are refused (saiku#2320, operator opt-in via
- * {@link #ALLOW_HTTP_CATALOG_PROPERTY}).
+ * except that only a few schemes are accepted, see {@link #checkScheme} ({@code http(s)} needs
+ * {@link #ALLOW_HTTP_CATALOG_PROPERTY}), and that {@code file:} and {@code res:} are read here.
  *
  * <p>Reads go through a {@link Function} rather than the filesystem so this holds for repository
  * backends with no filesystem at all — Saiku Cloud overrides {@code createRepositoryManager()} to
@@ -186,8 +186,25 @@ public class SaikuVirtualFileHandler implements VirtualFileHandler {
         return null;
     }
 
+    /** Every schema that Mondrian reads passes here, so this is also where its classes are checked. */
     @Override
     public InputStream readVirtualFile(String url) throws IOException {
+        byte[] schema;
+        try (InputStream in = open(url)) {
+            schema = in.readAllBytes();
+        } catch (IllegalArgumentException refused) {
+            throw new FileNotFoundException(refused.getMessage());
+        }
+        try {
+            SchemaClassPolicy.check(new String(schema, StandardCharsets.UTF_8));
+        } catch (IllegalArgumentException refused) {
+            log.warn("Refused the schema of catalog {}: {}", url, refused.getMessage());
+            throw new IOException(refused.getMessage(), refused);
+        }
+        return new ByteArrayInputStream(schema);
+    }
+
+    private InputStream open(String url) throws IOException {
         Function<String, String> reader = repositoryReader;
         // saiku#1872: an in-flight preview schema wins over the repository. Checked first so a
         // preview never depends on repository state, and so the reserved prefix cannot be
@@ -234,24 +251,133 @@ public class SaikuVirtualFileHandler implements VirtualFileHandler {
             throw new FileNotFoundException("No schema in the Saiku repository for catalog " + url + " (tried "
                     + MondrianCatalogResolver.candidatePaths(url) + ")");
         }
-        SchemaFileAccessGuard guard = fileGuard;
-        if (guard != null && url != null && url.trim().startsWith("file:")) {
-            guard.assertReadable(java.nio.file.Path.of(stripFileScheme(url.trim())));
+        checkScheme(url);
+        InputStream local = openLocal(url, fileGuard);
+        return local != null ? local : delegate.readVirtualFile(url.trim());
+    }
+
+    private static final String RESOURCE_PREFIX = "schemas/";
+
+    /**
+     * The schemes a catalog may have (saiku#2801). Commons VFS knows many more, and some of them wrap a
+     * file or fetch from the network: {@code jar:file:///…!/x}, {@code zip:}, {@code ftp:}, {@code http4:}.
+     *
+     * @throws IllegalArgumentException if {@code catalog} has another one
+     */
+    static void checkScheme(String catalog) {
+        String scheme = schemeOf(catalog);
+        switch (scheme) {
+            case "", "mondrian", "file":
+                break;
+            case "res":
+                if (!resourceName(catalog).startsWith(RESOURCE_PREFIX)
+                        || resourceName(catalog).contains("..")) {
+                    throw new IllegalArgumentException(
+                            "a res: catalog must be below res:" + RESOURCE_PREFIX + " on the classpath");
+                }
+                break;
+            case "http", "https":
+                // saiku#2320: this server would fetch it.
+                if (!allowHttpCatalogs()) {
+                    log.warn(
+                            "Refused an http(s) Mondrian catalog: fetching it would read from the network ({})",
+                            ALLOW_HTTP_CATALOG_PROPERTY);
+                    throw new IllegalArgumentException("Refused http(s) Mondrian catalog reference (an admin may allow"
+                            + " it with -D" + ALLOW_HTTP_CATALOG_PROPERTY + "=true)");
+                }
+                break;
+            default:
+                throw new IllegalArgumentException(
+                        "Mondrian catalogs of this kind are not supported; use mondrian://" + " or file:");
         }
-        // saiku#2320: an http(s) catalog is fetched by THIS server (the delegated VFS handler),
-        // so a datasource's Catalog= can be an SSRF primitive. Refuse it unless the operator
-        // opted in; file: catalogs stay governed by the SchemaFileAccessGuard above.
-        if (url != null && !allowHttpCatalogs()) {
-            String trimmed = url.trim().toLowerCase(java.util.Locale.ROOT);
-            if (trimmed.startsWith("http:") || trimmed.startsWith("https:")) {
-                log.warn(
-                        "Refused an http(s) Mondrian catalog: fetching it would read from the network ({})",
-                        ALLOW_HTTP_CATALOG_PROPERTY);
-                throw new FileNotFoundException("Refused http(s) Mondrian catalog reference (an admin may allow"
-                        + " it with -D" + ALLOW_HTTP_CATALOG_PROPERTY + "=true)");
+    }
+
+    /**
+     * What can be said about a catalog before it is read: its scheme, and whether a {@code file:} one is in
+     * a directory for schemas.
+     *
+     * @throws IllegalArgumentException if it would be refused
+     */
+    static void checkReference(String catalog) {
+        checkScheme(catalog);
+        SchemaFileAccessGuard guard = fileGuard;
+        if (guard != null && schemeOf(catalog).equals("file")) {
+            try {
+                existingFile(catalog, guard);
+            } catch (IOException e) {
+                throw new IllegalArgumentException(e.getMessage(), e);
             }
         }
-        return delegate.readVirtualFile(url);
+    }
+
+    /**
+     * The file that a {@code file:} catalog names, as written or decoded ({@code %20}), if the guard permits
+     * it; null if there is none.
+     *
+     * @throws IOException if the decoded path is not permitted
+     */
+    private static java.nio.file.Path existingFile(String catalog, SchemaFileAccessGuard guard) throws IOException {
+        java.util.List<java.nio.file.Path> paths = localPaths(catalog);
+        for (java.nio.file.Path path : paths) {
+            if ((guard == null || guard.isAllowed(path)) && java.nio.file.Files.isRegularFile(path)) {
+                return path;
+            }
+        }
+        if (guard != null && !paths.isEmpty()) {
+            guard.assertReadable(paths.get(paths.size() - 1));
+        }
+        return null;
+    }
+
+    /** The path as written and, last, as decoded. */
+    private static java.util.List<java.nio.file.Path> localPaths(String catalog) {
+        String asWritten = stripFileScheme(catalog.trim());
+        java.util.List<java.nio.file.Path> paths = new java.util.ArrayList<>();
+        for (String name : new String[] {asWritten, JdbcUrlPolicy.percentDecode(asWritten)}) {
+            try {
+                paths.add(java.nio.file.Path.of(name));
+            } catch (java.nio.file.InvalidPathException e) {
+                log.debug("Not a path on this system: {}", name);
+            }
+        }
+        return paths;
+    }
+
+    /** In lower case; empty for a plain path, also for one with a Windows drive. */
+    private static String schemeOf(String catalog) {
+        String c = catalog == null ? "" : catalog.trim();
+        int colon = c.indexOf(':');
+        return colon <= 1 ? "" : c.substring(0, colon).toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private static String resourceName(String catalog) {
+        String name = catalog.trim().substring("res:".length());
+        return name.startsWith("/") ? name.substring(1) : name;
+    }
+
+    /**
+     * Opens a {@code file:} or {@code res:} catalog; null for any other. Saiku reads these itself: the path
+     * that the guard has seen is then the path that is opened, and not what Commons VFS makes of it, which
+     * decodes {@code %2e%2e} (saiku#2801).
+     */
+    public static InputStream openLocal(String catalog, SchemaFileAccessGuard guard) throws IOException {
+        String scheme = schemeOf(catalog);
+        if (scheme.equals("res")) {
+            checkScheme(catalog);
+            InputStream in = SaikuVirtualFileHandler.class.getClassLoader().getResourceAsStream(resourceName(catalog));
+            if (in == null) {
+                throw new FileNotFoundException("No such schema on the classpath");
+            }
+            return in;
+        }
+        if (!scheme.equals("file")) {
+            return null;
+        }
+        java.nio.file.Path file = existingFile(catalog, guard);
+        if (file != null) {
+            return java.nio.file.Files.newInputStream(file);
+        }
+        throw new FileNotFoundException("The schema file does not exist");
     }
 
     private static boolean allowHttpCatalogs() {

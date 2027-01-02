@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -53,8 +54,9 @@ import org.slf4j.LoggerFactory;
  * Reads must resolve inside one of:
  *
  * <ul>
- *   <li>{@code ${saiku.home}} — covers both the repository and the seeded {@code data/} schemas
- *       ({@code FoodMart4.xml}, {@code Bank.xml}, …), which live beside it rather than inside it.
+ *   <li>{@code ${saiku.home}/data} — the seeded schemas ({@code FoodMart4.xml}, {@code Bank.xml}, …)
+ *       and those of the operator — and {@code ${saiku.home}/repository/data}. Not the whole home
+ *       (saiku#2801): {@code conf/secret.key} and the token stores live there.
  *   <li>the repository data directory, when it is configured outside saiku home.
  *   <li>anything an operator adds via {@code -Dsaiku.schema.allowedRoots=/a{sep}/b} (platform path
  *       separator), for sites that keep schemas on a mounted volume.
@@ -72,7 +74,19 @@ public final class SchemaFileAccessGuard {
 
     private final List<Path> allowedRoots;
 
+    /** Saiku's home and repository: what is private in them stays so, whatever the allowed roots are. */
+    private final List<Path> ownRoots;
+
     SchemaFileAccessGuard(Collection<Path> roots) {
+        this(roots, List.of());
+    }
+
+    private SchemaFileAccessGuard(Collection<Path> roots, Collection<Path> own) {
+        this.allowedRoots = canonicalRoots(roots);
+        this.ownRoots = canonicalRoots(own);
+    }
+
+    private static List<Path> canonicalRoots(Collection<Path> roots) {
         List<Path> canonical = new ArrayList<>();
         for (Path r : roots) {
             if (r == null) {
@@ -83,7 +97,7 @@ public final class SchemaFileAccessGuard {
                 canonical.add(c);
             }
         }
-        this.allowedRoots = List.copyOf(canonical);
+        return List.copyOf(canonical);
     }
 
     /**
@@ -96,10 +110,15 @@ public final class SchemaFileAccessGuard {
         Set<Path> roots = new LinkedHashSet<>();
         String home = System.getProperty("saiku.home");
         if (home != null && !home.isBlank()) {
-            roots.add(Paths.get(home));
+            roots.add(Paths.get(home, "data"));
+            roots.add(Paths.get(home, "repository", "data"));
         }
         if (repositoryDataDir != null && !repositoryDataDir.isBlank()) {
             roots.add(Paths.get(repositoryDataDir));
+        }
+        Set<Path> own = new LinkedHashSet<>(roots);
+        if (home != null && !home.isBlank()) {
+            own.add(Paths.get(home));
         }
         String extra = System.getProperty(EXTRA_ROOTS_PROPERTY);
         if (extra != null && !extra.isBlank()) {
@@ -109,7 +128,7 @@ public final class SchemaFileAccessGuard {
                 }
             }
         }
-        SchemaFileAccessGuard guard = new SchemaFileAccessGuard(roots);
+        SchemaFileAccessGuard guard = new SchemaFileAccessGuard(roots, own);
         if (guard.allowedRoots.isEmpty()) {
             // Nothing resolvable to anchor against. Refusing every file: read would break a
             // deployment whose saiku.home isn't a system property (a plain WAR in Tomcat), so
@@ -147,8 +166,31 @@ public final class SchemaFileAccessGuard {
         if (c == null) {
             return false;
         }
+        for (Path own : ownRoots) {
+            if (c.startsWith(own) && isPrivate(own, c)) {
+                return false;
+            }
+        }
         for (Path root : allowedRoots) {
             if (c.equals(root) || c.startsWith(root)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** saiku#2801: keys, tokens and settings of Saiku, also where the repository is the home itself. */
+    private static boolean isPrivate(Path root, Path file) {
+        for (Path part : root.relativize(file)) {
+            String name = part.toString().toLowerCase(Locale.ROOT);
+            if (name.startsWith(".") && !name.isEmpty()
+                    || name.equals("etc")
+                    || name.equals("conf")
+                    || name.equals("sessions")
+                    || name.endsWith("-tokens")
+                    || name.endsWith(".key")
+                    || name.endsWith(".json")
+                    || name.endsWith(".properties")) {
                 return true;
             }
         }

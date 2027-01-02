@@ -189,6 +189,7 @@ public class DatasourceService implements Serializable {
     }
 
     public void addSchema(String schema, String path, String name) throws Exception {
+        SchemaClassPolicy.check(schema);
         datasources.addSchema(schema, path, name);
     }
 

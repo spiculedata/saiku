@@ -369,4 +369,72 @@ public class SaikuVirtualFileHandlerTest {
             SaikuVirtualFileHandler.unregisterPreview(b);
         }
     }
+
+    // --- saiku#2801 which catalogs are read at all ---------------------------------
+
+    @Test
+    public void onlyKnownKindsOfCatalogReachMondriansHandler() {
+        java.util.List<String> delegated = new java.util.ArrayList<>();
+        SaikuVirtualFileHandler handler = new SaikuVirtualFileHandler(url -> {
+            delegated.add(url);
+            return new java.io.ByteArrayInputStream("<Schema name='S'/>".getBytes(StandardCharsets.UTF_8));
+        });
+        for (String catalog : java.util.List.of(
+                "jar:file:///tmp/x.jar!/s.xml",
+                "zip:file:///tmp/x.zip!/s.xml",
+                "gz:file:///tmp/x.gz",
+                "ftp://host/s.xml",
+                "http4://host/s.xml",
+                "HTTP://host/s.xml",
+                "tmp://s.xml",
+                "res:META-INF/MANIFEST.MF",
+                "res:schemas/../application.properties")) {
+            try {
+                handler.readVirtualFile(catalog);
+                fail("expected a refusal of " + catalog);
+            } catch (IOException expected) {
+                // refused
+            }
+        }
+        assertEquals(java.util.List.of(), delegated);
+    }
+
+    @Test
+    public void everySpellingOfAFileIsChecked() throws Exception {
+        java.nio.file.Path base = Files.createTempDirectory("saiku-guard").toRealPath();
+        java.nio.file.Path allowed = Files.createDirectory(base.resolve("allowed"));
+        java.nio.file.Path secret = Files.writeString(base.resolve("secret.xml"), "<Schema name='Secret'/>");
+        SaikuVirtualFileHandler.setRepositoryReader(p -> null);
+        SaikuVirtualFileHandler.setFileGuard(new SchemaFileAccessGuard(java.util.List.of(allowed)));
+        for (String catalog : java.util.List.of(
+                "FILE://" + secret,
+                "File:" + secret,
+                "file:" + allowed + "/../secret.xml",
+                "file:" + allowed + "/%2e%2e/secret.xml",
+                "file:" + allowed + "/%252e%252e/secret.xml")) {
+            try (InputStream in = new SaikuVirtualFileHandler().readVirtualFile(catalog)) {
+                fail("expected a refusal of " + catalog);
+            } catch (IOException expected) {
+                // refused
+            }
+            try {
+                JdbcUrlPolicy.validate("jdbc:mondrian:Jdbc=jdbc:h2:mem:x;JdbcDrivers=org.h2.Driver;Catalog=" + catalog);
+                fail("expected a refusal to save " + catalog);
+            } catch (IllegalArgumentException expected) {
+                // refused
+            }
+        }
+    }
+
+    @Test
+    public void aFileWithASpaceInItsNameIsStillRead() throws Exception {
+        java.nio.file.Path dir = Files.createTempDirectory("saiku guard").toRealPath();
+        java.nio.file.Path schema = Files.writeString(dir.resolve("my schema.xml"), "<Schema name='Spaced'/>");
+        SaikuVirtualFileHandler.setFileGuard(new SchemaFileAccessGuard(java.util.List.of(dir)));
+        for (String catalog : java.util.List.of(schema.toUri().toString(), "file:" + schema)) {
+            try (InputStream in = new SaikuVirtualFileHandler().readVirtualFile(catalog)) {
+                assertEquals("<Schema name='Spaced'/>", read(in));
+            }
+        }
+    }
 }

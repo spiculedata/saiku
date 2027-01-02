@@ -133,6 +133,36 @@ by default. Set `saiku.mondrian.allowHttpCatalogs=true` only if you keep schemas
 on a web server; `file:` catalogs stay governed by the schema access guard
 (#1845) and `mondrian://` references by the repository, whatever this setting.
 
+### Mondrian schemas: where they are read from and what they may contain
+
+A `Catalog=` (and the `path` of a `<Translation>`) may be one of these; `jar:`,
+`zip:`, `ftp:` and everything else is refused, when a datasource is saved and when
+Mondrian reads the schema ([#2801](https://github.com/spiculedata/saiku/issues/2801)):
+
+- `mondrian://…`, a schema in the repository;
+- `file:…` inside `<saiku.home>/data`, the repository's data directory or a
+  directory in `saiku.schema.allowedRoots`. Keys, tokens, settings and other
+  `.json`, `.key` and `.properties` files of Saiku are never read as a schema;
+- `res:schemas/…` on the classpath;
+- `http(s)://…` with the property above.
+
+A schema that names a class (`className`, `formatter`, `memberReaderClass`) or has
+a `<Script>` is refused, because it would run code on the server
+([#2800](https://github.com/spiculedata/saiku/issues/2800)). A schema with a
+`DOCTYPE` is refused as well.
+
+| Property | Default | Meaning |
+|---|---|---|
+| `saiku.schema.allowedRoots` | *(empty)* | Extra directories (platform path separator) with schema files. |
+| `saiku.schema.allowedClasses` | *(empty)* | Full names, separated by commas, of the classes that a schema may name. |
+| `saiku.schema.allowScripts` | `false` | `true` permits `<Script>`. |
+
+**Upgrade note:** before you upgrade, move schema files that lie elsewhere in
+`<saiku.home>` or list their directory, and list the classes your schemas use. The
+JDBC schemes `teradata`, `ignite` and `informix-sqli` now need
+`saiku.jdbc.allowedSchemes`, because their URLs can start a program, read a
+configuration file or use JNDI. A class in `JdbcDrivers=` has to be a JDBC driver.
+
 **Upgrade note:** a plain-WAR deployment that runs without `saiku.home` set as a
 JVM system property now rejects every file-engine database URL — the seeded
 FoodMart H2 datasource included. The launcher and the Docker image always set

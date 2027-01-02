@@ -1,0 +1,27 @@
+{
+  "issue": 2801,
+  "title": "A Mondrian catalog is read only from the places for schemas",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a catalog with another scheme, or a file outside the schema directories in any spelling",
+      "then": "it is refused when the datasource is saved and when it is read"
+    },
+    {
+      "id": "C2",
+      "given": "a file with keys, tokens or settings in the Saiku home",
+      "then": "it is never read as a schema"
+    },
+    {
+      "id": "C3",
+      "given": "a JDBC URL or JdbcDrivers value that names a class which is not a driver",
+      "then": "it is refused"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}
