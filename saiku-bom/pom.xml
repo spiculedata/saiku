@@ -37,7 +37,7 @@
         <!-- Batik 1.8 has CVE-2022-38398/40146/41704/42890/44729/44730. 1.17 fixes them. -->
         <batik.version>1.20</batik.version>
         <jersey.version>3.1.9</jersey.version>
-        <saiku-query.version>0.4-SNAPSHOT</saiku-query.version>
+        <saiku-query.version>0.4</saiku-query.version>
         <jackson.version>2.23.0</jackson.version>
         <arrow.version>20.0.0</arrow.version>
         <caffeine.version>3.3.1</caffeine.version>
