@@ -5,6 +5,11 @@ All notable changes to Saiku are documented here. This project follows
 
 ## Unreleased
 
+- **npm embed packages 3.21.1.** `@concepttocloud/saiku-embed` and `@concepttocloud/saiku-embed-react` were not
+  published again with 4.14.0, because their version had not changed. 3.21.1 contains the fixes made since
+  3.21.0, including the stricter check of image addresses (#2787). The embed files that the Saiku server
+  delivers already contain them in 4.14.0.
+
 ## 4.14.0 — 2027-01-02
 
 A security release. We recommend it to everyone. It includes Mondrian 4.8.1.37 and saiku-query 0.4.
