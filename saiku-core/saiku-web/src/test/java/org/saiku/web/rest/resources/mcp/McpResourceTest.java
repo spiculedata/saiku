@@ -34,6 +34,7 @@ import org.saiku.service.olap.ai.AiQueryResponse;
 import org.saiku.service.olap.ai.audit.AiAuditEntry;
 import org.saiku.service.olap.ai.audit.AiAuditLog;
 import org.saiku.web.rest.resources.AiQueryResource;
+import org.saiku.web.security.ratelimit.AiRateLimiter;
 
 /**
  * Unit-test the JSON-RPC framing of {@link McpResource}. Uses a stub
@@ -56,6 +57,8 @@ public class McpResourceTest {
         resource = new McpResource();
         resource.setSessionStore(sessionStore);
         resource.setAiQueryResource(stubAi);
+        // The default limiter is shared by the whole JVM, so the tests would use up each other's calls.
+        resource.setToolCallLimiter(new AiRateLimiter(300, 60_000L));
     }
 
     /* ----------------------------- initialize ---------------------------- */

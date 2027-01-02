@@ -20,6 +20,7 @@ import org.saiku.service.olap.ai.AiQueryRequest;
 import org.saiku.service.olap.ai.AiQueryResponse;
 import org.saiku.web.rest.resources.AiOssieResource;
 import org.saiku.web.rest.resources.AiQueryResource;
+import org.saiku.web.security.ratelimit.AiRateLimiter;
 
 /**
  * Property-based fuzz tests for {@link McpResource}.
@@ -57,6 +58,8 @@ public class McpResourceFuzzTest {
         resource.setSessionStore(sessionStore);
         resource.setAiQueryResource(new NeverThrowsAiQueryResource());
         resource.setAiOssieResource(new NeverThrowsAiOssieResource());
+        // With the limit of the server, only the first 300 calls would reach the tools (saiku#2795).
+        resource.setToolCallLimiter(new AiRateLimiter(Integer.MAX_VALUE, 60_000L));
         // Mint a session for tools/call-style requests
         Response init = resource.handle(rpc("initialize", 1, MAPPER.createObjectNode()), null);
         sessionId = init.getHeaderString(SESSION_HEADER);
