@@ -24,7 +24,7 @@ services:
       - "127.0.0.1:4318:4318"
 
   saiku:
-    image: ghcr.io/spiculedata/saiku:4.13.4
+    image: ghcr.io/spiculedata/saiku:4.14.0
     container_name: saiku
     depends_on:
       - otel-collector

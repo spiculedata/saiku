@@ -5,6 +5,8 @@ All notable changes to Saiku are documented here. This project follows
 
 ## Unreleased
 
+## 4.14.0 — 2027-01-02
+
 A security release. We recommend it to everyone. It includes Mondrian 4.8.1.37 and saiku-query 0.4.
 
 ### Upgrade notes (read before upgrading)
@@ -48,6 +50,7 @@ A security release. We recommend it to everyone. It includes Mondrian 4.8.1.37 a
 - **Browser and exports:** unsafe addresses, styles, formulas and SVG content are refused or written as text (saiku#2787 to saiku#2789, saiku#2792).
 - **Login, mail and sessions** (saiku#2782, saiku#2791, saiku#2794).
 - **MCP, errors and caching** (saiku#2795 to saiku#2798).
+- **Queries on busy servers:** the cell cache of Mondrian could be damaged when several queries wrote to it at the same moment. Queries then failed until a restart.
 - **Schemas** (saiku#2800, saiku#2801), **ten smaller items** (saiku#2802) and **Enigma** (saiku#2790).
 - **Build and release:** pinned tools, a signed demo image and no snapshot versions in a release (saiku#2803 to saiku#2807).
 
