@@ -42,6 +42,9 @@ function normaliseBaseUrl(raw) {
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error('Server URL must be http or https, got ' + parsed.protocol);
   }
+  if (parsed.protocol === 'http:' && !/^(localhost|127\.0\.0\.1|\[::1\])$/i.test(parsed.hostname)) {
+    throw new Error('Use https: the password would travel in plain text over http.');
+  }
   // A base may carry a context path (reverse proxies mount Saiku under /bi);
   // keep it, drop the trailing slash only.
   return trimmed.replace(/\/+$/, '');
@@ -226,7 +229,8 @@ function request(method, url, headers, body) {
     method: method,
     headers: headers || {},
     muteHttpExceptions: true,
-    followRedirects: true,
+    // A redirect would take the Authorization header with it, to any server (saiku#2794).
+    followRedirects: false,
   };
   if (body != null) {
     options.contentType = 'application/json';

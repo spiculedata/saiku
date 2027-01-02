@@ -27,7 +27,7 @@ import org.springframework.web.context.support.WebApplicationContextUtils;
 /**
  * Demo email gate (saiku#1029). Registered in {@code web.xml} <em>before</em>
  * the Spring Security {@code DelegatingFilterProxy} and mapped to
- * {@code /rest/*}, so it runs first and stays independent of Spring Security.
+ * {@code /rest/*} and {@code /xmla/*}, so it runs first and stays independent of Spring Security.
  *
  * <p>When the gate is enabled (demo mode + WorkOS configured), any
  * {@code /rest/**} request (except SCIM, which has its own bearer) that isn't on the allowlist must carry a valid
@@ -112,6 +112,8 @@ public class DemoGateFilter implements Filter {
      */
     static boolean requiresVerification(String path) {
         if (path == null) return true;
+        // saiku#2794: XMLA takes the same published demo logins.
+        if (path.equals("/xmla") || path.startsWith("/xmla/")) return true;
         if (!path.equals(REST_ROOT) && !path.startsWith(REST_PREFIX)) return false;
         return !isAllowlisted(path) && !isScimPath(path);
     }

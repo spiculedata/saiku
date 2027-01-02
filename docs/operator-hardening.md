@@ -305,7 +305,8 @@ one limiter) are counted in three independent budgets inside a 15-minute window,
 attempts with `429`. Every failure is counted exactly once, wherever the credential check happens (saiku#2523).
 Spring Security's generated `/login` form endpoint no longer exists — the main security chain does not register
 form login, so `GET`/`POST /login` is answered by the terminal catch-all (`401`, no session, no authentication) and
-there is no second login path to bypass the limiter or CSRF with:
+there is no second login path to bypass the limiter or CSRF with. A login that a browser sends from another site is
+refused with `403`, so a proxy in front of Saiku should pass on the `Host` header:
 
 | Budget | Limit | Purpose |
 |---|---|---|
@@ -316,12 +317,13 @@ there is no second login path to bypass the limiter or CSRF with:
 The username and per-IP limits default to 20 and 50 and can be changed with system properties, for example
 `JAVA_OPTS="-Dsaiku.auth.maxAttemptsPerUser=30 -Dsaiku.auth.maxAttemptsPerIp=100"`. A value that is not a positive
 integer is ignored with a `WARN` and the default is used. The username budget can, by design, lock a named account
-out from every address for the window, so do not set it far below the number of attempts an attacker could make
+out from every address for the window, except those from which that user has logged in during the last 30 days and
+since the last restart (saiku#2794), so do not set it far below the number of attempts an attacker could make
 in 15 minutes unless you accept that.
 
 A successful login clears only the (IP, username) counter. The username budget is left to expire, so one legitimate
 login (or Basic auth on every request) cannot keep resetting it; the cost is that a named account can be locked out
-from every address for the window. Basic credentials the limiter cannot attribute to a username fall under the stricter
+from every new address for the window. Basic credentials the limiter cannot attribute to a username fall under the stricter
 5-per-address budget.
 
 By default the client IP is the TCP peer and `X-Forwarded-For` is ignored, which is right when Saiku is exposed

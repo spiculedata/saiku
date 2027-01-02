@@ -291,4 +291,20 @@ public class LoginRateLimiterTest {
 
         assertTrue(l.isBlocked(again, "alice"));
     }
+
+    /** saiku#2794: 20 failures from elsewhere kept a user out of their own office. */
+    @Test
+    public void failuresFromElsewhereDoNotLockOutAKnownAddress() {
+        LoginRateLimiter l = new LoginRateLimiter(5, 60_000L, 0, 20, 50);
+        l.recordSuccess(from("198.51.100.1"), "admin");
+        for (int i = 0; i < 20; i++) {
+            l.recordFailure(from("203.0.113." + i / 4), "admin");
+        }
+        assertFalse(l.isBlocked(from("198.51.100.1"), "admin"));
+        assertTrue("a new address", l.isBlocked(from("198.51.100.2"), "admin"));
+        for (int i = 0; i < 5; i++) {
+            l.recordFailure(from("198.51.100.1"), "admin");
+        }
+        assertTrue("its own failures count", l.isBlocked(from("198.51.100.1"), "admin"));
+    }
 }

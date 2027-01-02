@@ -7,6 +7,7 @@
 package org.saiku.web.security.csrf;
 
 import jakarta.servlet.http.HttpServletRequest;
+import java.net.URI;
 import java.util.regex.Pattern;
 import org.saiku.web.security.RequestPaths;
 import org.springframework.security.web.util.matcher.RequestMatcher;
@@ -47,8 +48,8 @@ public class SaikuCsrfRequestMatcher implements RequestMatcher {
     private static final Pattern SAFE_METHODS = Pattern.compile("^(GET|HEAD|OPTIONS|TRACE)$");
 
     /**
-     * Login endpoint — exempt from CSRF because no session cookie exists yet when
-     * it's called. Matches exactly {@code /rest/saiku/session} and its trailing-slash
+     * Login endpoint — needs no CSRF token, because no session cookie exists yet when
+     * it's called, but refuses other sites. Matches exactly {@code /rest/saiku/session} and its trailing-slash
      * spelling {@code /rest/saiku/session/}, which the public demo pages post to
      * (saiku#2439); sub-paths beneath it are not exempt (saiku#2338).
      */
@@ -85,7 +86,7 @@ public class SaikuCsrfRequestMatcher implements RequestMatcher {
             return true;
         }
         if (LOGIN_PATH.matcher(uri).matches()) {
-            return false;
+            return isFromAnotherSite(request);
         }
         // Token-only guest reads carry no ambient cookie credential — CSRF is inapplicable.
         if (hasHeader(request, EMBED_TOKEN_HEADER)
@@ -97,6 +98,27 @@ public class SaikuCsrfRequestMatcher implements RequestMatcher {
             return false;
         }
         return uri.startsWith("/rest/");
+    }
+
+    /**
+     * saiku#2794: another site must not log a visitor into an account of its own choice. Browsers say
+     * where a request comes from; other clients send neither header and are no target of this.
+     */
+    private static boolean isFromAnotherSite(HttpServletRequest request) {
+        String site = request.getHeader("Sec-Fetch-Site");
+        if (site != null) {
+            return site.equalsIgnoreCase("cross-site");
+        }
+        String origin = request.getHeader("Origin");
+        if (origin == null) {
+            return false;
+        }
+        try {
+            String host = URI.create(origin).getHost();
+            return host == null || !host.equalsIgnoreCase(request.getServerName());
+        } catch (IllegalArgumentException e) {
+            return true;
+        }
     }
 
     private static boolean hasHeader(HttpServletRequest request, String name) {

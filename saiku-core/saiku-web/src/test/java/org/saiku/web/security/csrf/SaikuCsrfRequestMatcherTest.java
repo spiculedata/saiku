@@ -217,4 +217,22 @@ public class SaikuCsrfRequestMatcherTest {
         r.addHeader(EMBED_HEADER, "tok");
         assertTrue(matcher.matches(r));
     }
+
+    /** saiku#2794: a form on another site could log the visitor into the attacker's account. */
+    @Test
+    public void aLoginFromAnotherSiteIsNotExempt() {
+        for (String[] c : new String[][] {
+            {"Origin", "https://other.example", "no"},
+            {"Origin", "null", "no"},
+            {"Sec-Fetch-Site", "cross-site", "no"},
+            {"Origin", "https://saiku.example:8443", "yes"},
+            {"Sec-Fetch-Site", "same-origin", "yes"},
+            {"Sec-Fetch-Site", "none", "yes"}
+        }) {
+            MockHttpServletRequest r = req("POST", "/rest/saiku/session");
+            r.setServerName("saiku.example");
+            r.addHeader(c[0], c[1]);
+            org.junit.Assert.assertEquals(c[1], c[2].equals("no"), matcher.matches(r));
+        }
+    }
 }

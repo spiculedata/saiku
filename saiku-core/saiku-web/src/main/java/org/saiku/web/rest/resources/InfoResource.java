@@ -425,6 +425,8 @@ public class InfoResource {
         return Response.ok(zipBytes)
                 .header("Content-Disposition", "attachment; filename=\"saiku.dxt\"")
                 .header("Content-Length", String.valueOf(zipBytes.length))
+                // saiku#2794: the address inside may come from the request, so no cache may share it.
+                .header("Cache-Control", "no-store")
                 .type("application/octet-stream")
                 .build();
     }

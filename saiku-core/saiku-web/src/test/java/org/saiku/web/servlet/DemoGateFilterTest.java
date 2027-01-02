@@ -94,4 +94,15 @@ public class DemoGateFilterTest {
         assertTrue(DemoGateFilter.requiresVerification("/rest/saiku/info/discover"));
         assertTrue(DemoGateFilter.requiresVerification("/rest/saiku/info/query/q1"));
     }
+
+    /** saiku#2794 */
+    @Test
+    public void xmlaIsGatedToo() throws Exception {
+        assertTrue(DemoGateFilter.requiresVerification("/xmla"));
+        assertTrue(DemoGateFilter.requiresVerification("/xmla/"));
+        String webXml = java.nio.file.Files.readString(
+                java.nio.file.Path.of("../../saiku-webapp/src/main/webapp/WEB-INF/web.xml"));
+        String mapping = webXml.substring(webXml.indexOf("<filter-mapping>\n        <filter-name>demoGate"));
+        assertTrue(mapping.substring(0, mapping.indexOf("</filter-mapping>")).contains("/xmla/*"));
+    }
 }
