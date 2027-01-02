@@ -46,7 +46,7 @@
 		"@eslint/compat": "^2.1.1",
 		"@eslint/js": "^10.0.1",
 		"@playwright/test": "^1.66.0",
-		"@storybook/addon-a11y": "^10.6.8",
+		"@storybook/addon-a11y": "^11.1.0",
 		"@storybook/addon-docs": "^10.6.8",
 		"@storybook/addon-svelte-csf": "^5.1.6",
 		"@storybook/sveltekit": "^10.6.8",
