@@ -375,6 +375,12 @@ public class SaikuLauncher implements Callable<Integer> {
                 System.err.println("WARNING: could not restrict the session store directory " + sessionsDirPath
                         + " to the owner: " + e.getMessage());
             }
+            // saiku#2782: a session does not outlive the password or the demo mode it was made under.
+            int stale = SessionCredentials.removeStale(
+                    saikuHome, usersFile.equals(warPath) ? null : usersFile, isDemoModeActive());
+            if (stale > 0) {
+                System.out.println("The users or the demo mode changed: removed " + stale + " stored session(s).");
+            }
             configureSessionPersistence(sessionHandler, sessionsDir);
 
             server.setHandler(webapp);
@@ -886,7 +892,16 @@ public class SaikuLauncher implements Callable<Integer> {
                     keep.add(line);
                 }
             }
-            String hash = new BCryptPasswordEncoder().encode(password);
+            // The same password keeps its row, so that a restart keeps the sessions (saiku#2782).
+            String row = Files.isRegularFile(file) ? readAdminValue(file) : null;
+            String hash = null;
+            if (row != null && row.startsWith("{bcrypt}")) {
+                String old = row.substring("{bcrypt}".length()).split(",")[0].trim();
+                hash = new BCryptPasswordEncoder().matches(password, old) ? old : null;
+            }
+            if (hash == null) {
+                hash = new BCryptPasswordEncoder().encode(password);
+            }
             Files.createDirectories(file.getParent());
             List<String> out = new ArrayList<>();
             out.add("# Managed by Saiku: admin row set from SAIKU_ADMIN_PASSWORD. Add more users below.");

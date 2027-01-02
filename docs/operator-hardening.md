@@ -337,13 +337,23 @@ so one nginx is `1`. The client is the `n`-th entry from the **right** of `X-For
 `X-Forwarded-For` header line joined in order (a proxy that adds its own line instead of appending is handled);
 entries to its left are supplied by the caller and are never used. If there are fewer than `n` entries the peer
 address is used. Setting `n` higher than the real number of proxies hands the choice of key to the caller, so set
-it to the exact number. The audit log's `ip` field uses the same resolution. Examples:
+it to the exact number. The audit log's `ip` field and the other limits per address (unsubscribe and consent links,
+AI, embeds) use the same resolution. Examples:
 
 - one proxy that appends the client address (nginx `proxy_add_x_forwarded_for`, most ingresses): `1`
 - a CDN in front of a load balancer in front of Saiku, each appending: `2`
 
 `saiku.auth.trustForwardedFor=true` is a deprecated alias for `saiku.auth.trustedProxyHops=1`. Never set either
 when clients can reach Saiku without going through the proxy.
+
+---
+
+## How long a session lives
+
+A session ends after seven days without use, and 30 days after it began however much it is used. Change the second
+limit with `-Dsaiku.session.maxLifetimeDays=<days>`. The launcher keeps sessions over a restart, but removes all of
+them when a row in `users.properties`, `SAIKU_ADMIN_PASSWORD` or the demo mode has changed (saiku#2782), so after a
+password change everyone logs in again. In another servlet container, clear its session store yourself.
 
 ---
 
