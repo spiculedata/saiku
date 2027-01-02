@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -20,6 +21,7 @@ import java.util.function.LongSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import org.saiku.service.util.LimitedBody;
 
 /**
  * Shared machinery for the HTTP-backed {@link NlAskProvider} implementations (Anthropic, OpenAI and
@@ -163,7 +165,8 @@ abstract class AbstractNlAskProvider implements NlAskProvider {
     public final NlAskResponse ask(NlAskRequest request) {
         try {
             String body = buildRequestBody(request);
-            HttpResponse<String> response = http.send(postRequest(body), HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response =
+                    http.send(postRequest(body), LimitedBody.string(LimitedBody.LLM_MAX_BYTES, requestTimeout()));
             if (response.statusCode() / 100 != 2) {
                 return classifyHttpFailure(response.statusCode(), response.body(), retryAfterOf(response), model());
             }
@@ -197,7 +200,9 @@ abstract class AbstractNlAskProvider implements NlAskProvider {
         }
         try {
             String body = withStreamingFlag(buildRequestBody(request));
-            HttpResponse<Stream<String>> response = http.send(postRequest(body), HttpResponse.BodyHandlers.ofLines());
+            HttpResponse<Stream<String>> response = http.send(
+                    postRequest(body),
+                    LimitedBody.of(HttpResponse.BodyHandlers.ofLines(), LimitedBody.LLM_MAX_BYTES, requestTimeout()));
             if (response.statusCode() / 100 != 2) {
                 // The body is a Stream here, so materialise it before classifying — the error
                 // reason and the 429 wait hint both need the text.
@@ -210,6 +215,9 @@ abstract class AbstractNlAskProvider implements NlAskProvider {
             return doParseToolResponse(assembled, model());
         } catch (StreamAbort abort) {
             return abort.response();
+        } catch (UncheckedIOException e) {
+            // How the line stream reports a body over the limits of LimitedBody, or a lost connection.
+            return NlAskResponse.degraded("Transport error: " + e.getCause().getMessage(), model());
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) {
                 Thread.currentThread().interrupt();
@@ -297,6 +305,10 @@ abstract class AbstractNlAskProvider implements NlAskProvider {
         long started = clock.getAsLong();
         while (lines.hasNext()) {
             String line = lines.next();
+            // Before the line is looked at: keep-alive comments must not extend the time (saiku#2796).
+            if (budgetNanos > 0 && clock.getAsLong() - started > budgetNanos) {
+                throw new StreamAbort(NlAskResponse.degraded("provider stream timed out", model));
+            }
             if (line == null || line.isEmpty()) {
                 continue;
             }
@@ -315,9 +327,6 @@ abstract class AbstractNlAskProvider implements NlAskProvider {
             String data = line.length() > 5 && line.charAt(5) == ' ' ? line.substring(6) : line.substring(5);
             if (data.isEmpty() || "[DONE]".equals(data)) {
                 continue;
-            }
-            if (budgetNanos > 0 && clock.getAsLong() - started > budgetNanos) {
-                throw new StreamAbort(NlAskResponse.degraded("provider stream timed out", model));
             }
             try {
                 decoder.accept(MAPPER.readTree(data), listener);

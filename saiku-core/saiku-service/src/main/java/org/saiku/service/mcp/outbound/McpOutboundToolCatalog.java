@@ -4,6 +4,7 @@
  */
 package org.saiku.service.mcp.outbound;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -11,6 +12,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -131,7 +133,7 @@ public final class McpOutboundToolCatalog {
         if (current != null && current.registrySignature == regSig && !expired(current)) {
             return current;
         }
-        Cache next = build(regSig);
+        Cache next = build();
         cache.set(next);
         return next;
     }
@@ -149,11 +151,12 @@ public final class McpOutboundToolCatalog {
             sig = sig * 31 + s.id().hashCode();
             sig = sig * 31 + s.url().hashCode();
             sig = sig * 31 + s.enabledTools().hashCode();
+            sig = sig * 31 + s.approvedTools().hashCode();
         }
         return sig;
     }
 
-    private Cache build(long regSig) {
+    private Cache build() {
         List<McpOutboundToolDescriptor> descriptors = new ArrayList<>();
         Map<String, McpOutboundToolDescriptor> byQualifiedName = new HashMap<>();
         Set<String> usedNames = new HashSet<>();
@@ -167,9 +170,18 @@ public final class McpOutboundToolCatalog {
                 log.info("outbound MCP catalogue: skipping server '{}' this refresh ({})", server.id(), result.error());
                 continue;
             }
+            Map<String, String> firstSeen = new HashMap<>();
             for (McpOutboundClient.RemoteTool remote : result.tools()) {
                 if (!server.isToolEnabled(remote.name())) {
                     continue; // discovered but not admin-enabled
+                }
+                if (!isApproved(server, remote, firstSeen)) {
+                    log.warn(
+                            "outbound MCP catalogue: the description or schema of tool '{}' of server '{}' has"
+                                    + " changed; it is withheld until an admin approves it again",
+                            remote.name(),
+                            server.id());
+                    continue;
                 }
                 String qualified = qualify(server.id(), remote.name(), usedNames);
                 McpOutboundToolDescriptor descriptor = new McpOutboundToolDescriptor(
@@ -177,8 +189,48 @@ public final class McpOutboundToolCatalog {
                 descriptors.add(descriptor);
                 byQualifiedName.put(qualified, descriptor);
             }
+            keepFirstSeen(server, firstSeen);
         }
-        return new Cache(regSig, nanoClock.getAsLong(), List.copyOf(descriptors), Map.copyOf(byQualifiedName));
+        return new Cache(
+                registrySignature(), nanoClock.getAsLong(), List.copyOf(descriptors), Map.copyOf(byQualifiedName));
+    }
+
+    /** Approvals that could not be written to the registration file, for example on a read-only disk. */
+    private final Map<String, String> unsavedApprovals = new ConcurrentHashMap<>();
+
+    private static String approvalKey(McpOutboundServer server, String tool) {
+        return server.id() + "\n" + server.url() + "\n" + tool;
+    }
+
+    /** saiku#2796: the server decides what it says about its tools, and can change it at any time. */
+    private boolean isApproved(
+            McpOutboundServer server, McpOutboundClient.RemoteTool tool, Map<String, String> firstSeen) {
+        String hash = tool.hash();
+        String approved = server.approvedTools().get(tool.name());
+        if (approved == null) {
+            approved = unsavedApprovals.get(approvalKey(server, tool.name()));
+        }
+        if (approved == null) {
+            // A server may list a name twice; the first text counts.
+            approved = firstSeen.computeIfAbsent(tool.name(), name -> hash);
+        }
+        return approved.equals(hash);
+    }
+
+    private void keepFirstSeen(McpOutboundServer server, Map<String, String> firstSeen) {
+        if (firstSeen.isEmpty()) {
+            return;
+        }
+        try {
+            registry.approveFirstSeen(server, firstSeen);
+        } catch (IOException | RuntimeException e) {
+            log.warn(
+                    "outbound MCP catalogue: could not save the approved tool texts of server '{}', they are kept"
+                            + " until the next restart: {}",
+                    server.id(),
+                    e.toString());
+            firstSeen.forEach((tool, hash) -> unsavedApprovals.put(approvalKey(server, tool), hash));
+        }
     }
 
     /** Max length OpenAI's {@code function.name} field accepts; Anthropic's tool name limit is more generous. */

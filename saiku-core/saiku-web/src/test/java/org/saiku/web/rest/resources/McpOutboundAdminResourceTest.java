@@ -132,4 +132,34 @@ public class McpOutboundAdminResourceTest {
     private boolean registryIsEmpty() {
         return resource.list().isEmpty();
     }
+
+    /** saiku#2796: an admin approves the text they have read by sending its hash. */
+    @Test
+    public void approvalsAreKeptUntilTheAdminSendsAnotherHash() {
+        com.fasterxml.jackson.databind.ObjectMapper json = new com.fasterxml.jackson.databind.ObjectMapper()
+                .configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+        java.util.Map<String, Object> body = new java.util.HashMap<>();
+        body.put("name", "Notion");
+        body.put("url", "https://mcp.notion.com/mcp");
+        body.put("enabledTools", java.util.List.of("search"));
+
+        body.put("approvedTools", java.util.Map.of("search", "one", "not-enabled", "x"));
+        assertEquals("{search=one}", approvals(json, body));
+        body.remove("approvedTools");
+        assertEquals("an edit without hashes keeps them", "{search=one}", approvals(json, body));
+        body.put("approvedTools", java.util.Map.of("search", "two"));
+        assertEquals("{search=two}", approvals(json, body));
+        body.remove("approvedTools");
+        body.put("url", "https://mcp.linear.app/mcp");
+        assertEquals("another server", "{}", approvals(json, body));
+    }
+
+    private String approvals(com.fasterxml.jackson.databind.ObjectMapper json, java.util.Map<String, Object> body) {
+        assertEquals(
+                200,
+                resource.save("notion", json.convertValue(body, ServerDto.class))
+                        .getStatus());
+        return String.valueOf(
+                json.convertValue(resource.list().get(0), java.util.Map.class).get("approvedTools"));
+    }
 }

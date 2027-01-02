@@ -161,7 +161,10 @@ public final class OpenAiCompatProvider implements LlmProvider {
                     .header("content-type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(requestBody))
                     .build();
-            HttpResponse<String> response = http.send(httpRequest, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = http.send(
+                    httpRequest,
+                    org.saiku.service.util.LimitedBody.string(
+                            org.saiku.service.util.LimitedBody.LLM_MAX_BYTES, config.requestTimeout()));
             if (response.statusCode() / 100 != 2) {
                 return degraded("HTTP " + response.statusCode() + ": " + truncate(response.body(), 200));
             }

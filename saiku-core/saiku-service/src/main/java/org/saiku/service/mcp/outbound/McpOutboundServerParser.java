@@ -116,6 +116,17 @@ public final class McpOutboundServerParser {
         // file keeps its confirmation-required behaviour after upgrade.
         boolean preTrusted = root.path("preTrusted").asBoolean(false);
 
+        java.util.Map<String, String> approved = new java.util.HashMap<>();
+        JsonNode approvals = root.path("approvedTools");
+        if (!approvals.isMissingNode() && !approvals.isNull()) {
+            if (!approvals.isObject()) {
+                throw new ParseException("TYPE_MISMATCH", source, "field 'approvedTools' must be an object");
+            }
+            approvals
+                    .fields()
+                    .forEachRemaining(e -> approved.put(e.getKey(), e.getValue().asText()));
+        }
+
         java.util.Iterator<String> fields = root.fieldNames();
         while (fields.hasNext()) {
             String f = fields.next();
@@ -127,6 +138,7 @@ public final class McpOutboundServerParser {
                 case "authHeaderValue":
                 case "enabledTools":
                 case "preTrusted":
+                case "approvedTools":
                     break;
                 default:
                     throw new ParseException(
@@ -134,10 +146,11 @@ public final class McpOutboundServerParser {
                             source,
                             "unknown field '" + f
                                     + "' — allowed: id, name, url, authHeaderName, authHeaderValue, "
-                                    + "enabledTools, preTrusted");
+                                    + "enabledTools, preTrusted, approvedTools");
             }
         }
-        return new McpOutboundServer(id, name, url, authHeaderName, authHeaderValue, enabledTools, preTrusted, source);
+        return new McpOutboundServer(
+                id, name, url, authHeaderName, authHeaderValue, enabledTools, preTrusted, approved, source);
     }
 
     /**
