@@ -113,6 +113,14 @@ describe('neutralizeCsvFormula', () => {
 		expect(neutralizeCsvFormula('\r=x')).toBe("'\r=x");
 	});
 
+	it('looks behind leading blanks (#2789)', () => {
+		expect(neutralizeCsvFormula(' =1+1')).toBe("' =1+1");
+		expect(neutralizeCsvFormula('\u00a0\n@a')).toBe("'\u00a0\n@a");
+		expect(neutralizeCsvFormula(' -5')).toBe(' -5');
+		expect(neutralizeCsvFormula('-1.5e-7')).toBe('-1.5e-7');
+		expect(neutralizeCsvFormula('  USA')).toBe('  USA');
+	});
+
 	it('leaves plain numbers alone so measures stay numeric', () => {
 		expect(neutralizeCsvFormula('-1,234.50')).toBe('-1,234.50');
 		expect(neutralizeCsvFormula('1234')).toBe('1234');

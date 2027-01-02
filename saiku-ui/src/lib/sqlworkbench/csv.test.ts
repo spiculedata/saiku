@@ -7,6 +7,14 @@ function mkResult(columns: string[], rows: unknown[][]): SqlQueryResult {
 }
 
 describe('sqlResultToCsv', () => {
+	test('a formula in a header or a cell is exported as text (#2789)', () => {
+		const csv = sqlResultToCsv({
+			columns: ['=h', 'n'],
+			rows: [['=HYPERLINK("x",A1)', '-5.00'], ['\t=1+1', '1.00']]
+		} as unknown as SqlQueryResult);
+		expect(csv).toBe("'=h,n\r\n\"'=HYPERLINK(\"\"x\"\",A1)\",-5.00\r\n'\t=1+1,1.00\r\n");
+	});
+
 	test('columns + rows render as CSV', () => {
 		const r = mkResult(['id', 'name'], [[1, 'alice']]);
 		expect(sqlResultToCsv(r)).toBe('id,name\r\n1,alice\r\n');

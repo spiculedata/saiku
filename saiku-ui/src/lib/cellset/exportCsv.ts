@@ -51,7 +51,7 @@ export interface CsvExportOptions {
  *  un-neutralised so a legitimate `-1,234.50` measure exports as a number
  *  rather than degrading to text. Port of `CsvExporter.isPlainNumber`. */
 export function isPlainNumber(value: string): boolean {
-	return /^[-+]?[$€£¥]?(\d+|\d{1,3}(,\d{3})+)(\.\d+)?%?$/.test(value);
+	return /^[-+]?[$€£¥]?(\d+|\d{1,3}(,\d{3})+)(\.\d+)?([eE][-+]?\d+)?%?$/.test(value);
 }
 
 /**
@@ -65,15 +65,11 @@ export function isPlainNumber(value: string): boolean {
  */
 export function neutralizeCsvFormula(value: string): string {
 	if (!value) return value;
-	const first = value[0];
-	const risky =
-		first === '=' ||
-		first === '+' ||
-		first === '-' ||
-		first === '@' ||
-		first === '\t' ||
-		first === '\r';
-	return risky && !isPlainNumber(value) ? `'${value}` : value;
+	// A spreadsheet skips leading blanks before it decides, so look behind them (#2789).
+	// eslint-disable-next-line no-control-regex
+	const rest = value.replace(/^[\u0000-\u0020\u007f\s]+/, '');
+	const risky = /^[\t\r]/.test(value) || /^[=+\-@]/.test(rest);
+	return risky && !isPlainNumber(rest) ? `'${value}` : value;
 }
 
 /** Quote a single field: neutralise formulas, double embedded quotes, enclose. */
