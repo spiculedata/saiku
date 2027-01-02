@@ -29,11 +29,13 @@ public final class ExportSourceSpec {
     private final String type;
     private final String savedQueryPath;
     private final String fileName;
+    private final String savedQuerySha256;
 
-    private ExportSourceSpec(String type, String savedQueryPath, String fileName) {
+    private ExportSourceSpec(String type, String savedQueryPath, String fileName, String savedQuerySha256) {
         this.type = type;
         this.savedQueryPath = savedQueryPath;
         this.fileName = fileName;
+        this.savedQuerySha256 = savedQuerySha256;
     }
 
     public String type() {
@@ -51,6 +53,11 @@ public final class ExportSourceSpec {
      */
     public String fileName() {
         return fileName;
+    }
+
+    /** The content that was scheduled, see {@link ExportSourcePin}; null on a job from before saiku#2793. */
+    public String savedQuerySha256() {
+        return savedQuerySha256;
     }
 
     /**
@@ -78,7 +85,11 @@ public final class ExportSourceSpec {
             throw new IllegalArgumentException("payload.source.savedQuery is required for a " + type + " source");
         }
         String fileName = readString(m.get("fileName"));
-        return new ExportSourceSpec(type, path.trim(), StringUtils.isBlank(fileName) ? null : fileName.trim());
+        return new ExportSourceSpec(
+                type,
+                path.trim(),
+                StringUtils.isBlank(fileName) ? null : fileName.trim(),
+                readString(m.get(ExportSourcePin.FIELD)));
     }
 
     private static String readString(Object value) {

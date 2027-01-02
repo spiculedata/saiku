@@ -19,10 +19,13 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import org.saiku.service.datasource.DatasourceService;
 import org.saiku.service.schedule.JobScheduler;
 import org.saiku.service.schedule.JobStore;
 import org.saiku.service.schedule.ScheduledJobFile;
 import org.saiku.service.schedule.ScheduledJobView;
+import org.saiku.service.schedule.delivery.ExportDeliveryJobHandler;
+import org.saiku.service.schedule.delivery.ExportSourcePin;
 import org.saiku.service.user.UserService;
 import org.saiku.web.security.ratelimit.AiRateLimiter;
 import org.slf4j.Logger;
@@ -61,6 +64,7 @@ public class SchedulerResource {
     private JobStore jobStore;
     private JobScheduler jobScheduler;
     private UserService userService;
+    private DatasourceService datasourceService;
 
     /**
      * Per-admin rate limit for the fire-now endpoint. A manual run submits to the same worker pool as
@@ -82,6 +86,10 @@ public class SchedulerResource {
 
     public void setUserService(UserService userService) {
         this.userService = userService;
+    }
+
+    public void setDatasourceService(DatasourceService datasourceService) {
+        this.datasourceService = datasourceService;
     }
 
     /** Spring/test setter to override the per-admin fire-now rate limit. */
@@ -123,10 +131,16 @@ public class SchedulerResource {
             // No resolvable identity — refuse to create an owner-less job (fail-closed).
             return forbidden();
         }
+        Map<String, Object> payload;
+        try {
+            payload = pinned(body.getType(), body.getPayload());
+        } catch (IllegalArgumentException e) {
+            return badRequest(e.getMessage());
+        }
         List<String> ownerRoles = currentRoles();
 
-        ScheduledJobFile created = jobStore.create(
-                owner, ownerRoles, body.getSchedule(), body.getType(), body.getPayload(), body.isEnabled());
+        ScheduledJobFile created =
+                jobStore.create(owner, ownerRoles, body.getSchedule(), body.getType(), payload, body.isEnabled());
         log.info(
                 "Admin {} created job {} (type={}, enabled={})",
                 owner,
@@ -149,6 +163,15 @@ public class SchedulerResource {
             return badRequest("body must be {\"enabled\": true|false}");
         }
         boolean enabled = (Boolean) body.get("enabled");
+        ScheduledJobFile job = enabled ? jobStore.load(id) : null;
+        if (job != null && ExportDeliveryJobHandler.JOB_TYPE.equals(job.getType())) {
+            try {
+                job.setPayload(pinned(job.getType(), job.getPayload()));
+            } catch (IllegalArgumentException e) {
+                return badRequest(e.getMessage());
+            }
+            jobStore.save(job);
+        }
         ScheduledJobFile updated = jobStore.setEnabled(id, enabled);
         if (updated == null) {
             return notFound();
@@ -208,6 +231,13 @@ public class SchedulerResource {
     }
 
     // ---- helpers ----
+
+    /** Creating or enabling an export job approves its query as it is now (saiku#2793). */
+    private Map<String, Object> pinned(String type, Map<String, Object> payload) {
+        return ExportDeliveryJobHandler.JOB_TYPE.equals(type)
+                ? ExportSourcePin.pin(payload, path -> datasourceService.getFileData(path, null, null))
+                : payload;
+    }
 
     private boolean isAdmin() {
         return userService != null && userService.isAdmin();

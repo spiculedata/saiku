@@ -1,0 +1,22 @@
+{
+  "issue": 2793,
+  "title": "A scheduled export runs only the query that was scheduled",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a job whose file was changed after scheduling",
+      "then": "it does not run the new content"
+    },
+    {
+      "id": "C2",
+      "given": "the rule",
+      "then": "it is in the docs"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

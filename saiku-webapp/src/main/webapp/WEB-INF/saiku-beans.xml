@@ -2126,6 +2126,7 @@
         <property name="jobStore" ref="jobStore"/>
         <property name="jobScheduler" ref="jobScheduler"/>
         <property name="userService" ref="userServiceBean"/>
+        <property name="datasourceService" ref="datasourceServiceBean"/>
         <!-- saiku#1913: singleton limiter — a per-request instance never trips. -->
         <property name="runNowRateLimiter" ref="jobRunNowRateLimiter"/>
     </bean>
