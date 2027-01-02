@@ -54,6 +54,10 @@ const exportMethod = between(
   'POST /query',
 );
 const ontologyMethod = between(aiOssieResource, 'public Response getOntology', 'GET /export');
+// Every endpoint reads the model through visibleModel(), which applies the caller's roles (saiku#2778).
+const visibleModel = between(aiOssieResource, 'private OssieModelDto visibleModel(', '\n    }');
+const visibleModelFilters =
+  /OssieRoleContext\.filterHidden\(/.test(visibleModel) && /SessionRoles\.currentRoles\(\)/.test(visibleModel);
 const ossieModelFetcher = between(graphQlFetchers, 'public DataFetcher<Object> ossieModel', 'Execution fetchers');
 
 // ---- C1 ------------------------------------------------------------------
@@ -96,8 +100,8 @@ claim(
 // ---- C3 ------------------------------------------------------------------
 claim('C3', 'GraphQL ossieModel filters the model by the caller roles', /OssieRoleContext\.filterHidden\(/.test(ossieModelFetcher));
 claim('C3', 'GraphQL ossieModel applies the schema-metadata AI policy guard', /AiDataKind\.SCHEMA_METADATA/.test(ossieModelFetcher));
-claim('C3', 'the semantic export renders the role-filtered model', /OssieRoleContext\.filterHidden\(/.test(exportMethod));
-claim('C3', 'the ontology endpoint resolves the caller-filtered model', /OssieRoleContext\.filterHidden\(/.test(ontologyMethod));
+claim('C3', 'the semantic export renders the role-filtered model', visibleModelFilters && /visibleModel\(/.test(exportMethod) && !/getModel\(/.test(exportMethod));
+claim('C3', 'the ontology endpoint resolves the caller-filtered model', visibleModelFilters && /visibleModel\(/.test(ontologyMethod) && !/getModel\(/.test(ontologyMethod));
 
 // ---- C4 ------------------------------------------------------------------
 claim('C4', 'OssieRoleContext unit tests cover the typed validation rejections', /SaikuValidationException/.test(roleContextTest));

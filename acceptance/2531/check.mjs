@@ -26,10 +26,10 @@ assert.ok(!/\bGH_TOKEN\b/.test(agent) && !/\bGITHUB_TOKEN\b/.test(agent), 'C2: t
 const allowed = /--allowed-tools\s+"([^"]*)"/.exec(agent);
 assert.ok(allowed, 'C2: --allowed-tools present');
 const tools = allowed[1].split(',').map((s) => s.trim());
-for (const bad of ['Read', 'Edit', 'Write', 'Bash(git diff:*)', 'Bash(git log:*)', 'Bash(git push:*)']) {
+for (const bad of ['Read', 'Edit', 'Write', 'Bash(git diff:*)', 'Bash(git log:*)', 'Bash(git push:*)', 'Bash(git commit:*)']) {
   assert.ok(!tools.includes(bad), `C2: --allowed-tools must not contain ${bad}`);
 }
-for (const good of ['Read(**)', 'Edit(**)', 'Write(**)', 'Glob', 'Grep', 'Bash(git status:*)', 'Bash(git add:*)', 'Bash(git commit:*)']) {
+for (const good of ['Read(**)', 'Edit(**)', 'Write(**)', 'Glob', 'Grep', 'Bash(git status:*)', 'Bash(git add:*)', 'Bash(git commit -m:*)']) {
   assert.ok(tools.includes(good), `C2: --allowed-tools must contain ${good}`);
 }
 const disallowed = /--disallowed-tools\s+"([^"]*)"/.exec(agent);
