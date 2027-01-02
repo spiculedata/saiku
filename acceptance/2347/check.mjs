@@ -1,22 +1,36 @@
-// Compiles the real SvgSecurity class (it has no dependencies) and exercises it.
+// Compiles the real SvgSecurity class and exercises it. Since saiku#2792 it uses SecureXml, which needs two
+// libraries of the build to compile; the build of the launcher has put them in the local Maven repository.
+// A refusal is an SvgExportException (HTTP 400) since then, no longer an IllegalArgumentException.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const src = join(root, 'saiku-core/saiku-web/src/main/java/org/saiku/web/svg/SvgSecurity.java');
 const out = mkdtempSync(join(tmpdir(), 'svgsec-'));
-execFileSync('javac', ['-d', out, src], { stdio: 'inherit' });
+const jar = (group, name, major) => {
+  const dir = join(homedir(), '.m2/repository', group, name);
+  const jars = (existsSync(dir) ? readdirSync(dir) : [])
+    .filter((version) => version.startsWith(major))
+    .map((version) => join(dir, version, `${name}-${version}.jar`))
+    .filter((path) => existsSync(path));
+  if (!jars.length) throw new Error(`${name} ${major}x is not in ${dir}; build the launcher first`);
+  return jars[0];
+};
+const classpath = [jar('org/jdom', 'jdom2', '2.'), jar('jakarta/xml/bind', 'jakarta.xml.bind-api', '4.')].join(delimiter);
+const sources = ['saiku-web', 'saiku-service'].map((m) => join(root, 'saiku-core', m, 'src/main/java')).join(delimiter);
+execFileSync('javac', ['-cp', classpath, '-sourcepath', sources, '-d', out, src], { stdio: 'inherit' });
 
 const runner = join(out, 'Check.java');
 writeFileSync(
   runner,
-  `import org.saiku.web.svg.SvgSecurity;
+  `import org.saiku.web.svg.SvgExportException;
+import org.saiku.web.svg.SvgSecurity;
 public class Check {
   static boolean rejects(String s) {
-    try { SvgSecurity.requireSafe(s); return false; } catch (IllegalArgumentException e) { return true; }
+    try { SvgSecurity.requireSafe(s); return false; } catch (SvgExportException e) { return true; }
   }
   public static void main(String[] a) {
     int bad = 0;
@@ -36,7 +50,7 @@ public class Check {
 }`
 );
 try {
-  execFileSync('java', ['-cp', out, runner], { stdio: 'inherit' });
+  execFileSync('java', ['-cp', [out, classpath].join(delimiter), runner], { stdio: 'inherit' });
 } catch {
   process.exit(1);
 }

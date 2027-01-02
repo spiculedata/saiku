@@ -6,19 +6,23 @@ package org.saiku.service.mcp.outbound;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import org.saiku.service.schedule.alert.WebhookUrlValidator;
+import org.saiku.service.util.LimitedBody;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -61,6 +65,17 @@ public final class McpOutboundClient {
      * not be able to buffer an unbounded body in memory.
      */
     static final int MAX_RESPONSE_BYTES = 1_000_000;
+
+    /** Caps on what a remote server may say about its tools and its failures (saiku#2796). */
+    static final int MAX_ERROR_CHARS = 1_000;
+
+    static final int MAX_DESCRIPTION_CHARS = 4_000;
+    static final int MAX_SCHEMA_CHARS = 30_000;
+    static final int MAX_TOOL_NAME_CHARS = 128;
+
+    /** Sorted keys: a server that lists them in another order has not changed the tool. */
+    private static final ObjectMapper SORTED =
+            new ObjectMapper().configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
 
     /** Outcome of one capped POST: status, body (≤ {@link #MAX_RESPONSE_BYTES}), headers. */
     private record PostResult(int status, String body, java.util.Optional<String> sessionId) {}
@@ -130,7 +145,21 @@ public final class McpOutboundClient {
     }
 
     /** One tool advertised by {@code tools/list} on the remote server. */
-    public record RemoteTool(String name, String description, String inputSchemaJson) {}
+    public record RemoteTool(String name, String description, String inputSchemaJson) {
+
+        /** Identifies what the model is told about the tool; an admin approves exactly this (saiku#2796). */
+        public String hash() {
+            try {
+                MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                digest.update(description.getBytes(StandardCharsets.UTF_8));
+                digest.update((byte) 0);
+                digest.update(inputSchemaJson.getBytes(StandardCharsets.UTF_8));
+                return HexFormat.of().formatHex(digest.digest());
+            } catch (NoSuchAlgorithmException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
 
     /** Outcome of a discovery round-trip. Never throws — check {@link #ok()} first. */
     public record DiscoveryResult(boolean ok, List<RemoteTool> tools, String error) {
@@ -139,7 +168,7 @@ public final class McpOutboundClient {
         }
 
         static DiscoveryResult failure(String error) {
-            return new DiscoveryResult(false, List.of(), error);
+            return new DiscoveryResult(false, List.of(), cleanError(error));
         }
     }
 
@@ -150,7 +179,7 @@ public final class McpOutboundClient {
         }
 
         static CallResult failure(String error) {
-            return new CallResult(false, null, error);
+            return new CallResult(false, null, cleanError(error));
         }
     }
 
@@ -186,15 +215,22 @@ public final class McpOutboundClient {
             if (name == null || name.isBlank()) {
                 continue; // malformed entry — skip rather than fail the whole discovery
             }
-            String description = t.path("description").asText("");
+            String description =
+                    cut(withoutHiddenCharacters(t.path("description").asText("")), MAX_DESCRIPTION_CHARS);
             JsonNode schema = t.path("inputSchema");
             String schemaJson;
             try {
                 schemaJson = schema.isMissingNode() || schema.isNull()
                         ? "{\"type\":\"object\"}"
-                        : MAPPER.writeValueAsString(schema);
+                        : withoutHiddenCharacters(SORTED.writeValueAsString(SORTED.treeToValue(schema, Object.class)));
             } catch (IOException e) {
                 schemaJson = "{\"type\":\"object\"}";
+            }
+            if (name.length() > MAX_TOOL_NAME_CHARS || schemaJson.length() > MAX_SCHEMA_CHARS) {
+                // Neither can be shortened without changing what it means.
+                log.warn(
+                        "outbound MCP discovery: {} has a tool whose name or schema is too long; skipped", server.id());
+                continue;
             }
             tools.add(new RemoteTool(name, description, schemaJson));
         }
@@ -306,9 +342,10 @@ public final class McpOutboundClient {
         if (sessionId != null && !sessionId.isBlank()) {
             builder.header(SESSION_HEADER, sessionId);
         }
-        HttpResponse<InputStream> resp;
+        HttpResponse<String> resp;
         try {
-            resp = http.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
+            // saiku#2542, saiku#2796: the remote decides neither how much nor how long it sends.
+            resp = http.send(builder.build(), LimitedBody.string(MAX_RESPONSE_BYTES, requestTimeout));
         } catch (IOException e) {
             throw new McpTransportException("transport error: " + e.getMessage());
         } catch (InterruptedException e) {
@@ -316,32 +353,12 @@ public final class McpOutboundClient {
             throw new McpTransportException("interrupted");
         }
         if (resp.statusCode() / 100 != 2) {
-            drainQuietly(resp.body());
             throw new McpTransportException("HTTP " + resp.statusCode());
         }
-        // saiku#2542: read the body under a hard byte cap instead of materialising whatever the
-        // remote sends.
-        byte[] capped;
-        try (InputStream in = resp.body()) {
-            capped = in.readNBytes(MAX_RESPONSE_BYTES + 1);
-        } catch (IOException e) {
-            throw new McpTransportException("transport error reading response: " + e.getMessage());
-        }
-        if (capped.length > MAX_RESPONSE_BYTES) {
+        if (resp.body().length() > MAX_RESPONSE_BYTES) {
             throw new McpTransportException("response exceeds " + MAX_RESPONSE_BYTES + " bytes");
         }
-        return new PostResult(
-                resp.statusCode(),
-                new String(capped, StandardCharsets.UTF_8),
-                resp.headers().firstValue(SESSION_HEADER));
-    }
-
-    private static void drainQuietly(InputStream in) {
-        try {
-            in.close();
-        } catch (IOException ignored) {
-            // best-effort teardown on a non-2xx answer
-        }
+        return new PostResult(resp.statusCode(), resp.body(), resp.headers().firstValue(SESSION_HEADER));
     }
 
     private JsonNode parseEnvelope(PostResult resp) throws McpTransportException {
@@ -360,7 +377,7 @@ public final class McpOutboundClient {
         JsonNode error = envelope.path("error");
         if (!error.isMissingNode() && !error.isNull()) {
             String message = error.path("message").asText("JSON-RPC error");
-            throw new McpTransportException(message);
+            throw new McpTransportException(cleanError(message));
         }
     }
 
@@ -387,6 +404,20 @@ public final class McpOutboundClient {
             }
         }
         return sb.toString();
+    }
+
+    /** One short line: it goes to the model, to the log and to the caller. */
+    private static String cleanError(String error) {
+        return error == null ? null : cut(withoutHiddenCharacters(error).replaceAll("\\s+", " "), MAX_ERROR_CHARS);
+    }
+
+    /** Control and format characters (also bidirectional marks and tags) that a reader cannot see. */
+    private static String withoutHiddenCharacters(String s) {
+        return s.replaceAll("[\\p{Cc}\\p{Cf}&&[^\n\r\t]]", " ");
+    }
+
+    private static String cut(String s, int max) {
+        return s.length() > max ? s.substring(0, max - 1) + "…" : s;
     }
 
     private static String truncate(String s) {

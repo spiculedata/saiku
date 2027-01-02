@@ -1,0 +1,22 @@
+{
+  "issue": 2806,
+  "title": "Approval is for the text that was read, and image builds restore no cache",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "an approved issue edited by someone without write access",
+      "then": "issue-approved is removed"
+    },
+    {
+      "id": "C2",
+      "given": "a job on the way to a signed image",
+      "then": "it restores no Maven cache that other code could have written"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

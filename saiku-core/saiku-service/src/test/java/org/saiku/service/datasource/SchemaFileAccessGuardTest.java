@@ -180,4 +180,40 @@ public class SchemaFileAccessGuardTest {
             }
         }
     }
+
+    /** saiku#2801: Saiku's home also holds the key of stored passwords, tokens and settings. */
+    @Test
+    public void onlyTheSchemaDirectoriesOfTheHomeAreReadable() throws Exception {
+        File home = tmp.newFolder("saiku-home");
+        String before = System.getProperty("saiku.home");
+        System.setProperty("saiku.home", home.getAbsolutePath());
+        System.setProperty(SchemaFileAccessGuard.EXTRA_ROOTS_PROPERTY, home.getAbsolutePath());
+        try {
+            SchemaFileAccessGuard all = SchemaFileAccessGuard.fromEnvironment(home.getAbsolutePath());
+            System.clearProperty(SchemaFileAccessGuard.EXTRA_ROOTS_PROPERTY);
+            SchemaFileAccessGuard normal =
+                    SchemaFileAccessGuard.fromEnvironment(new File(home, "repository/data").getAbsolutePath());
+            for (String name : List.of(
+                    "conf/secret.key",
+                    "mail-config.json",
+                    "embed-tokens/a.json",
+                    "sessions/x",
+                    "data/users.properties")) {
+                Path secret = write(home, name, "SECRET");
+                assertFalse(name, normal.isAllowed(secret));
+                assertFalse(name + ", with the home as a root", all.isAllowed(secret));
+            }
+            for (String name : List.of("data/FoodMart4.xml", "repository/data/datasources/Foo.xml")) {
+                assertTrue(name, normal.isAllowed(write(home, name, "<Schema/>")));
+            }
+            assertFalse("elsewhere in the home", normal.isAllowed(write(home, "logs/x.xml", "x")));
+        } finally {
+            System.clearProperty(SchemaFileAccessGuard.EXTRA_ROOTS_PROPERTY);
+            if (before == null) {
+                System.clearProperty("saiku.home");
+            } else {
+                System.setProperty("saiku.home", before);
+            }
+        }
+    }
 }

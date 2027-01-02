@@ -31,4 +31,10 @@ public interface RepositoryFileListener {
 
     /** Called after a successful remove or move changes a path without saving its bytes. */
     default void onFileChangedWithoutSave(String path, String writer, DatasourceService datasourceService) {}
+
+    /** Called after {@code path} was deleted. */
+    default void onFileRemoved(String path, String writer, DatasourceService datasourceService) {}
+
+    /** Called after the file or folder {@code source} was moved to {@code target}. */
+    default void onFileMoved(String source, String target, String writer, DatasourceService datasourceService) {}
 }

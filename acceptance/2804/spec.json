@@ -1,0 +1,32 @@
+{
+  "issue": 2804,
+  "title": "The demo runs only images with a valid build record",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "an image without a valid build record",
+      "then": "it never runs and the live container stays"
+    },
+    {
+      "id": "C2",
+      "given": "the demo container",
+      "then": "it has no capabilities, no new privileges and a memory limit"
+    },
+    {
+      "id": "C3",
+      "given": "the job that moves the demo tag",
+      "then": "it names an environment"
+    },
+    {
+      "id": "C4",
+      "given": "a Dependabot pull request updated by a maintainer",
+      "then": "its image is not published"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

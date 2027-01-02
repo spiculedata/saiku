@@ -36,7 +36,7 @@
  * returns a discriminated result.
  */
 
-import { normalizeUrlLike } from '../urlNormalise';
+import { isLocalRef, normalizeUrlLike } from '../urlNormalise';
 
 /** A validated, safe ECharts option. Structurally a plain object; the brand is
  *  documentation only (the validator guarantees the safe-subset invariants). */
@@ -165,13 +165,9 @@ function resourceRefAllowed(raw: string): boolean {
 	}
 	if (s === '') return true;
 	if (ALLOWED_DATA_IMAGE.test(s)) return true;
-	// Protocol-relative host reference.
-	if (s.startsWith('//')) return false;
-	// Any explicit scheme (http:, https:, javascript:, data:<non-image>, blob:,
-	// file:, …) is rejected.
-	if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return false;
-	// No scheme and not protocol-relative → same-origin / relative → allowed.
-	return true;
+	// Rejects a protocol-relative host and any explicit scheme (http:, https:,
+	// javascript:, data:<non-image>, blob:, file:, …).
+	return isLocalRef(s);
 }
 
 /**

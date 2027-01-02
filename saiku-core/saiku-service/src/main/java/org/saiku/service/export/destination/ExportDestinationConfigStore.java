@@ -18,6 +18,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import org.saiku.datasources.connection.encrypt.CryptoUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -54,6 +55,9 @@ public class ExportDestinationConfigStore {
     /** Destination ids are UPPER_SNAKE_CASE and become a file name, so they are strictly validated. */
     private static final Pattern DEST_ID = Pattern.compile("^[A-Z][A-Z0-9_]{0,63}$");
 
+    /** Prefix of a value that {@link CryptoUtil} has encrypted. */
+    private static final String ENCRYPTED = "v2:";
+
     private final Path dir;
 
     /** Absolute path of the single credentials file; also the only file we chmod 0600. */
@@ -72,6 +76,7 @@ public class ExportDestinationConfigStore {
     public ExportDestinationConfigStore(Path dir) {
         this.dir = dir;
         this.secretsFile = dir == null ? null : dir.resolve("secrets.json");
+        encryptStoredSecrets();
     }
 
     /**
@@ -171,7 +176,46 @@ public class ExportDestinationConfigStore {
      * partial-update bugs.
      */
     private void writeNestedSecrets(Map<String, Map<String, String>> byDestination) throws IOException {
-        writeJsonAtomically(secretsFile, byDestination, true);
+        Map<String, Map<String, String>> encrypted = new LinkedHashMap<>();
+        byDestination.forEach((id, secrets) -> {
+            Map<String, String> out = new LinkedHashMap<>();
+            secrets.forEach((name, value) -> out.put(name, CryptoUtil.encrypt(value)));
+            encrypted.put(id, out);
+        });
+        writeJsonAtomically(secretsFile, encrypted, true);
+    }
+
+    /** Earlier versions wrote the values as they are (saiku#2802). */
+    private void encryptStoredSecrets() {
+        boolean plain = readStoredSecrets().values().stream()
+                .flatMap(secrets -> secrets.values().stream())
+                .anyMatch(value -> value != null && !value.startsWith(ENCRYPTED));
+        if (plain) {
+            try {
+                writeNestedSecrets(readAllSecretsByDestination());
+            } catch (IOException | RuntimeException e) {
+                log.warn("Could not encrypt the stored export destination credentials", e);
+            }
+        }
+    }
+
+    private Map<String, Map<String, String>> readAllSecretsByDestination() {
+        Map<String, Map<String, String>> plain = new LinkedHashMap<>();
+        readStoredSecrets().forEach((id, secrets) -> {
+            Map<String, String> out = new LinkedHashMap<>();
+            secrets.forEach((name, value) -> {
+                if (value == null) {
+                    return;
+                }
+                try {
+                    out.put(name, value.startsWith(ENCRYPTED) ? CryptoUtil.decrypt(value) : value);
+                } catch (RuntimeException e) {
+                    log.warn("The credential {} of export destination {} cannot be decrypted; set it again", name, id);
+                }
+            });
+            plain.put(id, out);
+        });
+        return plain;
     }
 
     /**
@@ -179,7 +223,7 @@ public class ExportDestinationConfigStore {
      * malformed yields an empty map plus one WARN — a corrupt credentials file must not take down the
      * scheduler.
      */
-    private Map<String, Map<String, String>> readAllSecretsByDestination() {
+    private Map<String, Map<String, String>> readStoredSecrets() {
         if (dir == null || !Files.isReadable(secretsFile)) {
             return Map.of();
         }

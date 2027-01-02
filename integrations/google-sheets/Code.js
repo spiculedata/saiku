@@ -49,7 +49,6 @@ function onOpen(e) {
   SpreadsheetApp.getUi()
     .createMenu(SAIKU_MENU_TITLE)
     .addItem('Open Saiku sidebar', 'saikuShowSidebar')
-    .addItem('Refresh last result', 'saikuRefreshBlock')
     .addItem('Clear last result', 'saikuClearBlock')
     .addToUi();
 }
@@ -192,15 +191,16 @@ function saikuInsertBlock(config, state) {
  * leaving the user's own formatting on the block alone (only values are
  * rewritten — number formats, fonts and colours the user applied survive).
  *
+ * @param {{serverUrl:string,username:string,password:string}} config
  * @return {!Object}
  */
-function saikuRefreshBlock() {
+function saikuRefreshBlock(config) {
   saikuInstallTransport();
   var block = readBlock();
   if (!block) {
     throw new Error('Nothing to refresh yet — insert a Saiku result first.');
   }
-  var response = runQuery(block.config, block.request);
+  var response = runQuery(refreshConfig(block, config), block.request);
   var plan = SaikuQueryModel.planWrite(
     {
       sheetId: block.sheetId,
@@ -385,7 +385,8 @@ function saikuRememberFootprint(sheetId, startRow, startColumn, rowCount, column
       startColumn: startColumn,
       rowCount: rowCount,
       columnCount: columnCount,
-      config: config,
+      // Never the password: properties outlive the session and are plain text (saiku#2794).
+      config: { serverUrl: config.serverUrl, username: config.username },
       request: request,
       fingerprint: SaikuQueryModel.fingerprint(request),
       asNumbers: asNumbers !== false,
@@ -403,10 +404,33 @@ function readBlock() {
     return null;
   }
   try {
-    return JSON.parse(raw);
+    var block = JSON.parse(raw);
+    if (block && block.config && block.config.password !== undefined) {
+      // Written by an earlier version.
+      delete block.config.password;
+      PropertiesService.getUserProperties().setProperty(SAIKU_BLOCK_KEY, JSON.stringify(block));
+    }
+    return block;
   } catch (e) {
     return null;
   }
+}
+
+/**
+ * The connection for a refresh: the block's own server, with the password from the sidebar. A
+ * password typed for one server must not go to another.
+ *
+ * @private
+ */
+function refreshConfig(block, config) {
+  if (!config || !config.password) {
+    throw new Error('Enter your Saiku password to refresh. The add-on does not store it.');
+  }
+  var stored = SaikuClient.normaliseBaseUrl(block.config.serverUrl);
+  if (SaikuClient.normaliseBaseUrl(config.serverUrl) !== stored) {
+    throw new Error('This result came from ' + stored + '. Enter that server to refresh it.');
+  }
+  return config;
 }
 
 /**
@@ -453,6 +477,8 @@ function saikuBlockStatus() {
     rowCount: block.rowCount,
     columnCount: block.columnCount,
     writtenAt: block.writtenAt,
+    serverUrl: block.config && block.config.serverUrl,
+    username: block.config && block.config.username,
     fingerprint: block.fingerprint,
   };
 }
@@ -462,6 +488,9 @@ if (typeof module !== 'undefined' && module.exports) {
     findDefaultMeasure: findDefaultMeasure,
     rangeLabel: rangeLabel,
     readFootprintFor: readFootprintFor,
+    readBlock: readBlock,
+    refreshConfig: refreshConfig,
+    rememberFootprint: saikuRememberFootprint,
     SAIKU_BLOCK_KEY: SAIKU_BLOCK_KEY,
   };
 }

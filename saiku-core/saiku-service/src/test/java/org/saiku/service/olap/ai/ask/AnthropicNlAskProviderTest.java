@@ -802,4 +802,19 @@ public class AnthropicNlAskProviderTest {
             return HttpClient.Version.HTTP_1_1;
         }
     }
+
+    /** saiku#2797: the body of the provider can name the account or a part of the key. */
+    @Test
+    public void theErrorBodyOfTheProviderStaysInTheLog() {
+        HttpClient fake = StubHttp.fixed(401, "Incorrect API key provided: sk-ab12");
+        AnthropicNlAskProvider provider = new AnthropicNlAskProvider(
+                new AnthropicNlAskProvider.Config("k", "claude-x", 0.0, 1024, Duration.ofSeconds(5)), fake);
+
+        String reason = provider.ask(new NlAskRequest(CUBE, "q", SCHEMA, REQUEST_SCHEMA, List.of()))
+                .reason();
+
+        assertTrue(reason, reason.startsWith("HTTP 401"));
+        assertTrue(reason, reason.contains(" ref "));
+        assertTrue(reason, !reason.contains("sk-ab12"));
+    }
 }

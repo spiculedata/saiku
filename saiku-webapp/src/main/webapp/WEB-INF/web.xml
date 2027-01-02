@@ -95,6 +95,7 @@
     <filter-mapping>
         <filter-name>demoGate</filter-name>
         <url-pattern>/rest/*</url-pattern>
+        <url-pattern>/xmla/*</url-pattern>
     </filter-mapping>
 
     <!-- #2535: servlet-level request-body ceiling for the REST surface. Runs

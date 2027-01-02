@@ -34,7 +34,11 @@ VM credential (no deploy key, no tailnet node, no `scw` token).
 1. Takes a `flock`, so two runs never overlap (a second exits 0 immediately).
 2. `docker pull ghcr.io/spiculedata/saiku:development-green`. If that image is the one
    the `saiku-demo` container is running, exits 0 (the common case, a few hundred ms).
-3. If this exact image failed within the last hour, exits 1 without retrying (no 5-minute
+3. **Checks where the image came from** (saiku#2804): `cosign` must find a signed, logged build
+   record for the pulled digest, made by `docker.yml` on `development` for a push. Otherwise the
+   image never runs, the live container stays and the script exits 1. This needs no credential,
+   but `cosign` must be installed; without it nothing is deployed.
+   If this exact image failed within the last hour, exits 1 without retrying (no 5-minute
    restart loop and no repeat alerts).
 4. **Pre-flight**: starts the candidate as `saiku-demo-candidate` on a loopback port the
    Docker daemon picks, with `--tmpfs /app/saiku-home` (an empty, throwaway home that the
@@ -100,6 +104,12 @@ installing. The candidate needs about 1.5 GB of free RAM next to the live JVM.
 scw instance server ssh $ID command="set -e; cd /tmp; for f in saiku-demo-deploy.sh saiku-demo-deploy.service saiku-demo-deploy.timer saiku-demo-deploy.env.example; do curl -fsSL -o \$f $RAW/\$f; done; sha256sum saiku-demo-deploy.* | tee /tmp/saiku-demo-deploy.sha256"
 # compare with: git show $REF:deploy/demo/<file> | shasum -a 256   (for each of the four files)
 scw instance server ssh $ID command='set -e; cd /tmp; install -m 0755 -o root -g root saiku-demo-deploy.sh /usr/local/sbin/saiku-demo-deploy.sh; install -m 0644 saiku-demo-deploy.service saiku-demo-deploy.timer /etc/systemd/system/; systemctl daemon-reload'
+```
+
+Install `cosign` (the script refuses every image without it):
+
+```bash
+scw instance server ssh $ID command='set -e; cd /tmp; curl -fsSLo cosign https://github.com/sigstore/cosign/releases/download/v3.1.3/cosign-linux-amd64; echo "4629c757b7618056f8ddd7e2625ae9fdd94c0372a65049520bc7d9df9efc7f71  cosign" | sha256sum -c; install -m 0755 -o root -g root cosign /usr/local/bin/cosign'
 ```
 
 **2. Dry run** (pulls and reports; changes nothing). Needs `:development-green` to exist, which

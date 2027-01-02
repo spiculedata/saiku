@@ -63,6 +63,7 @@ import org.saiku.service.olap.ai.AiReturnsResolver;
 import org.saiku.service.olap.ai.AiSchema;
 import org.saiku.service.olap.ai.AiValidationException;
 import org.saiku.service.olap.drillthrough.DrillThroughResult;
+import org.saiku.service.util.FailureText;
 import org.saiku.service.util.exception.SaikuAccessDeniedException;
 import org.saiku.service.util.exception.SaikuQueryRejectedException;
 import org.saiku.service.util.exception.SaikuServiceException;
@@ -72,6 +73,7 @@ import org.saiku.web.export.PdfReport;
 import org.saiku.web.rest.objects.resultset.QueryResult;
 import org.saiku.web.rest.util.ContentDispositions;
 import org.saiku.web.rest.util.RestUtil;
+import org.saiku.web.svg.SvgExportException;
 import org.saiku.web.util.JdbcCleanup;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -479,7 +481,7 @@ public class Query2Resource {
                     .type(MediaType.APPLICATION_JSON)
                     .build();
         }
-        String error = ExceptionUtils.getRootCauseMessage(e);
+        String error = FailureText.of(log, "The query", e);
         Status status = isClientError(e) ? Status.BAD_REQUEST : Status.INTERNAL_SERVER_ERROR;
         return Response.status(status)
                 .entity(new QueryResult(error))
@@ -856,8 +858,8 @@ public class Query2Resource {
             thinQueryService.cancel(queryName);
             return Response.ok(Status.GONE).build();
         } catch (Exception e) {
-            log.error("Cannot cancel query (" + queryName + ")", e);
-            String error = ExceptionUtils.getRootCauseMessage(e);
+            log.error("Cannot cancel query (" + queryName + ")");
+            String error = FailureText.of(log, "The request", e);
             throw new WebApplicationException(
                     Response.serverError().entity(error).build());
         }
@@ -876,8 +878,8 @@ public class Query2Resource {
         try {
             return thinQueryService.updateQuery(tq);
         } catch (Exception e) {
-            log.error("Cannot enrich query (" + tq + ")", e);
-            String error = ExceptionUtils.getRootCauseMessage(e);
+            log.error("Cannot enrich query (" + tq + ")");
+            String error = FailureText.of(log, "The request", e);
             throw new WebApplicationException(
                     Response.serverError().entity(error).build());
         }
@@ -934,8 +936,8 @@ public class Query2Resource {
             }
             return Response.ok(members).type(MediaType.APPLICATION_JSON).build();
         } catch (Exception e) {
-            log.error("Cannot execute query (" + queryName + ")", e);
-            String error = ExceptionUtils.getRootCauseMessage(e);
+            log.error("Cannot execute query (" + queryName + ")");
+            String error = FailureText.of(log, "The request", e);
             throw new WebApplicationException(
                     Response.serverError().entity(error).build());
         }
@@ -985,8 +987,8 @@ public class Query2Resource {
                     .header("content-length", doc.length)
                     .build();
         } catch (Exception e) {
-            log.error("Cannot get excel for query (" + queryName + ")", e);
-            String error = ExceptionUtils.getRootCauseMessage(e);
+            log.error("Cannot get excel for query (" + queryName + ")");
+            String error = FailureText.of(log, "The request", e);
             throw new WebApplicationException(
                     Response.serverError().entity(error).build());
         }
@@ -1037,8 +1039,8 @@ public class Query2Resource {
                     .header("content-length", doc.length)
                     .build();
         } catch (Exception e) {
-            log.error("Cannot get csv for query (" + queryName + ")", e);
-            String error = ExceptionUtils.getRootCauseMessage(e);
+            log.error("Cannot get csv for query (" + queryName + ")");
+            String error = FailureText.of(log, "The request", e);
             throw new WebApplicationException(
                     Response.serverError().entity(error).build());
         }
@@ -1422,10 +1424,14 @@ public class Query2Resource {
                     .header("content-disposition", ContentDispositions.attachment(name, "pdf"))
                     .header("content-length", doc.length)
                     .build();
-        } catch (Exception e) {
-            log.error("Error exporting query to  PDF", e);
-            return Response.serverError()
+        } catch (SvgExportException e) {
+            return Response.status(e.getHttpStatus())
                     .entity(e.getMessage())
+                    .type("text/plain")
+                    .build();
+        } catch (Exception e) {
+            return Response.serverError()
+                    .entity(FailureText.of(log, "The PDF export", e))
                     .status(Status.INTERNAL_SERVER_ERROR)
                     .build();
         }
@@ -1505,9 +1511,8 @@ public class Query2Resource {
             }
             return Response.ok(html).build();
         } catch (Exception e) {
-            log.error("Error exporting query to  HTML", e);
             return Response.serverError()
-                    .entity(e.getMessage())
+                    .entity(FailureText.of(log, "The HTML export", e))
                     .status(Status.INTERNAL_SERVER_ERROR)
                     .build();
         }
@@ -1547,8 +1552,8 @@ public class Query2Resource {
             return thinQueryService.drillacross(queryName, cellPosition, levels);
 
         } catch (Exception e) {
-            log.error("Cannot execute query (" + queryName + ")", e);
-            String error = ExceptionUtils.getRootCauseMessage(e);
+            log.error("Cannot execute query (" + queryName + ")");
+            String error = FailureText.of(log, "The request", e);
             throw new WebApplicationException(
                     Response.serverError().entity(error).build());
         }

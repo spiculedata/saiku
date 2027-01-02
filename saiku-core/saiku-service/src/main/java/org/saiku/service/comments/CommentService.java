@@ -15,6 +15,7 @@ import java.util.regex.Pattern;
 import org.saiku.service.datasource.DatasourceService;
 import org.saiku.service.util.DashboardSidecars;
 import org.saiku.service.util.KeyedLocks;
+import org.saiku.service.util.RepositoryPaths;
 import org.saiku.service.util.StorageLimits;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -85,7 +86,7 @@ public class CommentService {
      *
      *  @throws CommentLimitExceededException when either cap is breached. */
     public Comment add(String dashboardPath, String tileId, String author, String body) {
-        synchronized (locks.forKey(dashboardPath)) {
+        synchronized (locks.forKey(RepositoryPaths.normalize(dashboardPath))) {
             return addLocked(dashboardPath, tileId, author, body);
         }
     }
@@ -137,7 +138,7 @@ public class CommentService {
 
     /** Soft-delete a comment. Returns false if not found. */
     public boolean softDelete(String dashboardPath, String commentId) {
-        synchronized (locks.forKey(dashboardPath)) {
+        synchronized (locks.forKey(RepositoryPaths.normalize(dashboardPath))) {
             return softDeleteLocked(dashboardPath, commentId);
         }
     }
@@ -170,7 +171,7 @@ public class CommentService {
     /* --------------------------- internals --------------------------- */
 
     /** Sidecar kind — the prefix DashboardSidecars names our file with. */
-    static final String KIND = "comments";
+    public static final String KIND = "comments";
 
     /** Sidecar file for a dashboard. saiku#2550d: keyed by a hash of the exact
      *  path (DashboardSidecars), not the old sanitised flattening that collapsed

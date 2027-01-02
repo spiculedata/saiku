@@ -47,7 +47,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "22"
-          cache: maven
+          # No Maven cache (saiku#2806): a build of pull request code on the default branch's ref
+          # could have written it, and Maven does not check again what is already in ~/.m2.
       # Same five GH Packages registries ci.yml writes — setup-java only wires
       # one <server>, and the Spicule Mondrian/olap4j artifacts are not on any
       # public remote. Without this the build fails on dependency resolution,

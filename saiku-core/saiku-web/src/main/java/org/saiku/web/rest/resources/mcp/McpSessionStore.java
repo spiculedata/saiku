@@ -45,6 +45,8 @@ public final class McpSessionStore {
     private final ConcurrentMap<String, McpSession> sessions = new ConcurrentHashMap<>();
     /** Default cap on live sessions when {@code saiku.mcp.session.max} is unset. */
     private static final int DEFAULT_MAX_SESSIONS = 1000;
+    /** Live sessions of one user; a new one ends the least recently used. */
+    static final int MAX_PER_PRINCIPAL = Math.max(1, Integer.getInteger("saiku.mcp.session.maxPerUser", 50));
 
     private final long idleTimeoutMs;
     private final int maxSessions;
@@ -101,6 +103,14 @@ public final class McpSessionStore {
     /** Mint a new session owned by {@code principal} and return its id. Called from {@code initialize}. */
     public synchronized String create(String protocolVersion, String principal) {
         long now = now();
+        // saiku#2795: nobody needs a large part of the store.
+        while (sessions.values().stream()
+                                .filter(s -> samePrincipal(s.principal(), principal))
+                                .count()
+                        >= MAX_PER_PRINCIPAL
+                && evictLeastRecentlyActive(principal)) {
+            // keep evicting the caller's own least-recently-active sessions
+        }
         if (sessions.size() >= maxSessions) {
             sweepIdle(now);
             // saiku#2425: shed the caller's OWN sessions first so one principal's churn cannot

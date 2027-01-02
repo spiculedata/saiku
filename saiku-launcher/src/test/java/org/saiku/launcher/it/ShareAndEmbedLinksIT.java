@@ -10,6 +10,7 @@ import static org.junit.Assert.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.InputStream;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
@@ -114,5 +115,104 @@ public class ShareAndEmbedLinksIT {
                 401,
                 asGuest(query + "homes/admin/Other.saiku", "X-Saiku-Embed-Token", token)
                         .statusCode());
+    }
+
+    private HttpResponse<String> save(String user, String path, String content) throws Exception {
+        String login = Base64.getEncoder().encodeToString((user + ":admin").getBytes(StandardCharsets.UTF_8));
+        String form = "file=" + URLEncoder.encode(path, StandardCharsets.UTF_8)
+                + (content == null ? "" : "&content=" + URLEncoder.encode(content, StandardCharsets.UTF_8));
+        return harness.send(
+                HttpRequest.newBuilder(URI.create(harness.baseUrl() + "/rest/saiku/api/repository/resource"))
+                        .header("Authorization", "Basic " + login)
+                        .header("Content-Type", "application/x-www-form-urlencoded")
+                        .POST(HttpRequest.BodyPublishers.ofString(form))
+                        .build());
+    }
+
+    /** saiku#2783: a save by someone else is noticed, however they write the path. */
+    @Test
+    public void aSaveByAnotherUserThroughAnotherSpellingOfThePathStopsTheLink() throws Exception {
+        assertEquals(200, share("admin").statusCode()); // makes the home folder
+        String folder = "homes/admin/team-2783";
+        assertEquals(200, save("admin", folder, null).statusCode());
+        String acl =
+                "{\"owner\":\"admin\",\"type\":\"SECURED\",\"roles\":{},\"users\":{\"viewer\":[\"READ\",\"WRITE\"]}}";
+        String form = "file=" + URLEncoder.encode(folder, StandardCharsets.UTF_8) + "&acl="
+                + URLEncoder.encode(acl, StandardCharsets.UTF_8);
+        HttpResponse<String> shared = harness.send(HttpRequest.newBuilder(
+                        URI.create(harness.baseUrl() + "/rest/saiku/api/repository/resource/acl"))
+                .header(
+                        "Authorization",
+                        "Basic " + Base64.getEncoder().encodeToString("admin:admin".getBytes(StandardCharsets.UTF_8)))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString(form))
+                .build());
+        assertEquals(shared.body(), 200, shared.statusCode());
+
+        int n = 0;
+        for (String alias : new String[] {"/./d%d.saikudash", "/x/../d%d.saikudash", "//d%d.saikudash"}) {
+            String file = "/d" + (++n) + ".saikudash";
+            assertEquals(200, save("admin", folder + file, DASHBOARD).statusCode());
+            HttpResponse<String> minted =
+                    post("admin", "/rest/saiku/share/mint", "{\"dashboardPath\": \"/" + folder + file + "\"}");
+            assertEquals(minted.body(), 200, minted.statusCode());
+            String token = harness.parse(minted).path("token").asText();
+            String view = "/rest/saiku/share/view/dashboard";
+            assertEquals(200, asGuest(view, "X-Saiku-Share-Token", token).statusCode());
+
+            // The same bytes: only the record that someone else wrote the file can stop the link.
+            HttpResponse<String> changed = save("viewer", folder + String.format(alias, n), DASHBOARD);
+            assertEquals(alias + " " + changed.body(), 200, changed.statusCode());
+            HttpResponse<String> seen = asGuest(view, "X-Saiku-Share-Token", token);
+            assertEquals(alias + " " + seen.body(), 409, seen.statusCode());
+        }
+    }
+
+    private static String sha256(String text) throws Exception {
+        return java.util.HexFormat.of()
+                .formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(text.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /** saiku#2802: the list has an id to revoke a link with, and the id does not open it. */
+    @Test
+    public void aLinkIsRevokedByTheIdInTheList() throws Exception {
+        String token = harness.parse(share("admin")).path("token").asText();
+        String view = "/rest/saiku/share/view/dashboard";
+        HttpResponse<String> list = harness.getAuth("/rest/saiku/share/tokens");
+        assertEquals(200, list.statusCode());
+        assertEquals("no token in the list", false, list.body().contains(token));
+        String id = sha256(token);
+        assertEquals("its id is there", true, list.body().contains(id));
+        assertEquals(401, asGuest(view, "X-Saiku-Share-Token", id).statusCode());
+        assertEquals(200, asGuest(view, "X-Saiku-Share-Token", token).statusCode());
+        assertEquals(200, harness.deleteAuth("/rest/saiku/share/tokens/" + id).statusCode());
+        assertEquals(401, asGuest(view, "X-Saiku-Share-Token", token).statusCode());
+    }
+
+    /** saiku#2783: a link from before 4.10 has no hash. */
+    @Test
+    public void aLinkWithoutAHashOpensOnlyWhileTheFileIsUnchanged() throws Exception {
+        String token = harness.parse(share("admin")).path("token").asText();
+        String name = sha256(token) + ".json";
+        Path record;
+        try (var files = Files.walk(harness.home())) {
+            record = files.filter(f -> f.getFileName().toString().equals(name))
+                    .findFirst()
+                    .orElseThrow();
+        }
+        com.fasterxml.jackson.databind.ObjectMapper json = new com.fasterxml.jackson.databind.ObjectMapper();
+        var old = (com.fasterxml.jackson.databind.node.ObjectNode) json.readTree(record.toFile());
+        old.putNull("contentSha256");
+        old.putNull("referenceSha256");
+        String view = "/rest/saiku/share/view/dashboard";
+
+        long created = old.path("createdAt").asLong();
+        json.writeValue(record.toFile(), old.deepCopy().put("createdAt", 1000L));
+        assertEquals(409, asGuest(view, "X-Saiku-Share-Token", token).statusCode());
+
+        json.writeValue(record.toFile(), old.put("createdAt", created));
+        HttpResponse<String> seen = asGuest(view, "X-Saiku-Share-Token", token);
+        assertEquals(seen.body(), 200, seen.statusCode());
     }
 }

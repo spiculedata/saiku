@@ -38,8 +38,8 @@ import org.saiku.olap.query2.ThinQueryModel;
  *       {@link SerializationFeature#ORDER_MAP_ENTRIES_BY_KEYS}).</li>
  *   <li>Measure, hierarchy, and member lists sorted alphabetically by
  *       unique name in a pre-pass.</li>
- *   <li>Client-only display fields (query name, parameters that don't affect
- *       MDX, plugins, totals presentation) are omitted.</li>
+ *   <li>Client-only display fields (query name, plugins, totals
+ *       presentation) are omitted.</li>
  * </ul>
  */
 public final class QueryCacheKey {
@@ -112,10 +112,11 @@ public final class QueryCacheKey {
         }
         try {
             // Canonical JSON excludes client-only fields like `name` (random UUID),
-            // `parameters` (resolved into MDX already), `plugins`, and `metadata`.
+            // `plugins`, and `metadata`.
             CanonicalView view = new CanonicalView();
             view.type = query.getType() == null ? null : query.getType().name();
-            view.mdx = query.getMdx();
+            // saiku#2798: the MDX that runs, not its template. Without parameters they are the same.
+            view.mdx = query.getMdx() == null ? null : query.getParameterResolvedMdx();
             view.queryType = query.getQueryType();
             view.cube = query.getCube();
             view.queryModel = query.getQueryModel();

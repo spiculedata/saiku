@@ -12,6 +12,7 @@ import java.util.UUID;
 import org.saiku.service.datasource.DatasourceService;
 import org.saiku.service.util.DashboardSidecars;
 import org.saiku.service.util.KeyedLocks;
+import org.saiku.service.util.RepositoryPaths;
 import org.saiku.service.util.StorageLimits;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -71,7 +72,7 @@ public class DashboardHistoryService {
         v.author = author;
         v.dashboard = dashboardJson;
 
-        synchronized (locks.forKey(dashboardPath)) {
+        synchronized (locks.forKey(RepositoryPaths.normalize(dashboardPath))) {
             List<DashboardVersion> all = readAll(dashboardPath);
             all.add(v);
             // Keep the most recent RETENTION (drop oldest from the front).
@@ -113,7 +114,7 @@ public class DashboardHistoryService {
     /* --------------------------- internals --------------------------- */
 
     /** Sidecar kind — the prefix DashboardSidecars names our file with. */
-    static final String KIND = "history";
+    public static final String KIND = "history";
 
     /** Sidecar file for a dashboard. saiku#2550d: keyed by a hash of the exact
      *  path (DashboardSidecars), not the old sanitised flattening that collapsed

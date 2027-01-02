@@ -1,0 +1,22 @@
+{
+  "issue": 2800,
+  "title": "A schema cannot name a class or contain a script unless an operator allows it",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a schema with a class name outside the allowlist",
+      "then": "it is refused at upload, preview, datasource save and when Mondrian reads it"
+    },
+    {
+      "id": "C2",
+      "given": "a schema with a Script element",
+      "then": "it is refused unless a property permits it"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

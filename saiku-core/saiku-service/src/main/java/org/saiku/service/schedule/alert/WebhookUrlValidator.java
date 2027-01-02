@@ -299,6 +299,15 @@ public final class WebhookUrlValidator {
             if (b0 == 0) {
                 return true; // 0.0.0.0/8 "this host"
             }
+            if (b0 == 198 && (b1 == 18 || b1 == 19)) {
+                return true; // 198.18.0.0/15 benchmarking, used inside networks
+            }
+            if (b0 == 192 && b1 == 0 && a[2] == 0) {
+                return true; // 192.0.0.0/24 protocol assignments
+            }
+            if (b0 >= 240) {
+                return true; // 240.0.0.0/4 reserved, and broadcast
+            }
         }
         // IPv6 extras: unique-local fc00::/7 (ULA is not flagged by isSiteLocalAddress)
         // and the transition-mechanism ranges that tunnel an IPv4 target inside an IPv6
@@ -325,6 +334,15 @@ public final class WebhookUrlValidator {
                     && (a[9] & 0xff) == 0
                     && (a[10] & 0xff) == 0
                     && (a[11] & 0xff) == 0) {
+                return true;
+            }
+            // NAT64 inside a network, 64:ff9b:1::/48
+            if (b0 == 0x00
+                    && (a[1] & 0xff) == 0x64
+                    && (a[2] & 0xff) == 0xff
+                    && (a[3] & 0xff) == 0x9b
+                    && a[4] == 0
+                    && a[5] == 1) {
                 return true;
             }
             // 6to4 2002::/16 — the embedded IPv4 sits in bytes 2..5.

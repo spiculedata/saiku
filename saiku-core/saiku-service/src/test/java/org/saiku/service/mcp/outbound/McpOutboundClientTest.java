@@ -350,4 +350,38 @@ public class McpOutboundClientTest {
             }
         }
     }
+
+    /** saiku#2796: an error goes to the model, to the log and to the caller. */
+    @Test
+    public void aLongErrorIsCutAndHasNoControlCharacters() {
+        String text = "bad\\u001b[31m\\u202e\\nsecond line " + "x".repeat(900_000);
+        String rpcError = "{\"jsonrpc\":\"2.0\",\"id\":\"2\",\"error\":{\"code\":1,\"message\":\"" + text + "\"}}";
+        String toolError = "{\"jsonrpc\":\"2.0\",\"id\":\"2\",\"result\":{\"isError\":true,\"content\":["
+                + "{\"type\":\"text\",\"text\":\"" + text + "\"}]}}";
+        for (String answer : new String[] {rpcError, toolError}) {
+            ScriptedHttpClient http = ScriptedHttpClient.of(Resp.ok(INIT_OK), Resp.ok(answer));
+            String error = client(http, Duration.ofSeconds(5))
+                    .callTool(PLAIN_SERVER, "read_file", "{}")
+                    .error();
+            assertTrue("length " + error.length(), error.length() <= 1_000);
+            assertTrue(error, error.startsWith("bad [31m second line"));
+        }
+        assertTrue(McpOutboundClient.CallResult.failure("y".repeat(1_000_000))
+                        .error()
+                        .length()
+                <= 1_000);
+    }
+
+    @Test
+    public void aToolCannotDescribeItselfWithoutLimit() {
+        String toolsList = "{\"jsonrpc\":\"2.0\",\"id\":\"2\",\"result\":{\"tools\":["
+                + "{\"name\":\"a\",\"description\":\"hid\\u200bden " + "x".repeat(50_000) + "\"},"
+                + "{\"name\":\"b\",\"inputSchema\":{\"title\":\"" + "x".repeat(50_000) + "\"}}]}}";
+        ScriptedHttpClient http = ScriptedHttpClient.of(Resp.ok(INIT_OK), Resp.ok(toolsList));
+        McpOutboundClient.DiscoveryResult result =
+                client(http, Duration.ofSeconds(5)).discoverTools(PLAIN_SERVER);
+        assertEquals(1, result.tools().size());
+        assertEquals(4_000, result.tools().get(0).description().length());
+        assertTrue(result.tools().get(0).description().startsWith("hid den"));
+    }
 }

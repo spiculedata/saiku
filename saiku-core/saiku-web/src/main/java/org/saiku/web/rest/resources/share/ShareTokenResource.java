@@ -198,7 +198,7 @@ public class ShareTokenResource {
         List<ShareToken> tokens = (all && isAdmin(currentRoles())) ? store.listAll() : store.listByOwner(username);
         List<Map<String, Object>> out = new ArrayList<>();
         for (ShareToken t : tokens) {
-            // Return the token id (the owner already holds it) but never the
+            // "token" is the id to revoke it with, not the token (saiku#2802); never the
             // owner role snapshot — that's internal data-scope state.
             out.add(Map.of(
                     "token", t.token,
@@ -217,7 +217,7 @@ public class ShareTokenResource {
     @Path("/tokens/{id}")
     @Produces(MediaType.APPLICATION_JSON)
     public Response revoke(@PathParam("id") String id) {
-        ShareToken t = store.load(id);
+        ShareToken t = store.find(id);
         if (t == null) {
             return Response.status(Response.Status.NOT_FOUND)
                     .entity(Map.of("status", "NOT_FOUND", "error", "Unknown share token"))

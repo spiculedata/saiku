@@ -44,6 +44,11 @@ public interface IRepositoryManager {
 
     boolean deleteFolder(String folder) throws RepositoryException;
 
+    /** Move a deleted user's home out of {@code /homes}. False if there is none. */
+    default boolean archiveHome(String username) throws RepositoryException {
+        return false;
+    }
+
     void deleteRepository() throws RepositoryException;
 
     boolean moveFolder(String user, String folder, String source, String target) throws RepositoryException;

@@ -74,3 +74,10 @@ export function jurisdictionFlag(code: string | null | undefined): string {
 	if (!ISO_3166_1_ALPHA_2.has(upper)) return GLOBE_FALLBACK;
 	return toRegionalIndicatorFlag(upper);
 }
+
+const HTML: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+/** Text for a place that takes HTML. */
+export function escapeHtml(text: string): string {
+	return text.replace(/[&<>"']/g, (c) => HTML[c]);
+}

@@ -45,6 +45,27 @@ public class DataSourceResourceTest {
     }
 
     @Test
+    public void noAnswerHasThePassword() throws Exception {
+        SaikuDatasource d = ds("alpha", "id-a");
+        d.getProperties().setProperty("password", "s3cr3t-marker");
+        d.getProperties()
+                .setProperty(
+                        "location", "jdbc:mondrian:Jdbc=jdbc:x;JdbcPassword=s3cr3t-marker;Catalog=c;locale=en_GB;");
+        d.getProperties().setProperty("driver", "mondrian.olap4j.MondrianOlap4jDriver");
+        d.getProperties().setProperty("advanced", "true");
+        dsSvc.store.put("alpha", d);
+        com.fasterxml.jackson.databind.ObjectMapper json = new com.fasterxml.jackson.databind.ObjectMapper();
+        for (Object answer : java.util.List.of(
+                resource.getDatasources(),
+                resource.getDatasourceById("id-a").getEntity(),
+                resource.updateDatasourceLocale("fr_FR", "id-a").getEntity())) {
+            String body = json.writeValueAsString(answer);
+            assertTrue(body, body.contains("alpha"));
+            assertFalse(body, body.contains("s3cr3t-marker"));
+        }
+    }
+
+    @Test
     public void getDatasources_swallowsSaikuServiceException_returnsEmpty() {
         dsSvc.throwOnList = new SaikuServiceException("backend down");
         assertTrue(resource.getDatasources().isEmpty());

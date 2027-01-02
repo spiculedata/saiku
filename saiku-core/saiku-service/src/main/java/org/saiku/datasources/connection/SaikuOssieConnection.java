@@ -6,9 +6,6 @@ package org.saiku.datasources.connection;
 
 import static org.saiku.datasources.connection.encrypt.CryptoUtil.decrypt;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -140,14 +137,23 @@ public class SaikuOssieConnection implements ISaikuConnection {
             }
         }
 
-        String calciteUrl = buildCalciteConnectString(
-                Path.of(ossieYaml), modelName, JdbcUrlPolicy.confineFileEngines(warehouseUrl), user, password);
+        // The model holds the password, so it is a property: never a file, and not part of the URL.
+        Properties calcite = new Properties();
+        calcite.put(
+                "model",
+                "inline:"
+                        + buildModelJson(
+                                Path.of(ossieYaml),
+                                modelName,
+                                JdbcUrlPolicy.confineFileEngines(warehouseUrl),
+                                user,
+                                password));
         // The Calcite driver reads the model + operand from the URL — no user/pass params
         // needed here since we baked the warehouse creds into the operand. This URL is assembled
-        // by Saiku around a temp model file it just wrote (jdbc:calcite: is deliberately NOT a
+        // by Saiku around a model it just built (jdbc:calcite: is deliberately NOT a
         // user-facing scheme in JdbcUrlPolicy); the only descriptor-controlled part — the
         // warehouse URL — was validated above and is JSON-escaped into the operand.
-        this.calciteConnection = DriverManager.getConnection(calciteUrl);
+        this.calciteConnection = DriverManager.getConnection(connectString(Path.of(ossieYaml)), calcite);
         this.initialized = true;
         log.info("Ossie connection '{}' opened against Ossie YAML {}", name, ossieYaml);
         return true;
@@ -198,12 +204,12 @@ public class SaikuOssieConnection implements ISaikuConnection {
     }
 
     /**
-     * Build a Calcite JDBC connect string pointing at a temp-file model.json that instantiates
+     * Build the Calcite model that instantiates
      * {@code OssieSchemaFactory} with the supplied warehouse-connection operands. Structurally
      * equivalent to {@code OssieSqlServer.buildCalciteConnectString} in the saiku-sql module;
      * see the class javadoc for why the two aren't sharing code today.
      */
-    static String buildCalciteConnectString(
+    static String buildModelJson(
             Path ossieYaml,
             String schemaName,
             String warehouseJdbcUrl,
@@ -233,7 +239,7 @@ public class SaikuOssieConnection implements ISaikuConnection {
                     .append("\"");
         }
         String schema = jsonEscape(schemaName);
-        String modelJson = "{\n"
+        return "{\n"
                 + "  \"version\": \"1.0\",\n"
                 + "  \"defaultSchema\": \"" + schema + "\",\n"
                 + "  \"schemas\": [{\n"
@@ -243,16 +249,11 @@ public class SaikuOssieConnection implements ISaikuConnection {
                 + "    \"operand\": {" + operand + "}\n"
                 + "  }]\n"
                 + "}";
-        try {
-            Path modelPath = Files.createTempFile("saiku-ossie-model-", ".json");
-            modelPath.toFile().deleteOnExit();
-            Files.writeString(modelPath, modelJson);
-            // A 0.3.0.dev0 document also needs the Ossie type system (OssieConnectProperties).
-            return "jdbc:calcite:model=" + modelPath + ";caseSensitive=false"
-                    + OssieConnectProperties.suffixFor(ossieYaml);
-        } catch (IOException e) {
-            throw new UncheckedIOException("Failed to stage Calcite model.json", e);
-        }
+    }
+
+    /** A 0.3.0.dev0 document also needs the Ossie type system (OssieConnectProperties). */
+    static String connectString(Path ossieYaml) {
+        return "jdbc:calcite:caseSensitive=false" + OssieConnectProperties.suffixFor(ossieYaml);
     }
 
     /** Minimal JSON string escaping for the hand-built model document. */

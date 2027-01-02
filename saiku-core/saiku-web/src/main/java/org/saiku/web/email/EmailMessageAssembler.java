@@ -6,7 +6,9 @@ package org.saiku.web.email;
 
 import jakarta.mail.internet.AddressException;
 import jakarta.mail.internet.InternetAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import org.owasp.html.PolicyFactory;
@@ -38,10 +40,18 @@ public class EmailMessageAssembler {
     private static final PolicyFactory SUMMARY_POLICY =
             Sanitizers.FORMATTING.and(Sanitizers.BLOCKS).and(Sanitizers.LINKS).and(Sanitizers.TABLES);
 
-    public MailMessage assemble(EmailSelfRequest req, String fromAddress, String toAddress) {
+    /** The same without links: every user can send to the operator's address, in Saiku's name (saiku#2802). */
+    private static final PolicyFactory SELF_SUMMARY_POLICY =
+            Sanitizers.FORMATTING.and(Sanitizers.BLOCKS).and(Sanitizers.TABLES);
+
+    private static final byte[] PDF_MAGIC = "%PDF-".getBytes(StandardCharsets.US_ASCII);
+
+    /** A mail of {@code sender} to the operator's own address. It names the sender, and links are plain text. */
+    public MailMessage assemble(EmailSelfRequest req, String fromAddress, String toAddress, String sender) {
         String to = validateAddress(toAddress);
-        Content c = assembleContent(req);
-        return MailMessage.of(to, fromAddress, c.subject(), c.htmlBody(), c.inlineImages(), c.attachments());
+        Content c = assembleContent(req, SELF_SUMMARY_POLICY);
+        String banner = "<p><small>Sent from Saiku by user " + escape(sender) + ".</small></p>";
+        return MailMessage.of(to, fromAddress, c.subject(), banner + c.htmlBody(), c.inlineImages(), c.attachments());
     }
 
     /**
@@ -51,11 +61,15 @@ public class EmailMessageAssembler {
      * same OWASP-sanitized summary + size-capped chart/PDF discipline as {@link #assemble} applies.
      */
     public Content assembleContent(EmailSelfRequest req) {
+        return assembleContent(req, SUMMARY_POLICY);
+    }
+
+    private Content assembleContent(EmailSelfRequest req, PolicyFactory policy) {
         String subject = stripCrlf(req.getSubject() == null ? "" : req.getSubject());
 
         String summary = req.getSummaryHtml() == null || req.getSummaryHtml().isBlank()
                 ? "<p>Your Saiku analysis is attached.</p>"
-                : SUMMARY_POLICY.sanitize(req.getSummaryHtml());
+                : policy.sanitize(req.getSummaryHtml());
         StringBuilder html = new StringBuilder(summary);
 
         List<InlineImage> inline = new ArrayList<>();
@@ -68,6 +82,9 @@ public class EmailMessageAssembler {
         List<Attachment> attachments = new ArrayList<>();
         if (notBlank(req.getPdfBase64())) {
             byte[] pdf = decodeCapped(req.getPdfBase64(), "pdf");
+            if (!Arrays.equals(Arrays.copyOf(pdf, PDF_MAGIC.length), PDF_MAGIC)) {
+                throw new EmailRequestException("the attachment is not a PDF");
+            }
             attachments.add(new Attachment("analysis.pdf", "application/pdf", pdf));
         }
 
@@ -106,6 +123,10 @@ public class EmailMessageAssembler {
             throw new EmailRequestException(what + " exceeds the " + MAX_ARTIFACT_BYTES + "-byte limit");
         }
         return bytes;
+    }
+
+    private static String escape(String text) {
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     private static String stripCrlf(String s) {

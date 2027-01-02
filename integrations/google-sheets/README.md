@@ -22,7 +22,7 @@ transport hook (`SaikuClient.setTransport`).
 
 ## What it does
 
-1. **Connect** — server URL + Saiku username/password. Credentials travel as an
+1. **Connect** — server URL (https) + Saiku username/password. Credentials travel as an
    HTTP Basic `Authorization` header (the same stateless auth the MCP server
    and the Excel add-in use). `Authorization`-bearing requests are exempt from
    Saiku's CSRF filter, so no XSRF round-trip is needed.
@@ -72,7 +72,8 @@ CI runs the same command in the path-filtered `sheets` job.
 
 ## Data handling
 
-* The add-on stores the connection config and the last query in **user**
+* The add-on stores the server, the username and the last query, but **never the
+  password**, in **user**
   properties (`PropertiesService.getUserProperties()`), never script
   properties — a shared spreadsheet must not let one user's refresh re-run or
   rewrite another user's block.

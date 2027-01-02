@@ -229,4 +229,43 @@ public class SchedulerResourceTest {
             return new String[] {"ROLE_USER", "ROLE_ADMIN"};
         }
     }
+
+    /** saiku#2793: creating and enabling an export job both approve the content of its query. */
+    @Test
+    public void anExportJobIsTiedToItsQuery() {
+        String[] content = {"one"};
+        SchedulerResource r = resource();
+        new org.springframework.beans.BeanWrapperImpl(r)
+                .setPropertyValue("datasourceService", new org.saiku.service.datasource.DatasourceService() {
+                    @Override
+                    public String getFileData(String path, String username, List<String> roles) {
+                        return content[0];
+                    }
+                });
+        Map<String, Object> payload = Map.of(
+                "destination",
+                "GOOGLE_DRIVE",
+                "source",
+                Map.of("type", "SAVED_QUERY_CSV", "savedQuery", "/q.saiku", "savedQuerySha256", "mine"));
+
+        ScheduledJobView job =
+                (ScheduledJobView) r.create(req("EXPORT_DELIVERY", payload)).getEntity();
+        Object first = hashOf(job);
+        assertFalse("a hash from the request is not used", "mine".equals(first));
+
+        content[0] = "two";
+        r.setEnabled(job.id(), Map.of("enabled", Boolean.FALSE));
+        assertEquals(first, hashOf(job));
+        r.setEnabled(job.id(), Map.of("enabled", Boolean.TRUE));
+        assertFalse(first.equals(hashOf(job)));
+
+        content[0] = null;
+        assertEquals(400, r.create(req("EXPORT_DELIVERY", payload)).getStatus());
+        assertEquals(
+                400, r.setEnabled(job.id(), Map.of("enabled", Boolean.TRUE)).getStatus());
+    }
+
+    private Object hashOf(ScheduledJobView job) {
+        return ((Map<?, ?>) store.load(job.id()).getPayload().get("source")).get("savedQuerySha256");
+    }
 }

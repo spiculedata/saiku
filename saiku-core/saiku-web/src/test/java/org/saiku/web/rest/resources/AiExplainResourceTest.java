@@ -137,4 +137,17 @@ public class AiExplainResourceTest {
         assertEquals(503, response.getStatus());
         assertEquals("NOT_CONFIGURED", error(response).get("code"));
     }
+
+    /** saiku#2795 */
+    @Test
+    public void explainHasThePerMinuteLimitOfTheAskEndpoints() {
+        org.springframework.security.core.context.SecurityContextHolder.getContext()
+                .setAuthentication(new org.springframework.security.authentication.TestingAuthenticationToken(
+                        "explain-rate-user", "pw"));
+        AiExplainResource resource = resourceReturning(new CellExplainResult());
+        new org.springframework.beans.BeanWrapperImpl(resource)
+                .setPropertyValue("askRateLimiter", new org.saiku.web.security.ratelimit.AiRateLimiter(1, 60_000L));
+        assertEquals(200, resource.explain(request()).getStatus());
+        assertEquals(429, resource.explain(request()).getStatus());
+    }
 }

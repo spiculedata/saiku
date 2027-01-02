@@ -1,0 +1,22 @@
+{
+  "issue": 2789,
+  "title": "Every CSV export neutralises formulas",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a cell or header that starts like a formula, also behind blanks, a tab or a carriage return",
+      "then": "the cellset, scheduled, Ossie and SQL workbench exports write it as text"
+    },
+    {
+      "id": "C2",
+      "given": "each of these writers",
+      "then": "a unit test covers it"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

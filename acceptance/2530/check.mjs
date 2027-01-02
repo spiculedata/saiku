@@ -59,17 +59,13 @@ for (const [id, text] of jobsOf(release)) {
 
 // C2: docker.yml's build job — the setup-java cache is gated on the PR-dispatch output.
 const buildSetupJava = jobsOf(docker).get('build') ?? '';
-const cacheLine = buildSetupJava.split('\n').find((l) => /^\s+cache:/.test(l));
-assert.ok(cacheLine, 'C2: docker.yml build job declares a setup-java cache input');
-assert.match(
-  cacheLine,
-  /cache:\s*\$\{\{.*needs\.target\.outputs\.pr.*\}\}/,
-  'C2: docker.yml build job cache must be an expression gated on needs.target.outputs.pr',
+// Stricter since saiku#2806: the build job restores no cache at all, where it was gated on the PR output before.
+assert.ok(buildSetupJava.includes('actions/setup-java@'), 'C2: docker.yml has a build job that sets up Java');
+assert.ok(
+  !/^\s+cache(?:-from|-to)?:/m.test(buildSetupJava) && !/actions\/cache/.test(buildSetupJava),
+  'C2: docker.yml build job must use no cache',
 );
 
-// C3: docker.yml's push job — cache-from is an explicit EMPTY value (the privileged publish
-// job restores nothing at all: expression gating is accident-prevention, not a boundary) and
-// cache-to stays gated on the PR-dispatch output so a PR dispatch saves nothing either.
 const push = jobsOf(docker).get('push') ?? '';
 const cacheFromLine = push.split('\n').find((l) => /^\s+cache-from:/.test(l));
 assert.ok(cacheFromLine, 'C3: docker.yml push job declares cache-from');

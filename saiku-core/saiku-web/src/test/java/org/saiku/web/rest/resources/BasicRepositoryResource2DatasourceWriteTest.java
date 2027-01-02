@@ -57,6 +57,23 @@ public class BasicRepositoryResource2DatasourceWriteTest {
         SecurityContextHolder.clearContext();
     }
 
+    /** saiku#2784 */
+    @Test
+    public void aPathWithABackslashIsRefused() {
+        loginAs("bob", "ROLE_USER");
+        for (String content : new String[] {"{}", null}) {
+            assertEquals(
+                    400,
+                    resource.saveResource("homes/bob/..\\alice\\x.saikudash", content)
+                            .getStatus());
+        }
+        assertEquals(
+                400,
+                resource.moveResource("homes/bob/a.saiku", "homes/bob/..\\alice\\a.saiku")
+                        .getStatus());
+        assertEquals(0, files.saves);
+    }
+
     /* ---------------------------------------------------------------- saveResource */
 
     @Test

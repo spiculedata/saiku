@@ -106,6 +106,9 @@ public final class SaikuItHarness {
         // seeding back on explicitly — the same escape hatch an operator uses to get the
         // fixtures on a non-demo boot.
         System.setProperty("saiku.seed", "true");
+        // saiku#2798: all ITs share one user, so together they exceed the limit per minute.
+        // The limit itself has unit tests.
+        System.setProperty("saiku.ai.ratelimit.maxPerMinute", "100000");
         // Boot port=0 → OS picks an ephemeral port. Host 127.0.0.1 to avoid
         // firewall prompts on macOS CI runners.
         Server server = SaikuLauncher.ServeCommand.bootServer(0, "127.0.0.1", "/", home);

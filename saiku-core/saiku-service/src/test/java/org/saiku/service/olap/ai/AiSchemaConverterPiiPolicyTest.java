@@ -130,6 +130,82 @@ public class AiSchemaConverterPiiPolicyTest {
         assertPiiRefused("filters[0].level", () -> converter.convert(req, schema));
     }
 
+    private static AiFilterSelection countryFilter(String member) {
+        AiFilterSelection f = new AiFilterSelection();
+        f.setDimension("Customer");
+        f.setHierarchy("Customer");
+        f.setLevel("Country");
+        f.setMembers(List.of(member));
+        return f;
+    }
+
+    @Test
+    public void member_of_a_pii_level_is_refused_whatever_level_is_declared() {
+        for (String ref : List.of(
+                "[Customer].[Customer].[Full Name].&[42]",
+                "[Customer].[Customer].[full name].&[42]",
+                "[Customer].[Customer].[Full Name].[Jo Bloggs]",
+                "[Customer].[Customer].[USA].[Jo Bloggs]",
+                "[Customer].[Customer].[USA].&[42]",
+                "[Customer].[Customer].[Country].&[USA].[Jo Bloggs]",
+                "[Customer].[Customer].&[USA].&[42]",
+                // deeper than the known levels, so it can be anyone
+                "[Customer].[Customer].[USA].[Jo Bloggs].[Child]")) {
+            AiQueryRequest filter = baseReq();
+            filter.setFilters(Collections.singletonList(countryFilter(ref)));
+            assertPiiRefused("filters[0].members[0]", () -> converter.convert(filter, schema));
+
+            AiQueryRequest rows = baseReq();
+            AiAxisSelection axis = new AiAxisSelection("Customer", "Customer", "Country");
+            axis.setMembers(List.of(ref));
+            rows.setRows(Collections.singletonList(axis));
+            assertPiiRefused("rows[0].members[0]", () -> converter.convert(rows, schema));
+        }
+    }
+
+    @Test
+    public void member_of_another_hierarchy_is_refused_in_key_form() {
+        for (String ref : List.of(
+                "[Customer].[Customer].[Full Name].&[42]", "[Customer].[Customer].&[42]", "[Store].[Other].&[42]")) {
+            AiQueryRequest req = baseReq();
+            AiAxisSelection axis = new AiAxisSelection("Store", "Store", "Store Name");
+            axis.setMembers(List.of(ref));
+            req.setRows(Collections.singletonList(axis));
+            try {
+                converter.convert(req, schema);
+                fail(ref);
+            } catch (AiValidationException e) {
+                assertEquals("rows[0].members[0]", e.getField());
+            }
+        }
+    }
+
+    @Test
+    public void member_of_another_level_is_refused_in_key_form() {
+        AiQueryRequest req = baseReq();
+        AiAxisSelection axis = new AiAxisSelection("Store", "Store", "Store Name");
+        axis.setMembers(List.of("[Store].[Store].[Store Manager].&[7]"));
+        req.setRows(Collections.singletonList(axis));
+        try {
+            converter.convert(req, schema);
+            fail("expected a validation error");
+        } catch (AiValidationException e) {
+            assertTrue(e.getMessage(), e.getMessage().contains("Store Manager"));
+        }
+    }
+
+    @Test
+    public void key_form_at_the_declared_level_still_works() {
+        AiQueryRequest req = baseReq();
+        AiAxisSelection axis = new AiAxisSelection("Store", "Store", "Store Name");
+        axis.setMembers(List.of("[Store].[Store].[Store Name].&[7]", "[Store].[Store].&[8]"));
+        req.setRows(Collections.singletonList(axis));
+        req.setFilters(Collections.singletonList(countryFilter("[Customer].[Customer].[Country].&[USA]")));
+        String mdx = converter.convert(req, schema).getMdx();
+        assertTrue(mdx, mdx.contains("{[Store].[Store].[Store Name].&[7], [Store].[Store].&[8]}"));
+        assertTrue(mdx, mdx.contains("[Customer].[Customer].[Country].&[USA]"));
+    }
+
     @Test
     public void pii_level_reached_through_a_display_alias_is_refused() {
         // Phase-3 enrichment maps display names onto canonical keys. Without alias-aware

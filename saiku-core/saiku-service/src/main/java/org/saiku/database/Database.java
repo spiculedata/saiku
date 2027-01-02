@@ -461,9 +461,9 @@ public class Database {
             dsm.createUser("admin");
             dsm.createUser("smith");
             statement.execute("INSERT INTO users(username,password,email, enabled)\n"
-                    + "VALUES ('admin','admin', 'test@admin.com',TRUE);"
+                    + "VALUES ('admin','" + unusablePassword() + "', 'test@admin.com',TRUE);"
                     + "INSERT INTO users(username,password,enabled)\n"
-                    + "VALUES ('smith','smith', TRUE);");
+                    + "VALUES ('smith','" + unusablePassword() + "', TRUE);");
             statement.execute("INSERT INTO user_roles (user_id, username, ROLE)\n"
                     + "VALUES (1, 'admin', 'ROLE_USER');" + "INSERT INTO user_roles (user_id, username, ROLE)\n"
                     + "VALUES (1, 'admin', 'ROLE_ADMIN');" + "INSERT INTO user_roles (user_id, username, ROLE)\n"
@@ -477,6 +477,35 @@ public class Database {
             log.debug("Encrypting User Passwords");
             updateForEncyption();
             log.debug("Finished Encrypting Passwords");
+        }
+        if (encrypt.equals("true")) {
+            replaceDefaultPasswords(c, passwordEncoder);
+        }
+    }
+
+    /**
+     * Logins do not use the passwords of this table, but other programs might (saiku#2802). So the two rows
+     * that we add have a password that nobody knows, until an admin sets one.
+     */
+    private static String unusablePassword() {
+        return java.util.UUID.randomUUID().toString();
+    }
+
+    /** The same for the rows that earlier versions have added, if they still have the default password. */
+    static void replaceDefaultPasswords(Connection c, PasswordEncoder encoder) throws SQLException {
+        for (String name : new String[] {"admin", "smith"}) {
+            try (PreparedStatement read = c.prepareStatement("SELECT password FROM users WHERE username = ?");
+                    PreparedStatement update = c.prepareStatement("UPDATE users SET password = ? WHERE username = ?")) {
+                read.setString(1, name);
+                try (ResultSet row = read.executeQuery()) {
+                    String stored = row.next() ? row.getString(1) : null;
+                    if (stored != null && (stored.equals(name) || encoder.matches(name, stored))) {
+                        update.setString(1, encoder.encode(unusablePassword()));
+                        update.setString(2, name);
+                        update.executeUpdate();
+                    }
+                }
+            }
         }
     }
 

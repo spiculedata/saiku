@@ -91,6 +91,27 @@ public class ForwardedHeaderIT {
         assertTrue("X-Forwarded-Proto: https must still give a Secure cookie: " + proxied, hasSecure(proxied));
     }
 
+    /** saiku#2802: the session cookie follows the forwarded scheme as well, without a setting. */
+    @Test
+    public void theSessionCookieIsSecureBehindATlsProxy() throws Exception {
+        for (boolean https : new boolean[] {false, true}) {
+            HttpRequest.Builder login = HttpRequest.newBuilder(URI.create(harness.baseUrl() + "/rest/saiku/session"))
+                    .header("Content-Type", "application/x-www-form-urlencoded")
+                    .POST(HttpRequest.BodyPublishers.ofString("username=admin&password=admin"));
+            if (https) {
+                login.header("X-Forwarded-Proto", "https");
+            }
+            HttpResponse<String> answer =
+                    HttpClient.newHttpClient().send(login.build(), HttpResponse.BodyHandlers.ofString());
+            String cookie = answer.headers().allValues("Set-Cookie").stream()
+                    .filter(c -> c.startsWith("JSESSIONID="))
+                    .findFirst()
+                    .orElse(null);
+            assertNotNull("a login sets the session cookie (" + answer.statusCode() + ")", cookie);
+            assertEquals(cookie, https, hasSecure(cookie));
+        }
+    }
+
     private static HttpClient clientBoundTo(String source) throws Exception {
         InetAddress local = InetAddress.getByName(source);
         // Probe the source address first so an unconfigured loopback alias skips (fails on CI).

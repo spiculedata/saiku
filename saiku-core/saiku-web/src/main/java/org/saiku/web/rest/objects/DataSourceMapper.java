@@ -19,7 +19,9 @@ package org.saiku.web.rest.objects;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.saiku.datasources.datasource.SaikuDatasource;
+import org.saiku.service.datasource.ConnectStringRedactor;
 import org.saiku.service.datasource.OssieModelPathGuard;
 import org.saiku.web.rest.util.MondrianLocation;
 
@@ -82,7 +84,9 @@ public class DataSourceMapper {
                         && ds.getProperties().getProperty("advanced").equals("false"))) {
             String location = ds.getProperties().getProperty("location");
 
-            if (ds.getProperties().getProperty("driver").equals("mondrian.olap4j.MondrianOlap4jDriver")) {
+            if (location != null
+                    && "mondrian.olap4j.MondrianOlap4jDriver"
+                            .equals(ds.getProperties().getProperty("driver"))) {
                 // saiku#1634: parse by key, not by positional ';' split. An inner Jdbc= URL that
                 // carries its own ;params (e.g. H2's ;MODE=MySQL) used to shift the Catalog and
                 // JdbcDrivers slots — the catalog leaked into 'driver' and a stray param into
@@ -93,7 +97,7 @@ public class DataSourceMapper {
                 this.schema = parsed.catalog();
                 this.driver = parsed.jdbcDrivers();
                 this.connectiontype = "MONDRIAN";
-            } else {
+            } else if (location != null) {
                 // XMLA: location is `jdbc:xmla:Server=<url>` — split the server URL off the head.
                 String[] url = location.split(";", 2)[0].split("=", 2);
                 if (url.length > 1) {
@@ -138,7 +142,7 @@ public class DataSourceMapper {
             if (ds.getProperties().containsKey("security.mapping")) {
                 this.csv += "security.mapping=" + ds.getProperties().get("security.mapping") + "\n";
             }
-            if (ds.getProperties().contains("encrypt.password")) {
+            if (ds.getProperties().containsKey("encrypt.password")) {
                 this.csv += "encrypt.password=" + ds.getProperties().get("encrypt.password") + "\n";
             }
             this.connectionname = ds.getName();
@@ -168,7 +172,7 @@ public class DataSourceMapper {
             if (ds.getProperties().containsKey("security.mapping")) {
                 this.advanced += "security.mapping=" + ds.getProperties().get("security.mapping") + "\n";
             }
-            if (ds.getProperties().contains("encrypt.password")) {
+            if (ds.getProperties().containsKey("encrypt.password")) {
                 this.advanced += "encrypt.password=" + ds.getProperties().get("encrypt.password") + "\n";
             }
             this.connectionname = ds.getName();
@@ -344,7 +348,7 @@ public class DataSourceMapper {
     }
 
     public String getJdbcurl() {
-        return jdbcurl;
+        return ConnectStringRedactor.redact(jdbcurl);
     }
 
     public void setJdbcurl(String jdbcurl) {
@@ -457,10 +461,29 @@ public class DataSourceMapper {
         StringBuilder out = new StringBuilder(blob.length());
         for (String line : blob.split("(?<=\\n)")) {
             if (!line.startsWith("password=")) {
-                out.append(line);
+                out.append(ConnectStringRedactor.redact(line));
             }
         }
         return out.toString();
+    }
+
+    /**
+     * The datasource to save for an edited one. What we send has {@code ***} for a password in the location;
+     * if the location comes back unchanged, it gets the stored password again.
+     */
+    public SaikuDatasource toSaikuDataSource(Supplier<SaikuDatasource> storedDatasource) {
+        SaikuDatasource edited = toSaikuDataSource();
+        String location = edited.getProperties().getProperty("location");
+        if (location == null || !location.contains("***")) {
+            return edited;
+        }
+        SaikuDatasource stored = storedDatasource.get();
+        String storedLocation = stored == null ? null : stored.getProperties().getProperty("location");
+        if (storedLocation == null || !location.equals(ConnectStringRedactor.redact(storedLocation))) {
+            throw new IllegalArgumentException("Enter the password in the location again");
+        }
+        edited.getProperties().setProperty("location", storedLocation);
+        return edited;
     }
 
     public void setCsv(String csv) {

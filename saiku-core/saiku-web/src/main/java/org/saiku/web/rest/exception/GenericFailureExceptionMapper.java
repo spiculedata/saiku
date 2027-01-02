@@ -12,6 +12,7 @@ import jakarta.ws.rs.ext.ExceptionMapper;
 import jakarta.ws.rs.ext.Provider;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -50,8 +51,7 @@ public class GenericFailureExceptionMapper implements ExceptionMapper<Throwable>
             // The JacksonValidationExceptionMapper is registered first and
             // ranks more-specific, so JAX-RS should pick it before this one.
             // If we still see one here, treat it the same as a 400.
-            return jsonEnvelope(
-                    Response.Status.BAD_REQUEST, "BAD_REQUEST", "request", "Malformed request body", safeMessage(t));
+            return jsonEnvelope(Response.Status.BAD_REQUEST, "BAD_REQUEST", "request", "Malformed request body", null);
         }
         // NullPointerException is the dominant case for missing form/query
         // params on BasicRepositoryResource2. Surface as 400, not 500 — a
@@ -63,13 +63,14 @@ public class GenericFailureExceptionMapper implements ExceptionMapper<Throwable>
         }
         // Anything else: log the stack server-side, return a clean 500
         // envelope. Never include the stack trace in the response body.
-        log.error("Unhandled resource exception", t);
+        String ref = UUID.randomUUID().toString().substring(0, 8);
+        log.error("Unhandled resource exception [ref={}]", ref, t);
         return jsonEnvelope(
                 Response.Status.INTERNAL_SERVER_ERROR,
                 "INTERNAL_ERROR",
                 null,
                 "Request failed: " + t.getClass().getSimpleName(),
-                safeMessage(t));
+                "See the server log for ref " + ref);
     }
 
     private static Response jsonEnvelope(
@@ -83,12 +84,5 @@ public class GenericFailureExceptionMapper implements ExceptionMapper<Throwable>
                 .type(MediaType.APPLICATION_JSON)
                 .entity(body)
                 .build();
-    }
-
-    /** Strip nothing — but cap length so we don't echo a megabyte stack message back. */
-    private static String safeMessage(Throwable t) {
-        String m = t.getMessage();
-        if (m == null) return null;
-        return m.length() > 500 ? m.substring(0, 500) + "…" : m;
     }
 }

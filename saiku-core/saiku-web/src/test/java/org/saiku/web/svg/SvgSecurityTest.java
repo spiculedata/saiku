@@ -18,7 +18,7 @@ public class SvgSecurityTest {
         try {
             SvgSecurity.requireSafe(svg);
             fail("expected rejection for: " + svg);
-        } catch (IllegalArgumentException expected) {
+        } catch (IllegalArgumentException | SvgExportException expected) {
             // good
         }
     }
@@ -78,5 +78,57 @@ public class SvgSecurityTest {
         SvgSecurity.requireSafe("<svg><image href=\"data:image/png;base64,AAAA\"/><use xlink:href=\"#g1\"/></svg>");
         // null is a no-op (blank-svg paths skip transcoding anyway).
         SvgSecurity.requireSafe(null);
+    }
+
+    /** saiku#2792: Batik sees the decoded text, so the check has to. */
+    @Test
+    public void rejectsEncodedSpellings() {
+        rejected("<svg><style>@&#105;mport \"http://host/x.css\";</style></svg>");
+        rejected("<svg><style>@\\69 mport \"http://host/x.css\";</style></svg>");
+        rejected("<svg><style>.a{fill:u&#114;l(http://host/x)}</style></svg>");
+        rejected("<svg><rect style=\"fill:u\\72l(http://host/x)\"/></svg>");
+        rejected("<svg><rect fill=\"&#117;rl(http://host/x)\"/></svg>");
+        rejected("<svg><style><![CDATA[@import 'http://host/x.css';]]></style></svg>");
+        rejected("<svg xmlns:x=\"http://www.w3.org/1999/xlink\"><image x:href=\"http://host/x.png\"/></svg>");
+    }
+
+    @Test
+    public void rejectsNestedSvgImagesAndXmlBase() {
+        rejected("<svg><image xlink:href=\"data:image/svg+xml;base64,PHN2Zy8+\"/></svg>");
+        rejected("<svg><image xlink:href=\"data:text/html,x\"/></svg>");
+        rejected("<svg xml:base=\"file:///etc/\"><use xlink:href=\"#a\"/></svg>");
+        rejected("<svg><g></svg>");
+        rejected("no svg at all");
+    }
+
+    @Test
+    public void rejectsAnSvgThatDrawsTooMuch() {
+        for (String use : new String[] {"<use xlink:href=\"#g%d\"/>", "<rect style=\"fill:url(#g%d)\"/>"}) {
+            StringBuilder bomb = new StringBuilder("<svg><g id=\"g0\"><rect/></g>");
+            for (int i = 1; i <= 30; i++) {
+                bomb.append("<g id=\"g").append(i).append("\">");
+                bomb.append(String.format(use, i - 1).repeat(2)).append("</g>");
+            }
+            tooLarge(bomb.append("</svg>").toString());
+        }
+        rejected("<svg><g id=\"a\"><use xlink:href=\"#a\"/></g></svg>");
+        tooLarge("<svg>" + "<g>".repeat(300) + "</g>".repeat(300) + "</svg>");
+        tooLarge("<svg>" + "<g/>".repeat(500_000) + "</svg>");
+        tooLarge("<svg>" + " ".repeat(20 * 1024 * 1024) + "</svg>");
+    }
+
+    private static void tooLarge(String svg) {
+        try {
+            SvgSecurity.requireSafe(svg);
+            fail("expected a refusal");
+        } catch (SvgExportException e) {
+            org.junit.Assert.assertEquals(413, e.getHttpStatus());
+        }
+    }
+
+    @Test
+    public void allowsGradientsMarkersAndRepeatedUse() {
+        SvgSecurity.requireSafe("<?xml version=\"1.0\"?>\n<svg><defs><linearGradient id=\"a\"/><g id=\"b\"/></defs>"
+                + "<path fill=\"url(#a)\" marker-end=\"url('#b')\"/>" + "<use href=\"#b\"/>".repeat(1000) + "</svg>");
     }
 }

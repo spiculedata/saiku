@@ -1,0 +1,22 @@
+{
+  "issue": 2799,
+  "title": "Two role sets of one user do not share a connection",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "one user with two role sets at the same time",
+      "then": "every request has a connection with its own role"
+    },
+    {
+      "id": "C2",
+      "given": "concurrent first requests",
+      "then": "the connection map is safe, and no second connection stays open"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

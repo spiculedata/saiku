@@ -15,7 +15,7 @@ import java.util.Set;
  * The token string itself is an opaque random lookup key (see
  * {@link EmbedTokenStore}); this record holds no secret beyond it.
  *
- * <p>Stored as {@code ${saiku.home}/embed-tokens/<token>.json}. A request to
+ * <p>Stored as {@code ${saiku.home}/embed-tokens/<SHA-256 of the token>.json}. A request to
  * {@code /rest/saiku/api/embed/*} is authorised by presenting a token that maps
  * to a non-revoked, unexpired record here; the {@link #resourcePath} +
  * {@link #resourceKind} it pins is the ONLY resource that token can ever read,
@@ -92,7 +92,7 @@ public class EmbedToken {
      *  the hash and the guest read is refused instead of executing the new
      *  content under the minter's roles. Null for cube-pinned kinds
      *  ({@code ai}, {@code authoring}) and tokens minted before this
-     *  binding existed — the latter bind to current content on first use. */
+     *  binding existed — the latter bind on first use if the file is unchanged. */
     public String contentSha256;
 
     /** Mint-time hashes of saved queries referenced by dashboard/app tiles. */

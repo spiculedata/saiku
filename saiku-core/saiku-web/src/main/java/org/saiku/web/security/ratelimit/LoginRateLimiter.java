@@ -71,6 +71,8 @@ public class LoginRateLimiter {
     private final Cache<String, Bucket> ipUserBuckets;
     private final Cache<String, Bucket> userBuckets;
     private final Cache<String, Bucket> ipBuckets;
+    /** Addresses from which a user has logged in, as in {@link #ipUserBuckets} (saiku#2794). */
+    private final Cache<String, Boolean> knownSources;
 
     private static Cache<String, Bucket> newBuckets(long windowMs, Ticker ticker) {
         return Caffeine.newBuilder()
@@ -132,6 +134,11 @@ public class LoginRateLimiter {
         this.ipUserBuckets = newBuckets(windowMs, ticker);
         this.userBuckets = newBuckets(windowMs, ticker);
         this.ipBuckets = newBuckets(windowMs, ticker);
+        this.knownSources = Caffeine.newBuilder()
+                .ticker(ticker)
+                .maximumSize(MAX_BUCKETS)
+                .expireAfterWrite(30, TimeUnit.DAYS)
+                .build();
     }
 
     /**
@@ -147,8 +154,10 @@ public class LoginRateLimiter {
         String user = userKey(username);
         if (overBudget(ipBuckets, ip, maxIpAttempts)) return true;
         if (user == null) return false;
-        return overBudget(ipUserBuckets, ip + KEY_SEPARATOR + user, maxAttempts)
-                || overBudget(userBuckets, user, maxUserAttempts);
+        String source = ip + KEY_SEPARATOR + user;
+        // Failures from elsewhere must not keep a user out of the place they log in from (saiku#2794).
+        return overBudget(ipUserBuckets, source, maxAttempts)
+                || (knownSources.getIfPresent(source) == null && overBudget(userBuckets, user, maxUserAttempts));
     }
 
     /**
@@ -193,6 +202,7 @@ public class LoginRateLimiter {
         String user = userKey(username);
         if (ip == null || user == null) return;
         ipUserBuckets.invalidate(ip + KEY_SEPARATOR + user);
+        knownSources.put(ip + KEY_SEPARATOR + user, Boolean.TRUE);
     }
 
     private boolean overBudget(Cache<String, Bucket> buckets, String key, int max) {

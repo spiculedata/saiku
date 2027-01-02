@@ -1,0 +1,27 @@
+{
+  "issue": 2788,
+  "title": "A saved colour or position cannot restyle the page",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a colour in a saved rule with ; or (",
+      "then": "it is replaced by the default"
+    },
+    {
+      "id": "C2",
+      "given": "position: var(--p) in the CSS of an app",
+      "then": "the sanitiser removes it"
+    },
+    {
+      "id": "C3",
+      "given": "both rules",
+      "then": "unit tests cover them"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

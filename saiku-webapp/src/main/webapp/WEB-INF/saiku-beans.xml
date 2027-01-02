@@ -40,8 +40,6 @@
         <property name="repoPasswordProvider" ref ="repoPasswordProviderBean"/>
         <property name="defaultRole" value="${default.role}"/>
         <property name="externalPropertiesFile" value="${external.properties.file}"/>
-        <!-- If you change the repoPassword set this property for at least 1 restart to update the old repo password-->
-        <!--<property name="oldRepoPassword" value="sa!kuanalyt!cs"/>-->
         <property name="type" value="${repo.type}"/>
         <property name="sessionRegistry" ref="sessionRepo"/>
         <property name="workspaces" value="${workspaces}"/>
@@ -112,6 +110,8 @@
         <property name="repositoryFileListeners">
             <list>
                 <ref bean="sharedContentBindingListener"/>
+                <!-- saiku#2785: comments and history follow their dashboard. -->
+                <bean class="org.saiku.service.util.DashboardSidecarListener"/>
             </list>
         </property>
     </bean>
@@ -688,6 +688,7 @@
         <!-- saiku#2529: the explain narrative is a real provider turn — same shared cost budget
              as the ask surfaces. -->
         <property name="aiCostBudget" ref="aiCostBudget"/>
+        <property name="askRateLimiter" ref="aiQueryAskRateLimiter"/>
     </bean>
 
     <!-- Ossie AI Query API (#1394) — parallel to aiQueryResource but for semantic-YAML
@@ -703,7 +704,6 @@
         <property name="ossieQueryService" ref="ossieQueryServiceBean"/>
         <property name="ossieGraphService" ref="ossieGraphServiceBean"/>
         <property name="olapDiscoverService" ref="olapDiscoverServiceBean"/>
-        <property name="datasourceManager" ref="repositoryDsManager"/>
         <property name="asyncQueryService" ref="ossieAsyncQueryServiceBean"/>
         <property name="kAnonymityFilter" ref="kAnonymityFilter"/>
         <property name="askService" ref="ossieAiAskServiceBean"/>
@@ -751,6 +751,8 @@
              the guard at every data endpoint since saiku#2322), but wiring it here means audit
              logs show the policy gate at the entry point too. -->
         <property name="aiPolicyGuard" ref="aiPolicyGuard"/>
+        <!-- saiku#2795: the resources are called in-process, past the audit filter. -->
+        <property name="auditLog" ref="aiAuditLog"/>
         <property name="serverVersion" value="${saiku.version:4.6.0}"/>
     </bean>
 
@@ -1671,6 +1673,7 @@
     <bean id="quickstartResource"
           class="org.saiku.web.rest.resources.quickstart.QuickstartResource">
         <constructor-arg ref="quickstartIngestService"/>
+        <property name="userService" ref="userServiceBean"/>
     </bean>
 
     <!-- One-click Ossie model generation (saiku#1439). Reuses the whole schema-gen graph above
@@ -2124,6 +2127,7 @@
         <property name="jobStore" ref="jobStore"/>
         <property name="jobScheduler" ref="jobScheduler"/>
         <property name="userService" ref="userServiceBean"/>
+        <property name="datasourceService" ref="datasourceServiceBean"/>
         <!-- saiku#1913: singleton limiter — a per-request instance never trips. -->
         <property name="runNowRateLimiter" ref="jobRunNowRateLimiter"/>
     </bean>

@@ -1,0 +1,32 @@
+{
+  "issue": 2790,
+  "title": "Enigma needs a login or a demo flag, and does not trust names from the warehouse",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "settings without a Saiku password or with the default one, and no demo flag",
+      "then": "the app does not start"
+    },
+    {
+      "id": "C2",
+      "given": "a name with markup",
+      "then": "the tooltip shows it as text"
+    },
+    {
+      "id": "C3",
+      "given": "a request without the login",
+      "then": "it gets 401, also for reading"
+    },
+    {
+      "id": "C4",
+      "given": "any depth in a graph request",
+      "then": "it is between 1 and 6"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

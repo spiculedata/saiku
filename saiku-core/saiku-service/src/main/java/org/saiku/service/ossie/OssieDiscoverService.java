@@ -21,9 +21,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import org.saiku.datasources.connection.ISaikuConnection;
 import org.saiku.datasources.datasource.SaikuDatasource;
 import org.saiku.service.datasource.IDatasourceManager;
+import org.saiku.service.util.exception.SaikuAccessDeniedException;
+import org.saiku.service.util.security.MondrianRolePolicy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -76,26 +80,41 @@ public class OssieDiscoverService {
      */
     OssieDocument readDocument(String connectionName) {
         SaikuDatasource ds = datasourceManager.getDatasource(connectionName);
-        if (ds == null) {
-            throw new IllegalArgumentException("No datasource named '" + connectionName + "'");
+        if (ds == null || ds.getType() != SaikuDatasource.Type.OSSIE) {
+            log.info("'{}' is {}", connectionName, ds == null ? "no datasource" : "of type " + ds.getType());
+            throw new IllegalArgumentException("No Ossie connection named '" + connectionName + "'");
         }
-        if (ds.getType() != SaikuDatasource.Type.OSSIE) {
-            throw new IllegalArgumentException(
-                    "Datasource '" + connectionName + "' is not an OSSIE datasource (type=" + ds.getType() + ")");
-        }
+        assertAllowed(ds);
         String yamlPath = ds.getProperties().getProperty(ISaikuConnection.OSSIE_YAML_KEY);
         if (yamlPath == null || yamlPath.isBlank()) {
-            throw new IllegalArgumentException("Ossie datasource '" + connectionName + "' has no '"
-                    + ISaikuConnection.OSSIE_YAML_KEY + "' property");
+            log.warn("Ossie datasource '{}' has no '{}' property", connectionName, ISaikuConnection.OSSIE_YAML_KEY);
+            throw unavailable(connectionName, null);
         }
         Path yaml = Path.of(yamlPath);
         if (!Files.isReadable(yaml)) {
-            throw new IllegalArgumentException("Ossie YAML not readable at " + yamlPath);
+            log.warn("Ossie YAML of '{}' not readable at {}", connectionName, yamlPath);
+            throw unavailable(connectionName, null);
         }
         try {
             return new OssieYamlReader().read(yaml);
         } catch (IOException e) {
-            throw new IllegalArgumentException("Failed to read Ossie YAML at " + yamlPath + ": " + e.getMessage(), e);
+            log.warn("Failed to read the Ossie YAML of '{}' at {}", connectionName, yamlPath, e);
+            throw unavailable(connectionName, e);
+        }
+    }
+
+    /** The message reaches the caller, so the file and the reason are only in the log. */
+    private static IllegalArgumentException unavailable(String connectionName, Exception cause) {
+        return new IllegalArgumentException("The Ossie model of '" + connectionName + "' is not available", cause);
+    }
+
+    /** The rule of the connection manager, for the model itself: it is read without a connection. */
+    private void assertAllowed(SaikuDatasource ds) {
+        if (MondrianRolePolicy.modeOf(ds) == MondrianRolePolicy.Mode.DISABLED) return;
+        Map<String, SaikuDatasource> allowed = datasourceManager.getDatasources(
+                OssieQueryService.getSpringRoles().toArray(new String[0]));
+        if (allowed == null || allowed.values().stream().noneMatch(d -> Objects.equals(d.getName(), ds.getName()))) {
+            throw new SaikuAccessDeniedException("Access denied on datasource '" + ds.getName() + "'");
         }
     }
 
@@ -292,6 +311,8 @@ public class OssieDiscoverService {
                 if (visibility != null && visibility.isTextual() && "internal".equals(visibility.asText())) {
                     continue;
                 }
+                // Who may see what is not for the reader; the parsed form is applied to this model already.
+                if (data instanceof ObjectNode object) object.remove("roles");
                 dto.setData(data);
             }
             out.add(dto);

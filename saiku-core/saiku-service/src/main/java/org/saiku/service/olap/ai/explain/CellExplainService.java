@@ -304,6 +304,9 @@ public class CellExplainService {
                             result.getDrivers()),
                     NlAskRequest.ForceTool.INSIGHT,
                     null);
+            if (outcome != null) {
+                result.setUsage(outcome.inputTokens(), outcome.outputTokens());
+            }
             if (outcome == null || outcome.degraded() || outcome.insight() == null) {
                 result.getNotes().add("LLM narrative unavailable: " + reason(outcome));
                 return;

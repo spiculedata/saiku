@@ -201,9 +201,12 @@ jobs:
             2. For each actionable, correct comment, make the smallest change that addresses it. Skip comments that are wrong, ambiguous, out of scope, or already addressed, and list them in the final summary with a one-line reason.
             3. Do not touch .github/workflows/, secrets, or unrelated files.
             4. Create ONE new commit (do not amend, do not rebase, do not force-push) with message `#<issue from the PR title> - apply review feedback`, ending with the trailer `Co-Authored-By: Claude <noreply@anthropic.com>`.
+          # saiku#2803: --setting-sources user keeps the repository's .claude/settings.json (its allow
+          # rules and its hooks, which run scripts from the checkout) out of this run.
           claude_args: >-
-            --allowed-tools "Read(**),Edit(**),Write(**),Glob,Grep,Bash(git status:*),Bash(git add:*),Bash(git commit:*)"
-            --disallowed-tools "Bash(git push:*),Edit(.github/**),Write(.github/**),Read(.git/**),Edit(.git/**),Write(.git/**)"
+            --setting-sources user
+            --allowed-tools "Read(**),Edit(**),Write(**),Glob,Grep,Bash(git status:*),Bash(git add:*),Bash(git commit -m:*)"
+            --disallowed-tools "Bash(git push:*),Bash(git commit * -F*),Bash(git commit * --file*),Edit(.github/**),Write(.github/**),Read(.git/**),Edit(.git/**),Write(.git/**)"
 
       - name: Push the review commit
         env:

@@ -1,0 +1,27 @@
+{
+  "issue": 2787,
+  "title": "A backslash does not make a remote address look relative",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "the CSS sanitiser, the chart option validator and the embed image check",
+      "then": "they use one helper"
+    },
+    {
+      "id": "C2",
+      "given": "/\\host/x, \\\\host/x and /\\/host/x",
+      "then": "each of the three refuses them"
+    },
+    {
+      "id": "C3",
+      "given": "relative and data: references",
+      "then": "they still work"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

@@ -1,0 +1,37 @@
+{
+  "issue": 2786,
+  "title": "Five small repository items",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a deleted user",
+      "then": "the home folder is archived, or the account stays and the failure is reported"
+    },
+    {
+      "id": "C2",
+      "given": "two usernames that differ in an unusual character",
+      "then": "each has its own preferences, and an earlier document is still read"
+    },
+    {
+      "id": "C3",
+      "given": "an absent path and one the caller may not read",
+      "then": "the listing gives the same answer"
+    },
+    {
+      "id": "C4",
+      "given": "a data directory that has moved",
+      "then": "private files stay private"
+    },
+    {
+      "id": "C5",
+      "given": "the quickstart upload",
+      "then": "its admin check has the user service"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

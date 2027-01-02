@@ -1,0 +1,27 @@
+{
+  "issue": 2781,
+  "title": "Datasource passwords are encrypted on disk and in no answer",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a datasource that is saved",
+      "then": "its file does not have the password in plain text"
+    },
+    {
+      "id": "C2",
+      "given": "a file from an earlier version",
+      "then": "it still loads, and is written again with the password encrypted"
+    },
+    {
+      "id": "C3",
+      "given": "every endpoint that answers with a datasource",
+      "then": "the answer has no password, also not the one in the location"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

@@ -6,7 +6,7 @@
 # EKS instance role, or via mounted credentials.
 services:
   otel-collector:
-    image: public.ecr.aws/aws-observability/aws-otel-collector:latest
+    image: public.ecr.aws/aws-observability/aws-otel-collector:latest@sha256:3e59ab30359e7593c4d43e990284a18641b0ffdc6eda557142014e3739c66923
     container_name: saiku-adot-collector
     command: ["--config=/etc/otel-collector-config.yaml"]
     environment:
@@ -24,7 +24,7 @@ services:
       - "127.0.0.1:4318:4318"
 
   saiku:
-    image: ghcr.io/spiculedata/saiku:latest
+    image: ghcr.io/spiculedata/saiku:4.13.4
     container_name: saiku
     depends_on:
       - otel-collector
@@ -35,7 +35,7 @@ services:
       OTEL_RESOURCE_ATTRIBUTES: "deployment.environment=demo,service.version=4.6.0"
       OTEL_TRACES_SAMPLER: "parentbased_always_on"
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
     volumes:
       - saiku-home:/app/saiku-home
 

@@ -22,20 +22,24 @@
       MDC with trace_id/span_id automatically; %notEmpty hides the
       bracket entirely when the keys are unset, so logs stay clean
       when OTEL_EXPORTER_OTLP_ENDPOINT isn't configured.
+
+      saiku#2797: every line of an exception starts with a bar, so that a
+      line break in its message cannot pass for a log entry of its own.
+      The pattern writes the exceptions: alwaysWriteExceptions is false.
     -->
-    <Property name="pattern">%d{ISO8601} %-5p [%c{1}] %notEmpty{[trace_id=%X{trace_id} span_id=%X{span_id}] }%encode{%m}{CRLF}%n</Property>
+    <Property name="pattern">%d{ISO8601} %-5p [%c{1}] %notEmpty{[trace_id=%X{trace_id} span_id=%X{span_id}] }%encode{%m}{CRLF}%n%replace{%xEx}{(?m)^(?=.)}{    | }</Property>
   </Properties>
 
   <Appenders>
     <Console name="CONSOLE" target="SYSTEM_OUT">
       <ThresholdFilter level="WARN" onMatch="ACCEPT" onMismatch="DENY"/>
-      <PatternLayout pattern="${pattern}"/>
+      <PatternLayout pattern="${pattern}" alwaysWriteExceptions="false"/>
     </Console>
 
     <RollingFile name="SAIKUFILE"
                  fileName="${saikuHome}/logs/saiku.log"
                  filePattern="${saikuHome}/logs/saiku.log.%d{yyyy-MM-dd}.gz">
-      <PatternLayout pattern="${pattern}"/>
+      <PatternLayout pattern="${pattern}" alwaysWriteExceptions="false"/>
       <Policies>
         <TimeBasedTriggeringPolicy interval="1"/>
       </Policies>

@@ -57,6 +57,7 @@ model as Agent Skills / Agent Spaces) and swaps snapshots atomically.
 | `authHeaderValue` | no       | string     | Encrypted at rest (`v2:` AES-256-GCM prefix, written by the registry).|
 | `enabledTools`    | no       | `string[]` | Explicit allowlist. **Empty (the default) = nothing enabled.**        |
 | `preTrusted`      | no       | `boolean`  | saiku#2585. When `true`, a tool call the **model** chooses on this server executes without user confirmation. **Default `false`** — see *Model-chosen calls need a human* below. |
+| `approvedTools`   | no       | `object`   | saiku#2796. Tool name → hash of the description and schema that were approved. Written by Saiku. |
 
 Unknown top-level keys are **rejected** — a typo surfaces as
 `UNKNOWN_FIELD` rather than being silently dropped, same discipline as
@@ -180,6 +181,16 @@ call this" and "the user called this" stay two different records.
   this cut. Operators who need per-user attribution on the remote side
   should mint a shared service credential scoped to what the connector
   should see, same as any other server-to-server integration.
+- **An approval is for a text, not for a name** (saiku#2796). Saiku keeps a hash
+  of the description and input schema of each enabled tool. If the server
+  changes either, the tool is withheld from the model, and a warning is logged,
+  until an admin approves the new text: read it with
+  `GET /mcp-servers/{id}/tools` (`"changed": true`) and send its `hash` in
+  `approvedTools` with the `PUT`. Without an approval from you, the first text
+  that Saiku sees after the tool was enabled counts as approved; send the
+  hashes when you enable a tool if you want to rule out a change in between.
+  Descriptions are cut at 4,000 characters, error texts at 1,000; a tool with a
+  schema over 30,000 characters is not offered.
 - **Nothing is enabled by default.** Registering a server does not, by
   itself, expose anything to the LLM — see `enabledTools` above.
 - **https on a public address only (upgrade note).** Registration accepts
@@ -199,7 +210,7 @@ call this" and "the user called this" stay two different records.
   files.
 - `GET  /mcp-servers/{id}/tools` — live `tools/list` against one
   registered server, each entry flagged `enabled: true/false` against
-  the CURRENT `enabledTools` — this is how an admin picks what to
+  the CURRENT `enabledTools`, with its `hash` and `changed: true/false` — this is how an admin picks what to
   enable. `502` (`UNREACHABLE`) if the server can't be reached.
 - `PUT  /mcp-servers/{id}` — create or replace. `authHeaderValue: null`
   keeps the existing credential unchanged (same "blank means unchanged"

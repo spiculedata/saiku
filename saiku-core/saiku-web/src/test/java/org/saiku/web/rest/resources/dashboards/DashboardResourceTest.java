@@ -71,6 +71,14 @@ public class DashboardResourceTest {
         assertEquals("Sales", parsed.layout.tiles.get(1).query.body.getCube().getCubeName());
     }
 
+    /** saiku#2784 */
+    @Test
+    public void save_backslashReturns400() {
+        Response r = resource.save("homes/bob/..\\alice\\x.saikudash", "{\"layout\":{}}");
+        assertEquals(400, r.getStatus());
+        assertNull(stubDs.savedPath);
+    }
+
     @Test
     public void save_nullBodyReturns400() {
         Response r = resource.save("/x.saikudash", null);

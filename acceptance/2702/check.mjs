@@ -84,7 +84,7 @@ claim(
 claim(
   'C1',
   'a unit test pins the one-hop semi-join for an unnamed restricted dataset',
-  /"\\"orders\\"\.\\"ORDERSKEY\\" IN \(SELECT \\"CUSTOMERSKEY\\" FROM \\"customers\\" WHERE REGION = 'APAC'\)"/.test(
+  /"\\"orders\\"\.\\"ORDERSKEY\\" IN \(SELECT \\"CUSTOMERSKEY\\" FROM \\"customers\\" WHERE \(REGION = 'APAC'\)\)"/.test(
     testBody('unnamedRestrictedDatasetReachableThroughRelationshipIsAppliedAsSemiJoin'),
   ),
 );
@@ -98,7 +98,7 @@ claim(
 claim(
   'C1',
   'a unit test pins that an intermediate dataset\'s own window is ANDed into the nested SELECT',
-  /CHANNEL = 'WEB' AND \\"LINE_ITEMSKEY\\" IN \(SELECT/.test(
+  /\(CHANNEL = 'WEB'\) AND \\"LINE_ITEMSKEY\\" IN \(SELECT/.test(
     testBody('intermediateDatasetRowPredicatesAreAndedIntoTheNestedSemiJoin'),
   ),
 );

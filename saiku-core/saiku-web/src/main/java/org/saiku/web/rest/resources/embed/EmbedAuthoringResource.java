@@ -27,12 +27,14 @@ import java.util.Map;
 import java.util.UUID;
 import org.saiku.olap.dto.SaikuCube;
 import org.saiku.olap.dto.resultset.CellDataSet;
+import org.saiku.olap.query2.ThinMeasure;
 import org.saiku.olap.query2.ThinQuery;
 import org.saiku.repository.IRepositoryObject;
 import org.saiku.repository.RepositoryFileObject;
 import org.saiku.service.datasource.DatasourceService;
 import org.saiku.service.olap.OlapDiscoverService;
 import org.saiku.service.olap.ThinQueryService;
+import org.saiku.service.olap.ai.AiCubeRef;
 import org.saiku.service.olap.ai.AiQueryResponse;
 import org.saiku.service.olap.ai.audit.AiAuditEntry;
 import org.saiku.service.olap.ai.audit.AiAuditLog;
@@ -40,6 +42,9 @@ import org.saiku.web.embed.AuthoringCubeCatalogue;
 import org.saiku.web.embed.AuthoringQueryValidator;
 import org.saiku.web.embed.EmbedAuthoringScope;
 import org.saiku.web.rest.resources.AiQueryResource;
+import org.saiku.web.rest.resources.dashboards.Dashboard;
+import org.saiku.web.rest.resources.dashboards.DashboardFilterPanel;
+import org.saiku.web.rest.resources.dashboards.DashboardTile;
 import org.saiku.web.security.embed.EmbedAuthFilter.EmbedGuestDetails;
 import org.saiku.web.service.SessionService;
 import org.slf4j.Logger;
@@ -332,7 +337,8 @@ public class EmbedAuthoringResource {
      * carries tile fields the back-end never interprets, and dropping them would
      * lose the author's work. Shape validation is deliberately minimal — a
      * {@code layout} object — because the layout grammar belongs to the embed
-     * bundle, not to this resource.
+     * bundle, not to this resource. What a tile reads is checked, because it is
+     * read with the owner's rights later: see {@link #refusedTile}.
      */
     @POST
     @Path("/{connection}/{catalog}/{schema}/{cube}/dashboard")
@@ -358,6 +364,10 @@ public class EmbedAuthoringResource {
         }
         if (!dash.hasNonNull("layout") || !dash.get("layout").isObject()) {
             return badRequest("dashboard", "dashboard layout is required");
+        }
+        String refused = refusedTile(g, dash);
+        if (refused != null) {
+            return badRequest("dashboard", refused);
         }
         final String path;
         try {
@@ -494,7 +504,7 @@ public class EmbedAuthoringResource {
             return badRequest("name", "name is not a deletable object in your folder");
         }
         Response result = sessionService.runAs(g.ownerUser, g.ownerRoles, () -> {
-            String resp = datasourceService.removeFile(path, g.ownerUser, g.ownerRoles);
+            String resp = datasourceService.removeFile(path, g.ownerUser, g.ownerRoles, writer(g));
             if (!"Remove Okay".equals(resp)) {
                 return error("delete was rejected for this object", Response.Status.INTERNAL_SERVER_ERROR);
             }
@@ -532,6 +542,18 @@ public class EmbedAuthoringResource {
             // to run as and no ACL to satisfy. Fail closed.
             return invalid();
         }
+        if (g.hasForcedFilters()) {
+            // A saved query outlives this token, and the member lists are shared per cube: the token's
+            // row filters cannot be kept on either, so such a token is refused.
+            return harden(Response.status(Response.Status.FORBIDDEN)
+                    .entity(Map.of(
+                            "status",
+                            "EMBED_RLS_UNSUPPORTED",
+                            "error",
+                            "This embed enforces row-level filters that cannot be applied to authoring."))
+                    .type(MediaType.APPLICATION_JSON)
+                    .build());
+        }
         return g;
     }
 
@@ -541,6 +563,14 @@ public class EmbedAuthoringResource {
             return null;
         }
         return d;
+    }
+
+    /**
+     * Who wrote a file that is saved here: not the owner, although it is saved with the owner's rights.
+     * So a link or a read token on that file stops until the owner shares it again (saiku#2536).
+     */
+    private static String writer(EmbedGuestDetails g) {
+        return "embed-author:" + g.tenantId;
     }
 
     /** The tenant's folder, derived server-side from the token. */
@@ -595,6 +625,12 @@ public class EmbedAuthoringResource {
         // Server-owned from here: the cube comes from the token, the name is
         // generated, and nothing the client sent survives validation.
         tq.setCube(cubeOf(g));
+        // The name selects the measure; only the unique name was checked. Either finds the measure.
+        tq.getQueryModel()
+                .getDetails()
+                .getMeasures()
+                .replaceAll(m -> new ThinMeasure(
+                        m.getUniqueName(), m.getUniqueName(), m.getCaption(), m.getType(), m.getAggregators()));
         tq.setName("embed-creator-" + UUID.randomUUID());
         tq.setType(ThinQuery.Type.QUERYMODEL);
         tq.setMdx(null);
@@ -602,6 +638,62 @@ public class EmbedAuthoringResource {
         tq.setTypedParameters(new ArrayList<>());
         tq.setQueryType("OLAP");
         return tq;
+    }
+
+    /**
+     * Why this dashboard may not be saved, or null. A tile runs with the owner's rights when someone
+     * views it, so it may only point at a query that this tenant saved through {@link #saveQuery}, which
+     * checked it, and may only name the pinned cube.
+     */
+    private String refusedTile(EmbedGuestDetails g, JsonNode dash) {
+        Dashboard typed;
+        try {
+            // The same reading as the views do.
+            typed = MAPPER.treeToValue(dash, Dashboard.class);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            return "dashboard is not a well-formed dashboard document";
+        }
+        if (typed.layout != null && typed.layout.tiles != null) {
+            for (DashboardTile tile : typed.layout.tiles) {
+                if (tile == null) {
+                    return "a tile is empty";
+                }
+                if (!isPinnedCube(g, tile.cube)) {
+                    return "a tile names a cube other than the pinned one";
+                }
+                if (tile.query == null) {
+                    continue;
+                }
+                if (!"reference".equals(tile.query.kind) || tile.query.body != null) {
+                    return "a tile must point at a saved query";
+                }
+                if (tile.query.path == null
+                        || !tile.query.path.endsWith(EmbedAuthoringScope.QUERY_EXT)
+                        || !EmbedAuthoringScope.isWithin(scope(g), tile.query.path)) {
+                    return "a tile points at a query outside your folder";
+                }
+            }
+        }
+        if (typed.filterPanel != null && typed.filterPanel.filters != null) {
+            for (DashboardFilterPanel.PanelFilter filter : typed.filterPanel.filters) {
+                if (filter != null && !isPinnedCube(g, filter.cube)) {
+                    return "a filter names a cube other than the pinned one";
+                }
+            }
+        }
+        return null;
+    }
+
+    /** True if {@code cube} is the token's cube, or is not given. */
+    private static boolean isPinnedCube(EmbedGuestDetails g, AiCubeRef cube) {
+        return cube == null
+                || String.join(
+                                "/",
+                                String.valueOf(cube.getConnectionName()),
+                                String.valueOf(cube.getCatalog()),
+                                String.valueOf(cube.getSchema()),
+                                String.valueOf(cube.getCubeName()))
+                        .equals(g.resourcePath.replaceFirst("^/", ""));
     }
 
     /** Signals a refused query; the caller turns it into a 400. */
@@ -644,7 +736,7 @@ public class EmbedAuthoringResource {
 
     /** Persist {@code content} at {@code path} under the owner's identity. */
     private Response save(String path, String content, EmbedGuestDetails g, String what) {
-        String resp = datasourceService.saveFile(content, path, g.ownerUser, g.ownerRoles);
+        String resp = datasourceService.saveFile(content, path, g.ownerUser, g.ownerRoles, writer(g));
         if (!SAVE_OK.equals(resp)) {
             log.warn("embed authoring {} save rejected at {} (tenant={})", what, path, g.tenantId);
             return error("save was rejected for this object", Response.Status.INTERNAL_SERVER_ERROR);

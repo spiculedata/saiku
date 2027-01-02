@@ -35,8 +35,8 @@ class RepoParserTest(unittest.TestCase):
                 "org.olap4j:olap4j:1.2.0-spicule-1",
                 "org.olap4j:olap4j-xmla:1.2.0-spicule-1",
                 "org.olap4j:olap4j-xmlaserver:1.3.0-spicule-jakarta",
-                "org.saiku:saiku-query:0.4-SNAPSHOT",
-                "pentaho:mondrian:4.8.1.36",
+                "org.saiku:saiku-query:0.4",
+                "pentaho:mondrian:4.8.1.37",
             ],
         )
 

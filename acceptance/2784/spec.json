@@ -1,0 +1,22 @@
+{
+  "issue": 2784,
+  "title": "The ACL of the folder that is written to decides",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a path whose text and resolved target have different parents",
+      "then": "the ACL of the resolved parent decides"
+    },
+    {
+      "id": "C2",
+      "given": "a path with a backslash, on any OS",
+      "then": "it is refused with 400"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

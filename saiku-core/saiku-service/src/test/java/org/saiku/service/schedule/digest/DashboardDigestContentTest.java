@@ -132,4 +132,11 @@ public class DashboardDigestContentTest {
         assertFalse(legacy.contains("What changed"));
         assertFalse(legacy.contains("Period over period"));
     }
+
+    @org.junit.Test
+    public void aTitleWithALineBreakStaysOneHeader() {
+        org.junit.Assert.assertEquals(
+                "Saiku dashboard digest: a Bcc: b@example.com",
+                DashboardDigestContent.subject("a\r\nBcc: b@example.com"));
+    }
 }

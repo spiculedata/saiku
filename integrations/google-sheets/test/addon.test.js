@@ -598,3 +598,48 @@ test('readFootprintFor matches only the exact anchor it stored', () => {
   assert.strictEqual(Code.readFootprintFor(8, 3, 2), null);
   delete global.PropertiesService;
 });
+
+test('the stored block never holds the password (saiku#2794)', () => {
+  const store = new Map();
+  global.PropertiesService = {
+    getUserProperties: () => ({
+      getProperty: (k) => (store.has(k) ? store.get(k) : null),
+      setProperty: (k, v) => store.set(k, v),
+      deleteProperty: (k) => store.delete(k),
+    }),
+  };
+  global.SaikuQueryModel = SaikuQueryModel;
+  const config = { serverUrl: 'https://saiku.example', username: 'bob', password: 's3cret' };
+  Code.rememberFootprint(1, 1, 1, 2, 2, config, { measures: [] }, true);
+  assert.ok(![...store.values()].join().includes('s3cret'));
+  assert.deepStrictEqual(Code.readBlock().config, { serverUrl: config.serverUrl, username: 'bob' });
+
+  // A record of an earlier version is cleaned when it is read.
+  store.set(Code.SAIKU_BLOCK_KEY, JSON.stringify({ config }));
+  assert.strictEqual(Code.readBlock().config.password, undefined);
+  assert.ok(![...store.values()].join().includes('s3cret'));
+  delete global.SaikuQueryModel;
+  delete global.PropertiesService;
+});
+
+test('a refresh sends the password only to the server of the block', () => {
+  global.SaikuClient = SaikuClient;
+  const block = { config: { serverUrl: 'https://saiku.example/', username: 'bob' } };
+  const config = { serverUrl: 'https://saiku.example', username: 'bob', password: 'p' };
+  assert.strictEqual(Code.refreshConfig(block, config), config);
+  assert.throws(() => Code.refreshConfig(block, { ...config, password: '' }), /password/);
+  assert.throws(() => Code.refreshConfig(block, { ...config, serverUrl: 'https://other.example' }), /came from/);
+  delete global.SaikuClient;
+});
+
+test('credentials go over https only and do not follow a redirect', () => {
+  assert.throws(() => SaikuClient.normaliseBaseUrl('http://saiku.example'), /https/);
+  assert.strictEqual(SaikuClient.normaliseBaseUrl('http://localhost:8080/'), 'http://localhost:8080');
+  let options;
+  SaikuClient.setTransport((url, o) => {
+    options = o;
+    return { getResponseCode: () => 302, getContentText: () => '' };
+  });
+  assert.throws(() => SaikuClient.getJson('https://saiku.example', {}), /302/);
+  assert.strictEqual(options.followRedirects, false);
+});

@@ -68,9 +68,11 @@ public class SecurityAwareConnectionManagerKeyingTest {
         SecurityContextHolder.clearContext();
     }
 
-    /** The documented saiku#1970 key for {@code DS} + {@code identity}. */
+    /** The documented key for {@code DS}, {@code identity} (saiku#1970) and its role (saiku#2799). */
     private static String expectedKey(String identity) {
-        return SecurityAwareConnectionManager.connectionCacheKey(DS, identity);
+        return SecurityAwareConnectionManager.connectionCacheKey(DS, identity)
+                + SecurityAwareConnectionManager.KEY_FIELD_SEPARATOR
+                + "ROLE_USER";
     }
 
     private static SaikuDatasource datasource(boolean securityEnabled) {

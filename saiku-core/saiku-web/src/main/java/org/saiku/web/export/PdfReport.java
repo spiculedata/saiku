@@ -4,14 +4,8 @@
  */
 package org.saiku.web.export;
 
-import com.lowagie.text.Document;
 import com.lowagie.text.PageSize;
 import com.lowagie.text.Rectangle;
-import com.lowagie.text.pdf.PdfContentByte;
-import com.lowagie.text.pdf.PdfWriter;
-import java.awt.*;
-import java.awt.print.PageFormat;
-import java.awt.print.Paper;
 import java.io.*;
 import java.net.URISyntaxException;
 import javax.xml.parsers.DocumentBuilder;
@@ -22,8 +16,6 @@ import javax.xml.transform.Transformer;
 import javax.xml.transform.TransformerFactory;
 import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.sax.SAXResult;
-import org.apache.batik.transcoder.TranscoderInput;
-import org.apache.batik.transcoder.print.PrintTranscoder;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.fop.apps.Fop;
 import org.apache.fop.apps.FopFactory;
@@ -33,6 +25,7 @@ import org.saiku.service.util.exception.SaikuServiceException;
 import org.saiku.service.util.export.PdfPerformanceLogger;
 import org.saiku.service.util.xml.SecureXml;
 import org.saiku.web.rest.objects.resultset.QueryResult;
+import org.saiku.web.svg.SvgSecurity;
 import org.xml.sax.SAXException;
 
 /**
@@ -66,31 +59,17 @@ public class PdfReport {
      * for legacy callers.
      */
     public byte[] createPdf(QueryResult queryResult, String svg, String documentName) throws Exception {
+        // The chart was never in this PDF: it was drawn into a second document that nobody read. It is
+        // still checked, so a caller gets the same answer as from the other exports (saiku#2792).
+        if (StringUtils.isNotBlank(svg)) {
+            SvgSecurity.requireSafe(svg);
+        }
         Rectangle queryResultSize = getQueryResultSize(queryResult);
-
-        Document document = createDocumentWithSizeToContainQueryResult(queryResultSize);
-        document.open();
 
         ByteArrayOutputStream pdf = new ByteArrayOutputStream();
         populatePdf(queryResult, pdf, queryResultSize, documentName);
 
-        // do we want to add a svg image?
-        if (StringUtils.isNotBlank(svg)) {
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            PdfWriter writer = PdfWriter.getInstance(document, baos);
-            addSvgImage(svg, document, writer);
-        }
-
-        //  document.close();
         return pdf.toByteArray();
-    }
-
-    private Document createDocumentWithSizeToContainQueryResult(Rectangle size) {
-        return createDocumentWithMargins(size);
-    }
-
-    private Document createDocumentWithMargins(Rectangle size) {
-        return new Document(size, marginLeft, marginRight, marginTop, marginBottom);
     }
 
     private int calculateResultWidth(QueryResult queryResult) {
@@ -105,37 +84,6 @@ public class PdfReport {
         }
 
         return length;
-    }
-
-    private void addSvgImage(String svg, Document document, PdfWriter pdfWriter) {
-        // saiku#1165: reject external refs / DOCTYPE before Batik parses it
-        // (SSRF / local-file-read / XXE via user-supplied SVG).
-        org.saiku.web.svg.SvgSecurity.requireSafe(svg);
-        document.newPage();
-        StringBuilder stringBuffer = new StringBuilder(svg);
-        if (!svg.startsWith("<svg xmlns=\"http://www.w3.org/2000/svg\" ")) {
-            stringBuffer.insert(stringBuffer.indexOf("<svg") + 4, " xmlns='http://www.w3.org/2000/svg'");
-        }
-
-        String t = "<?xml version='1.0' encoding='ISO-8859-1'" + " standalone='no'?>" + stringBuffer.toString();
-        PdfContentByte cb = pdfWriter.getDirectContent();
-        cb.saveState();
-        cb.concatCTM(1.0f, 0, 0, 1.0f, 36, 0);
-        float width = document.getPageSize().getWidth() - 20;
-        float height = document.getPageSize().getHeight() - 20;
-        Graphics2D graphics = cb.createGraphics(width, height);
-        // graphics.rotate(Math.toRadians(-90), 100, 100);
-        PrintTranscoder prm = new PrintTranscoder();
-        TranscoderInput ti = new TranscoderInput(new StringReader(t));
-        prm.transcode(ti, null);
-        PageFormat pg = new PageFormat();
-        Paper paper = new Paper();
-        paper.setSize(width, height);
-        paper.setImageableArea(5, 5, width, height);
-        pg.setPaper(paper);
-        prm.print(graphics, pg, 0);
-        graphics.dispose();
-        cb.restoreState();
     }
 
     private Rectangle calculateDocumentSize(int resultWidth) {

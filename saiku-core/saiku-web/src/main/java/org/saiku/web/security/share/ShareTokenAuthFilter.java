@@ -185,6 +185,8 @@ public class ShareTokenAuthFilter extends OncePerRequestFilter {
         public final String dashboardPath;
         public final String ownerUser;
         public final List<String> ownerRoles;
+        /** The files this request has read. */
+        public final org.saiku.web.share.PinnedReads reads = new org.saiku.web.share.PinnedReads();
 
         public ShareGuestDetails(String token, String dashboardPath, String ownerUser, List<String> ownerRoles) {
             this.token = token;

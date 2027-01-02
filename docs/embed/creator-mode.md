@@ -63,7 +63,7 @@ curl -X POST 'https://YOUR-SAIKU.example.com/rest/saiku/api/embed/tokens' \
   short TTL (a day is a good default) plus one token per end user keeps the blast
   radius of a leaked link to one visitor's folder.
 - Revoke exactly like any other token:
-  `DELETE /rest/saiku/api/embed/tokens/<token>`. Takes effect on the next
+  `DELETE /rest/saiku/api/embed/tokens/<token or id>`. Takes effect on the next
   request.
 
 Authoring tokens **cannot** be made public —

@@ -1,0 +1,27 @@
+{
+  "issue": 2777,
+  "title": "Ossie endpoints do not show what the roles hide",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a model with rules for roles",
+      "then": "its custom extensions have no roles block"
+    },
+    {
+      "id": "C2",
+      "given": "a query with an unknown field name",
+      "then": "the list of available fields has no hidden field"
+    },
+    {
+      "id": "C3",
+      "given": "an error about a connection or its model",
+      "then": "the message has no file path and no datasource type"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

@@ -21,7 +21,6 @@ import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
@@ -37,6 +36,7 @@ import org.saiku.datasources.datasource.SaikuDatasource;
 import org.saiku.service.datasource.DatasourceService;
 import org.saiku.service.datasource.MondrianCatalogResolver;
 import org.saiku.service.datasource.SaikuVirtualFileHandler;
+import org.saiku.service.datasource.SchemaClassPolicy;
 import org.saiku.service.datasource.SchemaFileAccessGuard;
 import org.saiku.service.olap.ai.cubedesigner.CubeDesignerAiService;
 import org.saiku.service.schema.generate.introspect.JdbcIntrospector;
@@ -231,7 +231,7 @@ public class CubeDesignerResource {
      * <ul>
      *   <li>{@code file:/path/Foo.xml} — read from the filesystem (the launcher's foodmart/bank use
      *       this: {@code Catalog=file:.../FoodMart4.xml});</li>
-     *   <li>{@code res:Foo.xml} — read from the classpath (bundled schemas);</li>
+     *   <li>{@code res:schemas/Foo.xml} — read from the classpath, below {@code schemas/} only;</li>
      *   <li>{@code mondrian://Name} or a bare repository path — read from the Saiku repository.</li>
      * </ul>
      *
@@ -293,6 +293,13 @@ public class CubeDesignerResource {
                     .entity("missing 'mondrianXml'")
                     .build();
         }
+        try {
+            SchemaClassPolicy.check(req.mondrianXml());
+        } catch (IllegalArgumentException e) {
+            return Response.status(Response.Status.BAD_REQUEST)
+                    .entity(e.getMessage())
+                    .build();
+        }
         JdbcCoords coords;
         try {
             coords = resolveCoords(req.dataSourceId());
@@ -345,6 +352,11 @@ public class CubeDesignerResource {
         }
         if (req.mdx() == null || req.mdx().isBlank()) {
             return badRequest("missing 'mdx'");
+        }
+        try {
+            SchemaClassPolicy.check(req.mondrianXml());
+        } catch (IllegalArgumentException e) {
+            return badRequest(e.getMessage());
         }
 
         SaikuDatasource ds = datasourceService.getDatasourceByIdOrName(req.dataSourceId());
@@ -616,22 +628,16 @@ public class CubeDesignerResource {
      */
     private String resolveSchemaXml(String catalog) throws IOException {
         String c = catalog.trim();
-        if (c.startsWith("file:")) {
-            // saiku#1845: this endpoint returns whatever it reads straight to the caller, so an
-            // unconstrained path here is an arbitrary file read — `Catalog=file:/etc/shadow` was
-            // answered with the file's contents. Confine it to the Saiku data directories.
-            java.nio.file.Path target = java.nio.file.Path.of(stripFileScheme(c));
-            SchemaFileAccessGuard guard = this.fileGuard;
-            if (guard != null) {
-                guard.assertReadable(target);
+        // saiku#1845: this endpoint returns what it reads, so file: stays inside the schema directories.
+        // saiku#2801: the same reading and the same rules as when Mondrian loads the schema.
+        try (InputStream in = SaikuVirtualFileHandler.openLocal(c, fileGuard)) {
+            if (in != null) {
+                return new String(in.readAllBytes(), StandardCharsets.UTF_8);
             }
-            return Files.readString(target, StandardCharsets.UTF_8);
-        }
-        if (c.startsWith("res:")) {
-            String resource = c.substring("res:".length());
-            try (InputStream in = getClass().getClassLoader().getResourceAsStream(resource)) {
-                return in == null ? null : new String(in.readAllBytes(), StandardCharsets.UTF_8);
-            }
+        } catch (java.io.FileNotFoundException e) {
+            return null;
+        } catch (IllegalArgumentException e) {
+            throw new IOException(e);
         }
         // Repository-stored schema. saiku#1844: the lookup rule now lives in
         // MondrianCatalogResolver, shared with the handler that resolves the same references on

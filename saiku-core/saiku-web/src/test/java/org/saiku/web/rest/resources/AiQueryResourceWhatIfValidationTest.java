@@ -19,8 +19,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Before;
 import org.junit.Test;
 import org.saiku.service.olap.OlapDiscoverService;
+import org.saiku.service.olap.ai.AiCubeRef;
 import org.saiku.service.olap.ai.AiPolicy;
 import org.saiku.service.olap.ai.AiPolicyGuard;
+import org.saiku.service.olap.ai.AiQueryResponse;
+import org.saiku.service.olap.ai.AiSchema;
+import org.saiku.service.olap.ai.OlapAiCubeMetadataService;
 
 /**
  * saiku#2550j — the what-if endpoint concatenates client identifiers into MDX and
@@ -38,6 +42,12 @@ public class AiQueryResourceWhatIfValidationTest {
     public void setUp() {
         resource = new AiQueryResource();
         resource.setAiPolicyGuard(new AiPolicyGuard(AiPolicy.AGGREGATED));
+        resource.setCubeMetadataService(new OlapAiCubeMetadataService() {
+            @Override
+            public AiSchema getSchema(AiCubeRef ref) {
+                return schema();
+            }
+        });
         // The connection must never be reached when validation rejects a name.
         resource.setOlapDiscoverService(new OlapDiscoverService() {
             @Override
@@ -45,6 +55,90 @@ public class AiQueryResourceWhatIfValidationTest {
                 throw new AssertionError("a rejected request must never touch the connection");
             }
         });
+    }
+
+    /** Therapeutic classes, and the names of patients, which are PII. The measure Salary is PII too. */
+    private static AiSchema schema() {
+        AiSchema schema = new AiSchema("foodmart/FoodMart/FoodMart/Sales", "Sales", "[Sales]");
+        for (String name : new String[] {"Store Sales", "Salary", "Fact Count"}) {
+            AiSchema.Measure m = new AiSchema.Measure(name, "[Measures].[" + name + "]");
+            m.pii = "Salary".equals(name);
+            schema.measures.put(AiSchema.key(name), m);
+        }
+        AiSchema.Hierarchy product = new AiSchema.Hierarchy("Product", "[Product].[Product]");
+        for (String name : new String[] {"Therapeutic Class", "Patient"}) {
+            AiSchema.Level l = new AiSchema.Level(name, "[Product].[Product].[" + name + "]");
+            l.pii = "Patient".equals(name);
+            product.levels.put(AiSchema.key(name), l);
+        }
+        AiSchema.Dimension dimension = new AiSchema.Dimension("Product", "[Product]");
+        dimension.hierarchies.put(AiSchema.key("Product"), product);
+        schema.dimensions.put(AiSchema.key("Product"), dimension);
+        return schema;
+    }
+
+    private static Map<String, Object> validBody() {
+        return body("Store Sales", "[Product].[Product].[Therapeutic Class]", "[Product].[Product].[Oncology]");
+    }
+
+    /* saiku#2774: the same gates as /ai/query. */
+
+    @Test
+    public void piiNamesAreRefusedBeforeAnyQuery() throws Exception {
+        String pii = "[Product].[Product].[Patient]";
+        for (String field : new String[] {"level", "payerLevel", "trendLevel"}) {
+            for (String level : new String[] {pii, pii.toLowerCase(java.util.Locale.ROOT)}) {
+                Map<String, Object> b = validBody();
+                b.put(field, level);
+                Response resp = resource.scenarioWhatIf(b);
+                assertBadRequestField(resp, field);
+                assertEquals(
+                        java.util.List.of("[Product].[Product].[Therapeutic Class]"),
+                        ((AiQueryResponse) resp.getEntity()).getAvailable());
+            }
+        }
+        Map<String, Object> b = validBody();
+        b.put("measure", "Salary");
+        assertBadRequestField(resource.scenarioWhatIf(b), "measure");
+    }
+
+    @Test
+    public void errorsHaveOnlyAReference() {
+        RuntimeException failure = new RuntimeException("jdbc:h2:/secret/path");
+        resource.setOlapDiscoverService(new OlapDiscoverService() {
+            @Override
+            public org.olap4j.OlapConnection getNativeConnection(String name) {
+                throw failure;
+            }
+        });
+        assertHidden(resource.scenarioWhatIf(validBody()));
+        // Without the schema there is nothing to check the names against, so nothing is queried.
+        resource.setCubeMetadataService(new OlapAiCubeMetadataService() {
+            @Override
+            public AiSchema getSchema(AiCubeRef ref) {
+                throw failure;
+            }
+        });
+        assertHidden(resource.scenarioWhatIf(validBody()));
+    }
+
+    private static void assertHidden(Response resp) {
+        assertEquals(500, resp.getStatus());
+        String error = ((AiQueryResponse) resp.getEntity()).getError();
+        assertTrue(error, error.matches("what-if failed \\(reference [0-9a-f]{8}\\)"));
+    }
+
+    @Test
+    public void callsAreRateLimited() {
+        resource.setAskRateLimiter(new org.saiku.web.security.ratelimit.AiRateLimiter(1, 60_000));
+        resource.setOlapDiscoverService(new OlapDiscoverService() {
+            @Override
+            public org.olap4j.OlapConnection getNativeConnection(String name) {
+                throw new RuntimeException("no connection");
+            }
+        });
+        assertEquals(500, resource.scenarioWhatIf(validBody()).getStatus());
+        assertEquals(429, resource.scenarioWhatIf(validBody()).getStatus());
     }
 
     private static Map<String, Object> body(String measure, String level, String member) {

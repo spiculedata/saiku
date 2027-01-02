@@ -70,7 +70,13 @@ public class OAuthBearerAuthenticationFilterTest {
     }
 
     private String signedToken(String subject, List<String> roles, Instant expiry) throws Exception {
+        return signedToken(subject, roles, expiry, "scope", "openid mcp:query");
+    }
+
+    private String signedToken(String subject, List<String> roles, Instant expiry, String claim, Object scopes)
+            throws Exception {
         JWTClaimsSet.Builder claims = new JWTClaimsSet.Builder()
+                .claim(claim, scopes)
                 .subject(subject)
                 .issueTime(Date.from(Instant.now().minusSeconds(5)))
                 .expirationTime(Date.from(expiry));
@@ -380,5 +386,29 @@ public class OAuthBearerAuthenticationFilterTest {
 
         assertFalse(chain.called);
         assertEquals(401, resp.getStatus());
+    }
+
+    /** saiku#2795: the scope was advertised but never asked for. */
+    @Test
+    public void aTokenNeedsTheAdvertisedScope() throws Exception {
+        Object[][] cases = {
+            {"scope", "openid profile", 403},
+            {"scope", "mcp:query-not", 403},
+            {"scp", List.of("openid", "mcp:query"), 200},
+            {"scp", "mcp:query", 200}
+        };
+        for (Object[] c : cases) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", MCP_PATH);
+            req.addHeader(
+                    "Authorization",
+                    "Bearer " + signedToken("alice", List.of(), Instant.now().plusSeconds(600), (String) c[0], c[1]));
+            MockHttpServletResponse resp = new MockHttpServletResponse();
+            TrackingChain chain = new TrackingChain();
+
+            enabledFilter().doFilter(req, resp, chain);
+
+            assertEquals(c[2], resp.getStatus());
+            assertEquals(c[2].equals(200), chain.called);
+        }
     }
 }

@@ -31,7 +31,7 @@ public class EmailMessageAssemblerTest {
 
     @Test
     public void assembles_html_inlineChart_and_pdf() {
-        MailMessage m = assembler.assemble(req(), FROM, TO);
+        MailMessage m = assembler.assemble(req(), FROM, TO, "alice");
         assertEquals(TO, m.to());
         assertEquals(FROM, m.from());
         assertEquals("Your analysis", m.subject());
@@ -50,7 +50,7 @@ public class EmailMessageAssemblerTest {
      */
     @Test
     public void recipient_isTheServerProvidedTo() {
-        MailMessage m = assembler.assemble(req(), FROM, "server-fixed@example.com");
+        MailMessage m = assembler.assemble(req(), FROM, "server-fixed@example.com", "alice");
         assertEquals("server-fixed@example.com", m.to());
     }
 
@@ -58,7 +58,7 @@ public class EmailMessageAssemblerTest {
     public void missingChart_isOmitted_pdfStillAttached() {
         EmailSelfRequest r = req();
         r.setChartPngBase64(null);
-        MailMessage m = assembler.assemble(r, FROM, TO);
+        MailMessage m = assembler.assemble(r, FROM, TO, "alice");
         assertTrue(m.inlineImages().isEmpty());
         assertFalse(m.htmlBody().contains("cid:chart"));
         assertEquals(1, m.attachments().size());
@@ -67,19 +67,19 @@ public class EmailMessageAssemblerTest {
     @Test
     public void invalidRecipient_isRejected() {
         try {
-            assembler.assemble(req(), FROM, "not-an-email");
+            assembler.assemble(req(), FROM, "not-an-email", "alice");
             fail("Should throw EmailRequestException");
         } catch (EmailRequestException e) {
             // expected
         }
         try {
-            assembler.assemble(req(), FROM, "");
+            assembler.assemble(req(), FROM, "", "alice");
             fail("Should throw EmailRequestException");
         } catch (EmailRequestException e) {
             // expected
         }
         try {
-            assembler.assemble(req(), FROM, null);
+            assembler.assemble(req(), FROM, null, "alice");
             fail("Should throw EmailRequestException");
         } catch (EmailRequestException e) {
             // expected
@@ -89,7 +89,7 @@ public class EmailMessageAssemblerTest {
     @Test
     public void crlfInRecipient_cannotInjectHeaders() {
         try {
-            assembler.assemble(req(), FROM, "me@example.com\r\nBcc: victim@example.com");
+            assembler.assemble(req(), FROM, "me@example.com\r\nBcc: victim@example.com", "alice");
             fail("Should throw EmailRequestException");
         } catch (EmailRequestException e) {
             // expected
@@ -100,7 +100,7 @@ public class EmailMessageAssemblerTest {
     public void crlfInSubject_isStripped() {
         EmailSelfRequest r = req();
         r.setSubject("Hello\r\nBcc: victim@example.com");
-        MailMessage m = assembler.assemble(r, FROM, TO);
+        MailMessage m = assembler.assemble(r, FROM, TO, "alice");
         assertFalse(m.subject().contains("\r"));
         assertFalse(m.subject().contains("\n"));
     }
@@ -110,7 +110,7 @@ public class EmailMessageAssemblerTest {
         EmailSelfRequest r = req();
         r.setPdfBase64(b64(new byte[16 * 1024 * 1024])); // 16 MB > 15 MB cap
         try {
-            assembler.assemble(r, FROM, TO);
+            assembler.assemble(r, FROM, TO, "alice");
             fail("Should throw EmailRequestException");
         } catch (EmailRequestException e) {
             // expected
@@ -122,7 +122,7 @@ public class EmailMessageAssemblerTest {
         EmailSelfRequest r = req();
         r.setPdfBase64("!!!not-base64!!!");
         try {
-            assembler.assemble(r, FROM, TO);
+            assembler.assemble(r, FROM, TO, "alice");
             fail("Should throw EmailRequestException");
         } catch (EmailRequestException e) {
             // expected
@@ -133,7 +133,7 @@ public class EmailMessageAssemblerTest {
     public void summaryHtml_stripsScriptAndEventHandlers() {
         EmailSelfRequest r = req();
         r.setSummaryHtml("<p>Hi</p><script>alert(1)</script><img src=x onerror=alert(1)>");
-        MailMessage m = assembler.assemble(r, FROM, TO);
+        MailMessage m = assembler.assemble(r, FROM, TO, "alice");
         assertTrue(m.htmlBody().contains("<p>Hi</p>"));
         assertFalse(m.htmlBody().contains("<script"));
         assertFalse(m.htmlBody().contains("onerror"));
@@ -147,20 +147,22 @@ public class EmailMessageAssemblerTest {
     public void summaryHtml_stripsUnsafeLinkProtocol() {
         EmailSelfRequest r = req();
         r.setSummaryHtml("<a href=\"javascript:alert(1)\">x</a>");
-        MailMessage m = assembler.assemble(r, FROM, TO);
+        MailMessage m = assembler.assemble(r, FROM, TO, "alice");
         assertFalse(m.htmlBody().contains("javascript:"));
     }
 
     @Test
-    public void summaryHtml_keepsSafeFormattingLinksAndTables() {
+    public void summaryHtml_keepsFormattingAndTables_linksAreText() {
         EmailSelfRequest r = req();
         r.setSummaryHtml("<h3>Report</h3><ul><li>Small $1,500</li></ul>"
                 + "<a href=\"https://x.com\">link</a><table><tr><td>1</td></tr></table>");
-        MailMessage m = assembler.assemble(r, FROM, TO);
+        MailMessage m = assembler.assemble(r, FROM, TO, "alice");
         String body = m.htmlBody();
         assertTrue(body.contains("Report"));
         assertTrue(body.contains("Small $1,500"));
-        assertTrue(body.contains("https://x.com"));
+        assertTrue(body.contains("link"));
+        assertFalse("no link in a mail that any user can send", body.contains("https://x.com"));
+        assertTrue(assembler.assembleContent(r).htmlBody().contains("https://x.com"));
         assertTrue(body.contains("<table"));
         assertTrue(body.contains(">1<"));
     }
@@ -169,20 +171,20 @@ public class EmailMessageAssemblerTest {
     public void nullOrBlankSummary_usesDefault() {
         EmailSelfRequest r1 = req();
         r1.setSummaryHtml(null);
-        MailMessage m1 = assembler.assemble(r1, FROM, TO);
-        assertTrue(m1.htmlBody().startsWith("<p>Your Saiku analysis is attached.</p>"));
+        MailMessage m1 = assembler.assemble(r1, FROM, TO, "alice");
+        assertTrue(m1.htmlBody().contains("<p>Your Saiku analysis is attached.</p>"));
 
         EmailSelfRequest r2 = req();
         r2.setSummaryHtml("   ");
-        MailMessage m2 = assembler.assemble(r2, FROM, TO);
-        assertTrue(m2.htmlBody().startsWith("<p>Your Saiku analysis is attached.</p>"));
+        MailMessage m2 = assembler.assemble(r2, FROM, TO, "alice");
+        assertTrue(m2.htmlBody().contains("<p>Your Saiku analysis is attached.</p>"));
     }
 
     @Test
     public void chartImg_stillAppendedAfterSanitizedSummary() {
         EmailSelfRequest r = req();
         r.setSummaryHtml("<p>Hi</p><script>alert(1)</script>");
-        MailMessage m = assembler.assemble(r, FROM, TO);
+        MailMessage m = assembler.assemble(r, FROM, TO, "alice");
         assertTrue(m.htmlBody().endsWith("<br><img src=\"cid:chart\" alt=\"chart\">"));
     }
 }

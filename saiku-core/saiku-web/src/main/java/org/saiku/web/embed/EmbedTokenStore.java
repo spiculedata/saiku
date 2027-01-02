@@ -6,11 +6,10 @@ package org.saiku.web.embed;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.PosixFilePermission;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -23,15 +22,17 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
+import org.saiku.service.security.SecretFileStore;
 import org.saiku.service.util.KeyedLocks;
 import org.saiku.service.util.security.Usernames;
 import org.saiku.web.share.ContentBinding;
+import org.saiku.web.share.TokenIds;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
  * File-backed store for embed tokens (the {@code <saiku-embed>} Web Component
- * flow), persisted as {@code ${saiku.home}/embed-tokens/<token>.json}.
+ * flow), persisted as {@code ${saiku.home}/embed-tokens/<SHA-256 of the token>.json}.
  *
  * <p>Security posture mirrors {@code ShareTokenStore} (saiku#941):
  * <ul>
@@ -64,7 +65,7 @@ public class EmbedTokenStore {
     private final Path dir;
 
     /** In-memory fallback for test/no-home runs. */
-    private final Map<String, EmbedToken> memory = new ConcurrentHashMap<>();
+    private final Map<String, byte[]> memory = new ConcurrentHashMap<>();
 
     /** One lock per token. A change reads the whole record and writes it back, so changes must not overlap. */
     private final KeyedLocks locks = new KeyedLocks();
@@ -86,6 +87,9 @@ public class EmbedTokenStore {
             }
         }
         this.dir = d;
+        if (d != null) {
+            TokenIds.convert(d);
+        }
     }
 
     /**
@@ -317,8 +321,11 @@ public class EmbedTokenStore {
 
     /** Apply {@code edit} to the current record and store it. False if the id is unknown. */
     private boolean change(String id, Consumer<EmbedToken> edit) {
-        synchronized (locks.forKey(id)) {
-            EmbedToken t = load(id);
+        if (!isValidId(id)) {
+            return false;
+        }
+        synchronized (locks.forKey(TokenIds.of(id))) {
+            EmbedToken t = find(id);
             if (t == null) {
                 return false;
             }
@@ -359,22 +366,37 @@ public class EmbedTokenStore {
         }
     }
 
-    /** Load a token by id, or null if the id is malformed / not found / unreadable. */
-    public EmbedToken load(String id) {
-        if (!isValidId(id)) {
+    /** The record of a token that somebody presents, or null if it is malformed, unknown or unreadable. */
+    public EmbedToken load(String token) {
+        if (TokenIds.isId(token)) {
+            return null; // an id is not a token
+        }
+        EmbedToken found = find(token);
+        if (found != null) {
+            found.token = token;
+        }
+        return found;
+    }
+
+    /** The record of a token, or of an id from {@link #listAll}; for managing tokens, not for access. */
+    public EmbedToken find(String tokenOrId) {
+        if (!isValidId(tokenOrId)) {
             return null;
         }
-        if (dir == null) {
-            return memory.get(id);
-        }
-        Path f = safeResolve(id);
-        if (f == null || !Files.exists(f)) {
-            return null;
-        }
+        String id = TokenIds.of(tokenOrId);
         try {
-            return MAPPER.readValue(f.toFile(), EmbedToken.class);
+            byte[] stored = null;
+            if (dir == null) {
+                stored = memory.get(id);
+            } else {
+                Path f = safeResolve(id);
+                if (f != null && Files.exists(f)) {
+                    stored = Files.readAllBytes(f);
+                }
+            }
+            return stored == null ? null : MAPPER.readValue(stored, EmbedToken.class);
         } catch (IOException e) {
-            log.warn("Unreadable embed-token file {}", f, e);
+            log.warn("Unreadable embed-token record {}", id, e);
             return null;
         }
     }
@@ -391,11 +413,11 @@ public class EmbedTokenStore {
         return out;
     }
 
-    /** Every token in the store (admin view). */
+    /** Every token in the store (admin view). Their {@code token} is the id, for {@link #revoke}. */
     public List<EmbedToken> listAll() {
         List<EmbedToken> out = new ArrayList<>();
         if (dir == null) {
-            out.addAll(memory.values());
+            memory.keySet().forEach(id -> out.add(find(id)));
             return out;
         }
         try (var stream = Files.list(dir)) {
@@ -420,27 +442,20 @@ public class EmbedTokenStore {
     /* --------------------------- internals --------------------------- */
 
     private void persist(EmbedToken t) {
-        if (dir == null) {
-            memory.put(t.token, t);
-            return;
-        }
-        Path target = safeResolve(t.token);
-        if (target == null) {
-            throw new IllegalStateException("Refusing to persist token with unsafe id");
-        }
+        String id = TokenIds.of(t.token);
         try {
-            Path tmp = dir.resolve(t.token + ".json.tmp");
-            MAPPER.writeValue(tmp.toFile(), t);
-            restrictPermissions(tmp);
-            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (IOException e) {
-            // Fall back to a non-atomic move if the FS doesn't support ATOMIC_MOVE.
-            try {
-                Path tmp = dir.resolve(t.token + ".json.tmp");
-                Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
-            } catch (IOException e2) {
-                throw new RuntimeException("Failed to persist embed token", e2);
+            byte[] stored = TokenIds.stored(t, id);
+            if (dir == null) {
+                memory.put(id, stored);
+                return;
             }
+            Path target = safeResolve(id);
+            if (target == null) {
+                throw new IllegalStateException("Refusing to persist token with unsafe id");
+            }
+            SecretFileStore.writeOwnerOnly(target, stored);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to persist embed token", e);
         }
     }
 
@@ -462,14 +477,5 @@ public class EmbedTokenStore {
         byte[] buf = new byte[32];
         new SecureRandom().nextBytes(buf);
         return Base64.getUrlEncoder().withoutPadding().encodeToString(buf);
-    }
-
-    private static void restrictPermissions(Path file) {
-        try {
-            Files.setPosixFilePermissions(
-                    file, Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE));
-        } catch (UnsupportedOperationException | IOException ignored) {
-            // Non-POSIX (Windows) — best effort; the file sits under saiku-home.
-        }
     }
 }

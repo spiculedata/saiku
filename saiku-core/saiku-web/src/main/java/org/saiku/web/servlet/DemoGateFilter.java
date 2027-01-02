@@ -27,7 +27,7 @@ import org.springframework.web.context.support.WebApplicationContextUtils;
 /**
  * Demo email gate (saiku#1029). Registered in {@code web.xml} <em>before</em>
  * the Spring Security {@code DelegatingFilterProxy} and mapped to
- * {@code /rest/*}, so it runs first and stays independent of Spring Security.
+ * {@code /rest/*} and {@code /xmla/*}, so it runs first and stays independent of Spring Security.
  *
  * <p>When the gate is enabled (demo mode + WorkOS configured), any
  * {@code /rest/**} request (except SCIM, which has its own bearer) that isn't on the allowlist must carry a valid
@@ -45,6 +45,17 @@ public class DemoGateFilter implements Filter {
     private static final Logger log = LoggerFactory.getLogger(DemoGateFilter.class);
     private static final String REST_ROOT = "/rest";
     private static final String REST_PREFIX = "/rest/";
+
+    /** The same exact paths that applicationContext-saiku.xml permits, and diagnostics, which needs an admin. */
+    private static final java.util.Set<String> PUBLIC_INFO_PATHS = java.util.Set.of(
+            "/rest/saiku/info",
+            "/rest/saiku/info/",
+            "/rest/saiku/info/capabilities",
+            "/rest/saiku/info/capabilities/",
+            "/rest/saiku/info/diagnostics",
+            "/rest/saiku/info/diagnostics/",
+            "/rest/saiku/info/mcp.dxt",
+            "/rest/saiku/info/mcp.dxt/");
 
     private FilterConfig filterConfig;
     private volatile DemoGate gate; // resolved lazily from the Spring context
@@ -101,13 +112,15 @@ public class DemoGateFilter implements Filter {
      */
     static boolean requiresVerification(String path) {
         if (path == null) return true;
+        // saiku#2794: XMLA takes the same published demo logins.
+        if (path.equals("/xmla") || path.startsWith("/xmla/")) return true;
         if (!path.equals(REST_ROOT) && !path.startsWith(REST_PREFIX)) return false;
         return !isAllowlisted(path) && !isScimPath(path);
     }
 
     /** Paths reachable before the gate is cleared. Package-visible for tests. */
     static boolean isAllowlisted(String path) {
-        if (path.equals("/rest/saiku/info") || path.startsWith("/rest/saiku/info/")) return true;
+        if (PUBLIC_INFO_PATHS.contains(path)) return true;
         if (path.equals("/rest/saiku/demo/gate") || path.startsWith("/rest/saiku/demo/gate/")) return true;
         return false;
     }

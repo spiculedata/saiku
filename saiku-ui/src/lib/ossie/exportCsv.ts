@@ -1,14 +1,16 @@
 import type { OssieQueryResult } from '$lib/api/ossie';
+import { neutralizeCsvFormula } from '$lib/cellset/exportCsv';
 
 /**
  * Escape a single CSV field per RFC 4180: wrap in quotes when the value contains a
- * comma / double-quote / newline; double any embedded quotes. Exported so other CSV
+ * comma / double-quote / newline; double any embedded quotes. Text that a spreadsheet
+ * would run as a formula gets a leading `'` (#2789). Exported so other CSV
  * export paths (e.g. the SQL workbench, saiku#1107) reuse the same escaping instead
  * of re-implementing it.
  */
 export function csvEscape(v: string | undefined | null): string {
 	if (v == null) return '';
-	const s = String(v);
+	const s = neutralizeCsvFormula(String(v));
 	if (/[",\r\n]/.test(s)) {
 		return `"${s.replace(/"/g, '""')}"`;
 	}

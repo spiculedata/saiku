@@ -201,21 +201,24 @@ public class NotebookShareViewResource {
                     t.dashboardPath);
             return ContentBinding.conflict();
         }
-        String raw;
-        try {
-            raw = datasourceService.getFileData(g.dashboardPath, g.ownerUser, g.ownerRoles);
-        } catch (RuntimeException e) {
-            return null; // unreadable → the load path produces the 404.
-        }
+        g.reads.restart();
+        g.reads.bind();
+        String raw = read(g, g.dashboardPath);
         if (raw == null || raw.isEmpty()) {
             return null;
         }
         if (t.contentSha256 == null) {
-            // Legacy unbound record — bind it to the content this read sees.
+            // Made before the binding existed.
+            if (!ContentBinding.unchangedSince(
+                    datasourceService, g.dashboardPath, t.createdAt, g.ownerUser, g.ownerRoles)) {
+                log.warn(
+                        "refusing share read of {} - the link has no content hash and the file has been written"
+                                + " since it was made (saiku#2783)",
+                        t.dashboardPath);
+                return ContentBinding.conflict();
+            }
             shareTokenStore.bindContentSha256(g.token, ContentBinding.sha256Hex(raw));
-            return null;
-        }
-        if (!ContentBinding.matches(t.contentSha256, raw)) {
+        } else if (!ContentBinding.matches(t.contentSha256, raw)) {
             log.warn(
                     "refusing share read of {} — content no longer matches the minted binding (saiku#2536)",
                     t.dashboardPath);
@@ -232,12 +235,7 @@ public class NotebookShareViewResource {
         }
         // Read the notebook file as the owner — the token authorises viewing
         // exactly this one notebook, so the owner's ACL is the right scope.
-        String raw;
-        try {
-            raw = datasourceService.getFileData(g.dashboardPath, g.ownerUser, g.ownerRoles);
-        } catch (RuntimeException e) {
-            return null;
-        }
+        String raw = read(g, g.dashboardPath);
         if (raw == null || raw.isEmpty()) {
             return null;
         }
@@ -247,6 +245,11 @@ public class NotebookShareViewResource {
             log.error("shared notebook {} is unparseable", g.dashboardPath, e);
             return null;
         }
+    }
+
+    /** A file as the owner sees it; the same text for the whole request. */
+    private String read(ShareGuestDetails g, String path) {
+        return g.reads.read(path, p -> datasourceService.getFileData(p, g.ownerUser, g.ownerRoles));
     }
 
     /** The guest details the filter pinned to the request, or null if absent. */

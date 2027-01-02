@@ -133,6 +133,36 @@ by default. Set `saiku.mondrian.allowHttpCatalogs=true` only if you keep schemas
 on a web server; `file:` catalogs stay governed by the schema access guard
 (#1845) and `mondrian://` references by the repository, whatever this setting.
 
+### Mondrian schemas: where they are read from and what they may contain
+
+A `Catalog=` (and the `path` of a `<Translation>`) may be one of these; `jar:`,
+`zip:`, `ftp:` and everything else is refused, when a datasource is saved and when
+Mondrian reads the schema ([#2801](https://github.com/spiculedata/saiku/issues/2801)):
+
+- `mondrian://…`, a schema in the repository;
+- `file:…` inside `<saiku.home>/data`, the repository's data directory or a
+  directory in `saiku.schema.allowedRoots`. Keys, tokens, settings and other
+  `.json`, `.key` and `.properties` files of Saiku are never read as a schema;
+- `res:schemas/…` on the classpath;
+- `http(s)://…` with the property above.
+
+A schema that names a class (`className`, `formatter`, `memberReaderClass`) or has
+a `<Script>` is refused, because it would run code on the server
+([#2800](https://github.com/spiculedata/saiku/issues/2800)). A schema with a
+`DOCTYPE` is refused as well.
+
+| Property | Default | Meaning |
+|---|---|---|
+| `saiku.schema.allowedRoots` | *(empty)* | Extra directories (platform path separator) with schema files. |
+| `saiku.schema.allowedClasses` | *(empty)* | Full names, separated by commas, of the classes that a schema may name. |
+| `saiku.schema.allowScripts` | `false` | `true` permits `<Script>`. |
+
+**Upgrade note:** before you upgrade, move schema files that lie elsewhere in
+`<saiku.home>` or list their directory, and list the classes your schemas use. The
+JDBC schemes `teradata`, `ignite` and `informix-sqli` now need
+`saiku.jdbc.allowedSchemes`, because their URLs can start a program, read a
+configuration file or use JNDI. A class in `JdbcDrivers=` has to be a JDBC driver.
+
 **Upgrade note:** a plain-WAR deployment that runs without `saiku.home` set as a
 JVM system property now rejects every file-engine database URL — the seeded
 FoodMart H2 datasource included. The launcher and the Docker image always set
@@ -305,7 +335,8 @@ one limiter) are counted in three independent budgets inside a 15-minute window,
 attempts with `429`. Every failure is counted exactly once, wherever the credential check happens (saiku#2523).
 Spring Security's generated `/login` form endpoint no longer exists — the main security chain does not register
 form login, so `GET`/`POST /login` is answered by the terminal catch-all (`401`, no session, no authentication) and
-there is no second login path to bypass the limiter or CSRF with:
+there is no second login path to bypass the limiter or CSRF with. A login that a browser sends from another site is
+refused with `403`, so a proxy in front of Saiku should pass on the `Host` header:
 
 | Budget | Limit | Purpose |
 |---|---|---|
@@ -316,12 +347,13 @@ there is no second login path to bypass the limiter or CSRF with:
 The username and per-IP limits default to 20 and 50 and can be changed with system properties, for example
 `JAVA_OPTS="-Dsaiku.auth.maxAttemptsPerUser=30 -Dsaiku.auth.maxAttemptsPerIp=100"`. A value that is not a positive
 integer is ignored with a `WARN` and the default is used. The username budget can, by design, lock a named account
-out from every address for the window, so do not set it far below the number of attempts an attacker could make
+out from every address for the window, except those from which that user has logged in during the last 30 days and
+since the last restart (saiku#2794), so do not set it far below the number of attempts an attacker could make
 in 15 minutes unless you accept that.
 
 A successful login clears only the (IP, username) counter. The username budget is left to expire, so one legitimate
 login (or Basic auth on every request) cannot keep resetting it; the cost is that a named account can be locked out
-from every address for the window. Basic credentials the limiter cannot attribute to a username fall under the stricter
+from every new address for the window. Basic credentials the limiter cannot attribute to a username fall under the stricter
 5-per-address budget.
 
 By default the client IP is the TCP peer and `X-Forwarded-For` is ignored, which is right when Saiku is exposed
@@ -337,13 +369,23 @@ so one nginx is `1`. The client is the `n`-th entry from the **right** of `X-For
 `X-Forwarded-For` header line joined in order (a proxy that adds its own line instead of appending is handled);
 entries to its left are supplied by the caller and are never used. If there are fewer than `n` entries the peer
 address is used. Setting `n` higher than the real number of proxies hands the choice of key to the caller, so set
-it to the exact number. The audit log's `ip` field uses the same resolution. Examples:
+it to the exact number. The audit log's `ip` field and the other limits per address (unsubscribe and consent links,
+AI, embeds) use the same resolution. Examples:
 
 - one proxy that appends the client address (nginx `proxy_add_x_forwarded_for`, most ingresses): `1`
 - a CDN in front of a load balancer in front of Saiku, each appending: `2`
 
 `saiku.auth.trustForwardedFor=true` is a deprecated alias for `saiku.auth.trustedProxyHops=1`. Never set either
 when clients can reach Saiku without going through the proxy.
+
+---
+
+## How long a session lives
+
+A session ends after seven days without use, and 30 days after it began however much it is used. Change the second
+limit with `-Dsaiku.session.maxLifetimeDays=<days>`. The launcher keeps sessions over a restart, but removes all of
+them when a row in `users.properties`, `SAIKU_ADMIN_PASSWORD` or the demo mode has changed (saiku#2782), so after a
+password change everyone logs in again. In another servlet container, clear its session store yourself.
 
 ---
 

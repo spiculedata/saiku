@@ -4,6 +4,7 @@
  */
 package org.saiku.service.olap.ai;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -22,7 +23,25 @@ public class AiSavedQueryRequest {
     private List<AiFilterSelection> filters = new ArrayList<>();
     private List<AiFilterSelection> forcedFilters = new ArrayList<>();
 
+    /** See {@link #getCheckedContent()}. */
+    private String checkedContent;
+
     public AiSavedQueryRequest() {}
+
+    /**
+     * The text of the saved query, if the caller has already read and checked it (saiku#2783): the
+     * share and embed views, which must run exactly what they compared with the link's hash. Never
+     * read from or written to JSON.
+     */
+    @JsonIgnore
+    public String getCheckedContent() {
+        return checkedContent;
+    }
+
+    @JsonIgnore
+    public void setCheckedContent(String checkedContent) {
+        this.checkedContent = checkedContent;
+    }
 
     public String getPath() {
         return path;

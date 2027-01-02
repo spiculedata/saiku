@@ -8,12 +8,15 @@ package org.saiku.service.sqlworkbench;
 
 import java.util.EnumSet;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.apache.calcite.avatica.util.Quoting;
 import org.apache.calcite.sql.SqlCall;
+import org.apache.calcite.sql.SqlFunction;
+import org.apache.calcite.sql.SqlIdentifier;
 import org.apache.calcite.sql.SqlKind;
 import org.apache.calcite.sql.SqlNode;
 import org.apache.calcite.sql.SqlNodeList;
@@ -42,7 +45,8 @@ import org.apache.calcite.sql.parser.SqlParser;
  *       statement it explains — and the plan output was never worth the risk);
  *   <li>every node in the tree is checked for DML/DDL ({@code INSERT}/{@code UPDATE}/{@code
  *       DELETE}/{@code MERGE}) and for known side-effecting functions (host-file read/write, H2
- *       {@code CSV*}, DuckDB {@code read_*} / {@code query()}, MySQL {@code LOAD_FILE});
+ *       {@code CSV*}, DuckDB {@code read_*} / {@code query()}, MySQL {@code LOAD_FILE}), and a
+ *       function in {@code FROM} must be one of a few that only make rows (saiku#2780);
  *   <li>statements the parser cannot read at all are <b>rejected</b> (fail closed), except the
  *       mainstream read-only introspection forms the parser has no grammar for — {@code SHOW …},
  *       {@code DESC <table>} — which keep a single-statement lexical check only. Those are
@@ -169,25 +173,143 @@ public final class ReadOnlySqlGuard {
             SqlKind.ALTER_VIEW);
 
     /**
-     * Backend built-ins that read or write host files, reach the network or execute SQL handed to
-     * them as a string — all reachable from an innocent-looking {@code SELECT} on the engines Saiku
-     * ships (H2, DuckDB) or the warehouses it connects to (MySQL/MariaDB). Matched case-insensitively
-     * against the call's operator name, so quoted spellings ({@code "read_text"(…)}) are covered too.
+     * Backend built-ins that read or write host files, reach the network, change the session or the
+     * server, or execute SQL handed to them as a string — all reachable from an innocent-looking {@code
+     * SELECT}. Compared with every part of the name ({@code UTL_HTTP.REQUEST}), ignoring case and quotes.
      */
     private static final Set<String> FORBIDDEN_FUNCTIONS = Set.of(
-            "FILE_WRITE",
-            "FILE_READ",
-            "CSVREAD",
-            "CSVWRITE",
-            "LOAD_FILE",
-            "READ_TEXT",
-            "READ_CSV",
-            "READ_JSON",
-            "READ_XLSX",
-            "READ_BLOB",
+            // H2
             "LINK_SCHEMA",
+            "ABORT_SESSION",
+            "CANCEL_SESSION",
+            // DuckDB
             "QUERY",
-            "QUERY_TABLE");
+            "QUERY_TABLE",
+            "GETENV",
+            "GLOB",
+            "SNIFF_CSV",
+            "CHECKPOINT",
+            "FORCE_CHECKPOINT",
+            "WHICH_SECRET",
+            // MySQL and MariaDB
+            "LOAD_FILE",
+            "SYS_EXEC",
+            "SYS_EVAL",
+            "SLEEP",
+            "BENCHMARK",
+            "GET_LOCK",
+            "RELEASE_LOCK",
+            "RELEASE_ALL_LOCKS",
+            // PostgreSQL (and every PG_ function that is not in HARMLESS_PG_FUNCTIONS)
+            "SET_CONFIG",
+            "SETVAL",
+            "NEXTVAL",
+            "QUERY_TO_XML",
+            "QUERY_TO_XMLSCHEMA",
+            "QUERY_TO_XML_AND_XMLSCHEMA",
+            "CURSOR_TO_XML",
+            "TS_STAT",
+            // SQL Server
+            "OPENROWSET",
+            "OPENQUERY",
+            "OPENDATASOURCE",
+            "OPENXML",
+            "FN_GET_AUDIT_FILE",
+            "FN_XE_FILE_TARGET_READ_FILE",
+            "FN_TRACE_GETTABLE",
+            // ClickHouse
+            "URL",
+            "FILE",
+            "REMOTE",
+            "REMOTESECURE",
+            "CLUSTER",
+            "CLUSTERALLREPLICAS",
+            "EXECUTABLE",
+            "JDBC",
+            "ODBC",
+            "MYSQL",
+            "POSTGRESQL",
+            "MONGODB",
+            "REDIS",
+            "SQLITE",
+            "GCS",
+            "HUDI",
+            // Oracle
+            "HTTPURITYPE",
+            "FTPURITYPE",
+            "DBURITYPE",
+            "BFILENAME",
+            // BigQuery, Databricks and Spark
+            "EXTERNAL_QUERY",
+            "REFLECT",
+            "JAVA_METHOD",
+            "HTTP_REQUEST",
+            "REMOTE_QUERY");
+
+    /** Families of such functions. */
+    private static final List<String> FORBIDDEN_PREFIXES = List.of(
+            "FILE_", // H2
+            "CSV",
+            "READ_", // DuckDB, Databricks
+            "PARQUET_",
+            "ICEBERG",
+            "DELTA_",
+            "DELTALAKE",
+            "POSTGRES_",
+            "MYSQL_",
+            "SQLITE_",
+            "PG_", // PostgreSQL
+            "LO_",
+            "DBLINK",
+            "S3", // ClickHouse
+            "HDFS",
+            "AZUREBLOBSTORAGE",
+            "XP_", // SQL Server
+            "UTL_", // Oracle
+            "DBMS_",
+            "SYSTEM$"); // Snowflake
+
+    private static final Set<String> HARMLESS_PG_FUNCTIONS = Set.of(
+            "PG_TYPEOF",
+            "PG_SIZE_PRETTY",
+            "PG_SIZE_BYTES",
+            "PG_COLUMN_SIZE",
+            "PG_RELATION_SIZE",
+            "PG_TABLE_SIZE",
+            "PG_INDEXES_SIZE",
+            "PG_TOTAL_RELATION_SIZE",
+            "PG_DATABASE_SIZE",
+            "PG_ENCODING_TO_CHAR",
+            "PG_GET_CONSTRAINTDEF",
+            "PG_GET_EXPR",
+            "PG_GET_INDEXDEF",
+            "PG_GET_USERBYID",
+            "PG_GET_VIEWDEF",
+            "PG_TABLE_IS_VISIBLE");
+
+    /** The only functions that may stand in {@code FROM}: they make rows out of their arguments. */
+    private static final Set<String> TABLE_FUNCTIONS = Set.of(
+            "UNNEST",
+            "GENERATE_SERIES",
+            "GENERATE_SUBSCRIPTS",
+            "GENERATE_DATE_ARRAY",
+            "SEQUENCE",
+            "RANGE",
+            "SYSTEM_RANGE",
+            "NUMBERS",
+            "FLATTEN",
+            "EXPLODE",
+            "STRING_SPLIT",
+            "SPLIT_TO_TABLE",
+            "REGEXP_SPLIT_TO_TABLE",
+            "JSON_TABLE",
+            "JSON_EACH",
+            "JSONB_EACH",
+            "JSON_ARRAY_ELEMENTS",
+            "JSONB_ARRAY_ELEMENTS",
+            "TUMBLE",
+            "HOP",
+            "SESSION");
 
     /** Second parse pass: MySQL backtick quoting, which the default (double-quote) grammar rejects. */
     private static final SqlParser.Config BACKTICK_CONFIG =
@@ -291,6 +413,12 @@ public final class ReadOnlySqlGuard {
         // fails closed. Writes retain the policy verdict; other parse failures use the standard
         // grammar's position and reason in a syntax error (saiku#2598).
         if (LEXICAL_ALLOWLIST.contains(firstWord(statement).toUpperCase(Locale.ROOT))) {
+            // saiku#2780: DESC ANALYZE SELECT … runs the query on MySQL, and DESCRIBE TABLE url(…)
+            // opens the address on ClickHouse. Plain introspection calls nothing and selects nothing.
+            if (RUNS_SOMETHING.matcher(maskQuotedText(statement)).find()) {
+                throw new IllegalArgumentException(
+                        "SHOW and DESCRIBE are allowed only for the name of a table or a setting");
+            }
             return statement;
         }
         // Calcite's core grammar cannot read many DDL and dialect DML forms. They are still
@@ -303,6 +431,9 @@ public final class ReadOnlySqlGuard {
         }
         throw new SqlSyntaxException(syntaxMessage(parsed.error()));
     }
+
+    private static final Pattern RUNS_SOMETHING = Pattern.compile(
+            "\\(|\\b(?:SELECT|WITH|FROM\\s+FILE|ANALYZE|INSERT|UPDATE|DELETE)\\b", Pattern.CASE_INSENSITIVE);
 
     /** Outcome of the two-pass parse: a node when some grammar accepted the statement, otherwise
      *  the STANDARD grammar's exception — its position is the one the message reports (saiku#2598). */
@@ -683,11 +814,13 @@ public final class ReadOnlySqlGuard {
                 throw new IllegalArgumentException(
                         "Only read-only queries are allowed here; the statement modifies data");
             }
-            String operator = call.getOperator().getName();
-            if (operator != null && FORBIDDEN_FUNCTIONS.contains(operator.toUpperCase(Locale.ROOT))) {
+            if (isForbiddenFunction(call)) {
                 throw new IllegalArgumentException(
                         "Only read-only queries are allowed here; the statement uses a function that "
                                 + "reads or writes outside the database");
+            }
+            if (call.getKind() == SqlKind.COLLECTION_TABLE) {
+                checkTableFunction(call.operand(0));
             }
             for (SqlNode operand : call.getOperandList()) {
                 checkTree(operand);
@@ -695,6 +828,33 @@ public final class ReadOnlySqlGuard {
         }
         // SqlIdentifier, SqlLiteral, SqlDataTypeSpec, SqlDynamicParam: leaves — nothing inside them
         // can execute.
+    }
+
+    private static boolean isForbiddenFunction(SqlCall call) {
+        if (!(call.getOperator() instanceof SqlFunction function)) {
+            return false;
+        }
+        SqlIdentifier name = function.getNameAsId();
+        return name.names.stream()
+                .map(part -> part.toUpperCase(Locale.ROOT))
+                .anyMatch(part -> FORBIDDEN_FUNCTIONS.contains(part)
+                        || (!HARMLESS_PG_FUNCTIONS.contains(part)
+                                && FORBIDDEN_PREFIXES.stream().anyMatch(part::startsWith)));
+    }
+
+    /** saiku#2780: every engine has table functions of its own that read files or other servers. */
+    private static void checkTableFunction(SqlNode node) {
+        SqlNode source = node;
+        while (source instanceof SqlCall call && call.getKind() == SqlKind.AS) {
+            source = call.operand(0);
+        }
+        if (source instanceof SqlCall call && call.getOperator() instanceof SqlFunction function) {
+            String name = function.getName().toUpperCase(Locale.ROOT);
+            if (!TABLE_FUNCTIONS.contains(name)) {
+                throw new IllegalArgumentException("The function " + elide(name, MAX_ECHOED_TOKEN_LENGTH)
+                        + " is not allowed in FROM in the SQL workbench");
+            }
+        }
     }
 
     private static String firstWord(String sql) {

@@ -95,4 +95,16 @@ public class DatabaseUpdateForEncryptionTest {
                 encoder.matches("pw_victim", passwordOf("victim")));
         assertTrue("the payload row got its own hash", encoder.matches("pw_attacker", passwordOf("x' OR '1'='1")));
     }
+
+    /** saiku#2802: admin/admin and smith/smith were in this table of every installation. */
+    @Test
+    public void defaultPasswordsAreReplacedAndOthersKept() throws Exception {
+        insert("admin", encoder.encode("admin"));
+        insert("smith", encoder.encode("changed"));
+        insert("jones", encoder.encode("jones"));
+        Database.replaceDefaultPasswords(c, encoder);
+        assertFalse(encoder.matches("admin", passwordOf("admin")));
+        assertTrue(encoder.matches("changed", passwordOf("smith")));
+        assertTrue(encoder.matches("jones", passwordOf("jones")));
+    }
 }

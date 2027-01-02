@@ -452,6 +452,7 @@ public class OlapAiCubeMetadataService implements AiCubeMetadataService {
                 schema.measures.put(AiSchema.key(n), measure);
             }
         } catch (RuntimeException e) {
+            schema.incomplete = true;
             log.warn("getMeasures failed for {}", cube.getUniqueName(), e);
         }
 
@@ -465,6 +466,7 @@ public class OlapAiCubeMetadataService implements AiCubeMetadataService {
         try {
             dims = discoverService.getAllDimensions(cube);
         } catch (RuntimeException e) {
+            schema.incomplete = true;
             log.warn("getAllDimensions failed for {}", cube.getUniqueName(), e);
             dims = null;
         }
@@ -473,9 +475,10 @@ public class OlapAiCubeMetadataService implements AiCubeMetadataService {
                 // Skip the Measures dimension — already covered by measures map.
                 if ("Measures".equalsIgnoreCase(dim.getName())) continue;
                 try {
-                    AiSchema.Dimension d = buildDimension(cube, dim);
+                    AiSchema.Dimension d = buildDimension(schema, cube, dim);
                     schema.dimensions.put(AiSchema.key(dim.getName()), d);
                 } catch (RuntimeException e) {
+                    schema.incomplete = true;
                     log.warn("Skipping dimension {} of {} — discover failed", dim.getName(), cube.getUniqueName(), e);
                 }
             }
@@ -502,6 +505,7 @@ public class OlapAiCubeMetadataService implements AiCubeMetadataService {
         // probeUnqueryable field doc.
         if (probeUnqueryable) {
             pruneUnqueryable(cube, schema);
+            schema.incomplete = true;
         }
 
         return schema;
@@ -514,7 +518,7 @@ public class OlapAiCubeMetadataService implements AiCubeMetadataService {
      * hierarchy skips just that hierarchy, and the caller wraps a broken
      * dimension. See saiku#877.
      */
-    private AiSchema.Dimension buildDimension(SaikuCube cube, SaikuDimension dim) {
+    private AiSchema.Dimension buildDimension(AiSchema schema, SaikuCube cube, SaikuDimension dim) {
         AiSchema.Dimension d = new AiSchema.Dimension(dim.getName(), dim.getUniqueName());
         if (dim.getDescription() != null && !dim.getDescription().isEmpty()) {
             d.description = dim.getDescription();
@@ -535,6 +539,7 @@ public class OlapAiCubeMetadataService implements AiCubeMetadataService {
                 hiers = discoverService.getAllDimensionHierarchies(cube, dim.getName());
             }
         } catch (RuntimeException e) {
+            schema.incomplete = true;
             log.warn(
                     "Hierarchy fetch failed for {}.{} — keeping dim with empty hierarchies",
                     cube.getUniqueName(),
@@ -545,9 +550,10 @@ public class OlapAiCubeMetadataService implements AiCubeMetadataService {
         if (hiers != null) {
             for (SaikuHierarchy h : hiers) {
                 try {
-                    AiSchema.Hierarchy hh = buildHierarchy(cube, dim, h);
+                    AiSchema.Hierarchy hh = buildHierarchy(schema, cube, dim, h);
                     d.hierarchies.put(AiSchema.key(h.getName()), hh);
                 } catch (RuntimeException e) {
+                    schema.incomplete = true;
                     log.warn(
                             "Skipping hierarchy {}.{}.{} — discover failed",
                             cube.getUniqueName(),
@@ -560,7 +566,7 @@ public class OlapAiCubeMetadataService implements AiCubeMetadataService {
         return d;
     }
 
-    private AiSchema.Hierarchy buildHierarchy(SaikuCube cube, SaikuDimension dim, SaikuHierarchy h) {
+    private AiSchema.Hierarchy buildHierarchy(AiSchema schema, SaikuCube cube, SaikuDimension dim, SaikuHierarchy h) {
         AiSchema.Hierarchy hh = new AiSchema.Hierarchy(h.getName(), h.getUniqueName());
         if (h.getDescription() != null && !h.getDescription().isEmpty()) {
             hh.description = h.getDescription();
@@ -572,6 +578,7 @@ public class OlapAiCubeMetadataService implements AiCubeMetadataService {
                 levels = discoverService.getAllHierarchyLevels(cube, dim.getName(), h.getName());
             }
         } catch (RuntimeException e) {
+            schema.incomplete = true;
             log.warn(
                     "Level fetch failed for {}.{}.{} — keeping hierarchy with empty levels",
                     cube.getUniqueName(),
@@ -586,6 +593,7 @@ public class OlapAiCubeMetadataService implements AiCubeMetadataService {
                     AiSchema.Level l = buildLevel(cube, h, lvl);
                     hh.levels.put(AiSchema.key(lvl.getName()), l);
                 } catch (RuntimeException e) {
+                    schema.incomplete = true;
                     log.warn(
                             "Skipping level {}.{}.{}.{} — discover failed",
                             cube.getUniqueName(),
@@ -615,7 +623,9 @@ public class OlapAiCubeMetadataService implements AiCubeMetadataService {
             // saiku#902: pii flag is `true` only when explicitly set.
             l.pii = lann.pii;
         } catch (RuntimeException e) {
-            log.debug("level annotations unreadable for {}/{}: {}", h.getName(), lvl.getName(), e.getMessage());
+            // The PII mark may be among them.
+            l.pii = true;
+            log.warn("Annotations unreadable for {}/{}; treating the level as PII", h.getName(), lvl.getName(), e);
         }
         // saiku#1918 (17a): don't even fetch sample members for a PII level. The in-memory schema
         // used to keep them because the converter needed captions for name resolution — but the
@@ -838,10 +848,15 @@ public class OlapAiCubeMetadataService implements AiCubeMetadataService {
         try {
             List<SaikuCube> all = discoverService.getAllCubes();
             List<String> available = new ArrayList<>();
+            SaikuCube decorated = null;
             for (SaikuCube c : all) {
                 available.add(c.getName());
-                if (matchesRef(c, ref)) return c;
+                if (!matchesRef(c, ref)) continue;
+                // The exact connection wins: "hr_sales" must not give the cube, and the PII marks, of "sales".
+                if (ref.getConnectionName() == null || equalsCi(c.getConnection(), ref.getConnectionName())) return c;
+                if (decorated == null) decorated = c;
             }
+            if (decorated != null) return decorated;
             throw new AiValidationException("cube", "Unknown cube '" + ref + "'", available);
         } catch (AiValidationException e) {
             throw e;

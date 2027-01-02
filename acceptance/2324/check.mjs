@@ -40,11 +40,16 @@ const between = (src, from, to) => {
   return src.slice(start, end < 0 ? undefined : end);
 };
 
-const searchValues = between(resource, 'public Response searchValues', 'private List<String> runValuesSearch');
-const askMethod = between(resource, 'OssieModelDto semantic = ossieDiscoverService.getModel(connection);', 'askService.ask(');
+const searchValues = between(resource, 'public Response searchValues', 'static List<String> runValuesSearch(');
+const askMethod = between(resource, 'public Response ask(', 'askService.ask(');
+// Every endpoint reads the model through visibleModel(), which applies the caller's roles (saiku#2778).
+const visibleModel = between(resource, 'private OssieModelDto visibleModel(', '\n    }');
+const visibleModelFilters =
+  /OssieRoleContext\.filterHidden\(/.test(visibleModel) && /SessionRoles\.currentRoles\(\)/.test(visibleModel);
+
 
 // ---- C1 ------------------------------------------------------------------
-claim('C1', 'searchValues filters the model by the caller roles', /OssieRoleContext\.filterHidden\(/.test(searchValues));
+claim('C1', 'searchValues filters the model by the caller roles', visibleModelFilters && /visibleModel\(/.test(searchValues) && !/getModel\(/.test(searchValues));
 
 // ---- C2 ------------------------------------------------------------------
 claim(
@@ -69,7 +74,7 @@ claim(
 claim('C3', 'the sample cache key carries the row predicate', /cacheKey[^;]*rowPredicate|rowPredicate[^;]*cacheKey/.test(projector));
 
 // ---- C4 ------------------------------------------------------------------
-claim('C4', 'ask filters the semantic model by caller roles', /OssieRoleContext\.filterHidden\(/.test(askMethod));
+claim('C4', 'ask filters the semantic model by caller roles', visibleModelFilters && /visibleModel\(/.test(askMethod) && !/getModel\(/.test(askMethod));
 claim('C4', 'ask projects with the caller roles', /SessionRoles\.currentRoles\(\)/.test(askMethod) && /projector\.project\([^;]*callerRoles/.test(askMethod));
 
 // ---- C5 ------------------------------------------------------------------

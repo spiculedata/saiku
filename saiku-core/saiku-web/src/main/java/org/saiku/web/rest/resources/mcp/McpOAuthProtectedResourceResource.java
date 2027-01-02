@@ -33,10 +33,6 @@ public class McpOAuthProtectedResourceResource {
 
     private static final Logger log = LoggerFactory.getLogger(McpOAuthProtectedResourceResource.class);
 
-    /** The single scope every MCP tool requires today (issue #879, "out of scope: per-tool
-     *  scopes"). */
-    static final String MCP_QUERY_SCOPE = "mcp:query";
-
     private OAuthResourceServerProperties properties;
 
     public void setProperties(OAuthResourceServerProperties properties) {
@@ -59,7 +55,9 @@ public class McpOAuthProtectedResourceResource {
         body.put("resource", resource);
         body.put("authorization_servers", List.of(properties.getIssuerUri()));
         body.put("bearer_methods_supported", List.of("header"));
-        body.put("scopes_supported", List.of(MCP_QUERY_SCOPE));
+        if (properties.getRequiredScope() != null) {
+            body.put("scopes_supported", List.of(properties.getRequiredScope()));
+        }
         return Response.ok(body).build();
     }
 

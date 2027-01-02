@@ -222,7 +222,9 @@ public final class SnapshotReference {
                     throw new SnapshotReferenceException("snapshot panel filter dimension is invalid");
                 }
                 // The token encoding separates a filter dimension from its member list with '=' and
-                // separates members with '|'. A dimension or member containing one of those could
+                // separates members with '|' and dimensions with ';'. A '=' in a member is harmless: only the first one
+                // separates. A dimension or member containing one of those
+                // could
                 // not round-trip, so signing such a reference would silently change the saved
                 // filter state at render time — the snapshot would then show something other than
                 // what was signed. Reject it instead.
@@ -238,7 +240,7 @@ public final class SnapshotReference {
                     if (m == null || m.isBlank() || m.length() > 512) {
                         throw new SnapshotReferenceException("snapshot panel filter member is invalid");
                     }
-                    if (m.indexOf('|') >= 0) {
+                    if (m.indexOf('|') >= 0 || m.indexOf(';') >= 0) {
                         throw new SnapshotReferenceException(
                                 "snapshot panel filter member contains a reserved character");
                     }

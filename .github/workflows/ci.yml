@@ -109,7 +109,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "22"
-          cache: maven
+          # saiku#2806: runs that decide what is merged, signed or promoted restore no Maven cache. A
+          # build of pull request code on the default branch's ref could have written it.
+          cache: ${{ github.event_name == 'pull_request' && 'maven' || '' }}
       # The Spicule deps live across five GH Packages registries (mondrian-saiku,
       # olap4j, olap4j-xmlaserver, saiku-query, ossie); the auto-issued
       # GITHUB_TOKEN can't read packages across orgs, so GH_PACKAGES_TOKEN (a
@@ -125,7 +127,16 @@ jobs:
         env:
           GH_PACKAGES_USER: ${{ github.actor }}
           GH_PACKAGES_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
-        run: ./scripts/stage-packages-artifacts.sh
+          # saiku#2805: the scripts that see the token come from the base branch, never from the
+          # pull request. They only read the checkout's poms, as XML.
+          SCRIPTS_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          git fetch -q --depth 1 origin "$SCRIPTS_REF"
+          mkdir -p "$RUNNER_TEMP/staging"
+          git archive "$SCRIPTS_REF" scripts/stage-packages-artifacts.sh .github/scripts/stage_packages_artifacts.py \
+            | tar -x -C "$RUNNER_TEMP/staging"
+          bash "$RUNNER_TEMP/staging/scripts/stage-packages-artifacts.sh" "$GITHUB_WORKSPACE"
       - name: Check licence headers
         # Presence-check only: the tree carries Spicule, OSBI, Stoellberger and
         # Pentaho EPL headers that must not be homogenised, which is why Spotless's
@@ -506,7 +517,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "22"
-          cache: maven
+          # saiku#2806: runs that decide what is merged, signed or promoted restore no Maven cache. A
+          # build of pull request code on the default branch's ref could have written it.
+          cache: ${{ github.event_name == 'pull_request' && 'maven' || '' }}
       # Credentialed staging only (saiku#2492, design on #2459): the script
       # parses coordinates from the poms and runs dependency:get from a
       # neutral temp directory — no Maven/npm lifecycle code runs over PR
@@ -517,7 +530,16 @@ jobs:
         env:
           GH_PACKAGES_USER: ${{ github.actor }}
           GH_PACKAGES_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
-        run: ./scripts/stage-packages-artifacts.sh
+          # saiku#2805: the scripts that see the token come from the base branch, never from the
+          # pull request. They only read the checkout's poms, as XML.
+          SCRIPTS_REF: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          git fetch -q --depth 1 origin "$SCRIPTS_REF"
+          mkdir -p "$RUNNER_TEMP/staging"
+          git archive "$SCRIPTS_REF" scripts/stage-packages-artifacts.sh .github/scripts/stage_packages_artifacts.py \
+            | tar -x -C "$RUNNER_TEMP/staging"
+          bash "$RUNNER_TEMP/staging/scripts/stage-packages-artifacts.sh" "$GITHUB_WORKSPACE"
       - name: Resolve project version
         id: ver
         run: |
@@ -663,26 +685,22 @@ jobs:
       ready-timeout: 300
       base-path: /rest/saiku/api
       session-path: /rest/saiku/session
-      # BUILD_TOKEN (= GH_PACKAGES_TOKEN) and GITHUB_ACTOR reach this command; same settings.xml as ci.yml's
-      # `build` and `dist` jobs. The fat JAR is copied to a fixed name so that starting, caching and
+      # Same order as the `build` and `dist` jobs (saiku#2805): the base branch's staging script uses
+      # BUILD_TOKEN (= GH_PACKAGES_TOKEN) to fetch the GitHub Packages artifacts, and the build then runs
+      # in a new process without it. The shared workflow's own shell still holds it; see docs/ci-overview.md. The fat JAR is copied to a fixed name so that starting, caching and
       # (if ever turned on) sharing it need no glob.
       build-command: |
-        mkdir -p ~/.m2
-        cat > ~/.m2/settings.xml <<EOF
-        <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
-          <servers>
-            <server><id>github-mondrian-saiku</id><username>${GITHUB_ACTOR}</username><password>${BUILD_TOKEN}</password></server>
-            <server><id>github-olap4j</id><username>${GITHUB_ACTOR}</username><password>${BUILD_TOKEN}</password></server>
-            <server><id>github-olap4j-xmlaserver</id><username>${GITHUB_ACTOR}</username><password>${BUILD_TOKEN}</password></server>
-            <server><id>github-saiku-query</id><username>${GITHUB_ACTOR}</username><password>${BUILD_TOKEN}</password></server>
-            <server><id>github-ossie</id><username>${GITHUB_ACTOR}</username><password>${BUILD_TOKEN}</password></server>
-          </servers>
-        </settings>
-        EOF
-        mvn -B -ntp -pl saiku-launcher -am -Dmaven.test.skip=true package
-        JAR=$(ls saiku-launcher/target/saiku-*.jar | grep -E '/saiku-[0-9][^/]*\.jar$' | grep -Ev -- '-(sources|test-sources|tests)\.jar$' | head -n1)
-        echo "Launcher: $JAR"
-        cp "$JAR" acceptance-launcher.jar
+        staging=$(mktemp -d)
+        git fetch -q --depth 1 origin ${{ github.event.pull_request.base.sha }}
+        git archive ${{ github.event.pull_request.base.sha }} scripts/stage-packages-artifacts.sh .github/scripts/stage_packages_artifacts.py | tar -x -C "$staging"
+        GH_PACKAGES_USER="$GITHUB_ACTOR" GH_PACKAGES_TOKEN="$BUILD_TOKEN" bash "$staging/scripts/stage-packages-artifacts.sh" "$PWD"
+        unset BUILD_TOKEN
+        exec env -u BUILD_TOKEN bash -eo pipefail -c '
+          mvn -B -ntp -pl saiku-launcher -am -Dmaven.test.skip=true package
+          JAR=$(ls saiku-launcher/target/saiku-*.jar | grep -E "/saiku-[0-9][^/]*\.jar$" | grep -Ev -- "-(sources|test-sources|tests)\.jar$" | head -n1)
+          echo "Launcher: $JAR"
+          cp "$JAR" acceptance-launcher.jar
+        '
       # SAIKU_DEMO=true seeds FoodMart, the admin/admin login and the relaxed AI policy, exactly like
       # demo.saiku.bi. The shared start script detaches it (setsid) so it outlives the step, not the job.
       start-command: |
@@ -725,22 +743,17 @@ jobs:
         acceptance-launcher.jar
       # Keep identical to run-specs above (guarded by .github/scripts/acceptance-caller.test.mjs).
       build-command: |
-        mkdir -p ~/.m2
-        cat > ~/.m2/settings.xml <<EOF
-        <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
-          <servers>
-            <server><id>github-mondrian-saiku</id><username>${GITHUB_ACTOR}</username><password>${BUILD_TOKEN}</password></server>
-            <server><id>github-olap4j</id><username>${GITHUB_ACTOR}</username><password>${BUILD_TOKEN}</password></server>
-            <server><id>github-olap4j-xmlaserver</id><username>${GITHUB_ACTOR}</username><password>${BUILD_TOKEN}</password></server>
-            <server><id>github-saiku-query</id><username>${GITHUB_ACTOR}</username><password>${BUILD_TOKEN}</password></server>
-            <server><id>github-ossie</id><username>${GITHUB_ACTOR}</username><password>${BUILD_TOKEN}</password></server>
-          </servers>
-        </settings>
-        EOF
-        mvn -B -ntp -pl saiku-launcher -am -Dmaven.test.skip=true package
-        JAR=$(ls saiku-launcher/target/saiku-*.jar | grep -E '/saiku-[0-9][^/]*\.jar$' | grep -Ev -- '-(sources|test-sources|tests)\.jar$' | head -n1)
-        echo "Launcher: $JAR"
-        cp "$JAR" acceptance-launcher.jar
+        staging=$(mktemp -d)
+        git fetch -q --depth 1 origin ${{ github.event.pull_request.base.sha }}
+        git archive ${{ github.event.pull_request.base.sha }} scripts/stage-packages-artifacts.sh .github/scripts/stage_packages_artifacts.py | tar -x -C "$staging"
+        GH_PACKAGES_USER="$GITHUB_ACTOR" GH_PACKAGES_TOKEN="$BUILD_TOKEN" bash "$staging/scripts/stage-packages-artifacts.sh" "$PWD"
+        unset BUILD_TOKEN
+        exec env -u BUILD_TOKEN bash -eo pipefail -c '
+          mvn -B -ntp -pl saiku-launcher -am -Dmaven.test.skip=true package
+          JAR=$(ls saiku-launcher/target/saiku-*.jar | grep -E "/saiku-[0-9][^/]*\.jar$" | grep -Ev -- "-(sources|test-sources|tests)\.jar$" | head -n1)
+          echo "Launcher: $JAR"
+          cp "$JAR" acceptance-launcher.jar
+        '
       start-command: |
         mkdir -p "$RUNNER_TEMP/saiku-home"
         SAIKU_DEMO=true SAIKU_TELEMETRY=off exec java -XX:+ExitOnOutOfMemoryError -jar acceptance-launcher.jar serve \

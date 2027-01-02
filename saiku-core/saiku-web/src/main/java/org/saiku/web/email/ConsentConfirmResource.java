@@ -21,6 +21,7 @@ import java.util.Base64;
 import java.util.Map;
 import org.saiku.service.mail.trust.RecipientConsentStore;
 import org.saiku.web.security.ratelimit.AiRateLimiter;
+import org.saiku.web.security.ratelimit.ClientIpResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -119,16 +120,16 @@ public class ConsentConfirmResource {
                     .entity(Map.of("status", "rate_limited", "message", "Too many requests. Please retry shortly."))
                     .build();
         }
-        // SEC carry-forward #2: cap attempts against a single target address across ALL source IPs. The
+        boolean confirmed = consentStore != null && consentStore.confirm(address, token);
+        // SEC carry-forward #2: cap failed attempts against a single target address across ALL source
+        // IPs. Only failures count, or anyone could block the real link of an address (saiku#2791). The
         // key is a salted hash of the normalised address (never the address), and a null key (malformed
-        // address) fails open on THIS limiter — the per-IP limiter above and the token check below still
-        // apply, and there's no address to brute. Same generic 429 body (no oracle).
-        if (!addressRateLimiter.tryAcquire(addressKey(address))) {
+        // address) fails open on THIS limiter. Same generic 429 body (no oracle).
+        if (!confirmed && !addressRateLimiter.tryAcquire(addressKey(address))) {
             return Response.status(429)
                     .entity(Map.of("status", "rate_limited", "message", "Too many requests. Please retry shortly."))
                     .build();
         }
-        boolean confirmed = consentStore != null && consentStore.confirm(address, token);
         if (confirmed) {
             // Never log the address — only whether a confirmation landed.
             log.info("Consent confirm accepted");
@@ -189,7 +190,7 @@ public class ConsentConfirmResource {
     /** Client IP for the rate-limit key; {@code "unknown"} when no request is bound (tests). */
     private String clientIp() {
         try {
-            String ip = request == null ? null : request.getRemoteAddr();
+            String ip = request == null ? null : ClientIpResolver.resolve(request);
             return ip == null ? "unknown" : ip;
         } catch (RuntimeException e) {
             return "unknown";

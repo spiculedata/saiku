@@ -54,16 +54,16 @@ public class DataSourceResource {
     @GET
     @Produces({"application/json"})
     @RolesAllowed("ROLE_ADMIN")
-    public Collection<SaikuDatasource> getDatasources() {
+    public Collection<DataSourceMapper> getDatasources() {
         // saiku#1165: ADMIN-only. This returns full connection config (incl.
         // credentials); the role filter below is a no-op (RepositoryDatasourceManager
         // ignores roles), so without this gate any authenticated ROLE_USER could read
         // every datasource's backend password. Regular users get cube metadata via
         // /discover, not here.
         try {
-            return datasourceService
-                    .getDatasources(userService.getCurrentUserRoles())
-                    .values();
+            return datasourceService.getDatasources(userService.getCurrentUserRoles()).values().stream()
+                    .map(DataSourceMapper::new)
+                    .toList();
         } catch (SaikuServiceException e) {
             log.error(this.getClass().getName(), e);
             return new ArrayList<>();
@@ -142,7 +142,7 @@ public class DataSourceResource {
             }
             return Response.ok()
                     .type("application/json")
-                    .entity(saikuDatasource)
+                    .entity(saikuDatasource == null ? null : new DataSourceMapper(saikuDatasource))
                     .build();
         } catch (Exception e) {
             return Response.status(Response.Status.INTERNAL_SERVER_ERROR)

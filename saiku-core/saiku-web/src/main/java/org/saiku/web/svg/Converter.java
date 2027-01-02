@@ -137,7 +137,7 @@ abstract class BatikConverter extends Converter {
     }
 
     /** saiku#1165: cap the in-memory SVG so a giant payload can't OOM the server. */
-    private static final int MAX_SVG_BYTES = 20 * 1024 * 1024;
+    private static final int MAX_SVG_BYTES = SvgSecurity.MAX_CHARS;
 
     /** saiku#2527: the output raster is bounded per side, not only by SVG bytes. */
     private static final float MAX_WIDTH = rasterBound("saiku.export.chart.maxWidth", 2000);
@@ -185,7 +185,7 @@ abstract class BatikConverter extends Converter {
         });
     }
 
-    private static void runBounded(java.util.concurrent.Callable<Void> work) throws TranscoderException {
+    static void runBounded(java.util.concurrent.Callable<Void> work) throws TranscoderException {
         runBounded(work, TRANSCODE_TIMEOUT_MS, TRANSCODE_POOL);
     }
 

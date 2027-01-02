@@ -136,6 +136,8 @@ jobs:
     needs: gate
     if: needs.gate.outputs.sha != ''
     runs-on: ubuntu-latest
+    # Limited to `development` by this environment's branch rule (saiku#2804).
+    environment: demo-image
     timeout-minutes: 10
     # The only place packages:write exists. No checkout, no build tooling, no
     # repository code - just the registry copy.

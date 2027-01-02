@@ -140,4 +140,16 @@ class SmtpMailSenderTest {
             assertFalse(a.toString().contains("victim@evil.com"), "no injected recipient may appear");
         }
     }
+
+    /** saiku#2802: this text goes to the log. */
+    @Test
+    void aFailureDoesNotNameTheRecipient() {
+        SmtpMailSender sender =
+                new SmtpMailSender(new MailConfig("127.0.0.1", 1, null, null, "saiku@example.com", false, false, null));
+        MailException e = assertThrows(
+                MailException.class,
+                () -> sender.send(MailMessage.of(
+                        "private.person@example.com", "saiku@example.com", "s", "<p>b</p>", List.of(), List.of())));
+        assertFalse(e.getMessage().contains("private.person"), e.getMessage());
+    }
 }

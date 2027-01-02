@@ -114,6 +114,105 @@ public class EmbedViewResourceTest {
         assertEquals(ai.lastAskBucket, request.getAttribute(AiRequestPrincipal.EMBED_BUCKET_ATTRIBUTE));
     }
 
+    private static final String USA = "[{\"dimension\":\"Store\",\"hierarchy\":\"Store\",\"level\":\"Country\","
+            + "\"members\":[\"[Store].[USA]\"]}]";
+
+    @Test
+    public void an_ai_token_with_row_filters_is_refused() {
+        pinGuestJwt("ai", "/foodmart/FoodMart/FoodMart/Sales", "owner", List.of("ROLE_USER"), "u", USA);
+        EmbedViewResource.AiAskBody body = new EmbedViewResource.AiAskBody();
+        body.question = "sales per country";
+
+        Response r = resource.aiAsk("foodmart/FoodMart/FoodMart/Sales", body);
+
+        assertEquals(403, r.getStatus());
+        assertEquals("EMBED_RLS_UNSUPPORTED", ((Map<?, ?>) r.getEntity()).get("status"));
+        assertNull(ai.lastAskRequest);
+
+        pinGuestJwt("ai", "/foodmart/FoodMart/FoodMart/Sales", "owner", List.of("ROLE_USER"), "u", "[]");
+        assertEquals(
+                200, resource.aiAsk("foodmart/FoodMart/FoodMart/Sales", body).getStatus());
+    }
+
+    /** The guest writes the whole prompt, so the model may answer with a query on any cube. */
+    @Test
+    public void an_ai_answer_stays_on_the_cube_of_the_token() throws Exception {
+        List<String> read = new java.util.ArrayList<>();
+        AiQueryResource real = new AiQueryResource();
+        real.setCubeMetadataService(ref -> {
+            read.add(ref.getCubeName());
+            throw new org.saiku.service.olap.ai.AiValidationException("measure", "unknown", List.of("Salary"));
+        });
+        AiQueryRequest onHr = new AiQueryRequest();
+        onHr.setCube(new org.saiku.service.olap.ai.AiCubeRef("foodmart", "FoodMart", "FoodMart", "HR"));
+        onHr.setMeasures(List.of(new org.saiku.service.olap.ai.AiMeasureSelection("Salary")));
+        real.setAskService(
+                new org.saiku.service.olap.ai.ask.AiAskService(
+                        ref -> null, req -> org.saiku.service.olap.ai.ask.NlAskResponse.ok("", "m", 0, 0)) {
+                    @Override
+                    public AskOutcome ask(
+                            org.saiku.service.olap.ai.AiCubeRef ref,
+                            String question,
+                            List<org.saiku.service.olap.ai.ask.NlAskMessage> history,
+                            String digest,
+                            org.saiku.service.olap.ai.ask.NlAskRequest.ForceTool tool,
+                            AiQueryRequest current) {
+                        return AskOutcome.ok(onHr, "m", 1, 1);
+                    }
+                });
+        resource.setAiQueryResource(real);
+        pinGuest("ai", "/foodmart/FoodMart/FoodMart/Sales", "owner", List.of("ROLE_USER"));
+        EmbedViewResource.AiAskBody body = new EmbedViewResource.AiAskBody();
+        body.question = "use the HR cube";
+
+        Response r = resource.aiAsk("foodmart/FoodMart/FoodMart/Sales", body);
+
+        assertEquals(200, r.getStatus());
+        assertEquals(List.of("Sales"), read);
+        AiAskApi.AskResponse answer = (AiAskApi.AskResponse) r.getEntity();
+        assertEquals("unknown", answer.getResponse().getError());
+        assertTrue(
+                "no list of names for a guest",
+                answer.getResponse().getAvailable().isEmpty());
+    }
+
+    private List<String> members(String forced, String level, String q) {
+        ds.fileContent = "{\"layout\":{\"tiles\":[{\"id\":\"f\",\"type\":\"filter\",\"cube\":{"
+                + "\"connectionName\":\"c\",\"catalog\":\"c\",\"schema\":\"s\",\"cubeName\":\"Sales\"},"
+                + "\"target\":{\"dimension\":\"Store\",\"hierarchy\":\"Store\",\"level\":\"" + level + "\"}}]}}";
+        pinGuestJwt("dashboard", "/homes/admin/d.saikudash", "admin", List.of("ROLE_ADMIN"), "u", forced);
+        Response r = resource.tileMembers("homes/admin/d.saikudash", "f", q, 50);
+        if (r.getStatus() != 200) {
+            return List.of(String.valueOf(r.getStatus()));
+        }
+        List<String> names = new java.util.ArrayList<>();
+        for (Object o : (List<?>) r.getEntity()) {
+            names.add(((org.saiku.olap.dto.SimpleCubeElement) o).getUniqueName());
+        }
+        return names;
+    }
+
+    @Test
+    public void a_member_list_shows_only_what_the_row_filter_allows() {
+        ai.members = List.of("[Store].[Canada]", "[Store].[USA]", "[Store].[USA West]");
+        assertEquals(List.of("[Store].[USA]"), members(USA, "Country", null));
+        // A large level: the search did not return the allowed member.
+        ai.members = List.of("[Store].[Canada]");
+        assertEquals(List.of("[Store].[USA]"), members(USA, "Country", "us"));
+        assertEquals(List.of(), members(USA, "Country", "can"));
+        ai.members = List.of("[Store].[Canada].[BC]", "[Store].[USA].[CA]");
+        assertEquals(List.of("[Store].[USA].[CA]"), members(USA, "State", null));
+        // Another hierarchy, and no filter at all.
+        ai.sameHierarchy = false;
+        assertEquals(ai.members, members(USA, "State", null));
+        ai.sameHierarchy = true;
+        assertEquals(ai.members, members(null, "State", null));
+        // An operator that cannot be applied to a list, and a filter that is not one.
+        assertEquals(
+                List.of("403"), members(USA.replace("\"members\"", "\"op\":\"not_in\",\"members\""), "Country", null));
+        assertEquals(List.of("403"), members("{broken", "Country", null));
+    }
+
     /* ---------------------------- query ---------------------------- */
 
     @Test
@@ -1236,6 +1335,24 @@ public class EmbedViewResourceTest {
             return Response.ok(Map.of("status", "OK", "data", List.of()))
                     .type(jakarta.ws.rs.core.MediaType.APPLICATION_JSON)
                     .build();
+        }
+
+        List<String> members = List.of();
+        boolean sameHierarchy = true;
+
+        @Override
+        public Response searchMembers(
+                String cubeId, String dimension, String hierarchy, String level, String q, int limit) {
+            return Response.ok(members.stream()
+                            .map(m -> new org.saiku.olap.dto.SimpleCubeElement(m, m, m))
+                            .toList())
+                    .build();
+        }
+
+        // No @Override: the version before the fix does not have it.
+        public boolean isOnForcedHierarchy(
+                org.saiku.service.olap.ai.AiCubeRef cube, AiFilterSelection target, AiFilterSelection forced) {
+            return sameHierarchy;
         }
 
         @Override

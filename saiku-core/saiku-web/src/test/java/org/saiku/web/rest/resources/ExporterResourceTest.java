@@ -145,13 +145,13 @@ public class ExporterResourceTest {
 
     @Test
     public void chart_export_requires_an_svg_body() {
-        assertEquals(500, resource.exportChart("svg", " ", null, null).getStatus());
+        assertEquals(400, resource.exportChart("svg", " ", null, null).getStatus());
     }
 
     @Test
     public void chart_export_rejects_an_unknown_converter() {
         String svg = "<svg xmlns=\"http://www.w3.org/2000/svg\"/>";
-        assertEquals(500, resource.exportChart("emf", svg, null, null).getStatus());
+        assertEquals(400, resource.exportChart("emf", svg, null, null).getStatus());
     }
 
     @Test
@@ -209,5 +209,21 @@ public class ExporterResourceTest {
         QueryResult error = new QueryResult("Internal error");
         assertEquals("Internal error", error.getError());
         assertEquals(null, error.getCellset());
+    }
+
+    /** saiku#2797 */
+    @Test
+    public void noExportReturnsTheTextOfAnException() {
+        setRepository("missing");
+        for (Response response : new Response[] {
+            resource.exportExcel("f.saiku", null, null, null),
+            resource.exportCsv("f.saiku", null, null),
+            resource.exportJson("f.saiku", null, null),
+            resource.exportHtml("f.saiku", null, false, false, true, null)
+        }) {
+            String text = String.valueOf(response.getEntity());
+            assertTrue(text, text.contains("see the server log for ref "));
+            assertTrue(text, !text.contains("no such file"));
+        }
     }
 }

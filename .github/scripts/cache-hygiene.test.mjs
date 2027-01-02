@@ -17,7 +17,7 @@
 //      ref can still write the default-branch scope (e.g. the Cacheract route via
 //      ACTIONS_RUNTIME_TOKEN), so a publishing job cannot trust any restore it could read.
 //   3. docker.yml: the PR-dispatch path gets no Maven cache and no BuildKit gha cache save —
-//      the build job's (unprivileged) setup-java cache is gated on needs.target.outputs.pr,
+//      the build job has no Maven cache in any run (saiku#2806),
 //      and the privileged push job's cache-to is gated there while its cache-from is empty.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -99,11 +99,27 @@ test('a publishing job (environment: release, or a write scope) restores no cach
   }
 });
 
-test('docker.yml: the build job has no Maven cache on a PR dispatch (saiku#2530)', () => {
-  const line = (docker.get('build') ?? '').split('\n').find((l) => /^\s+cache:/.test(l));
-  assert.ok(line, 'build job declares a setup-java cache input');
-  assert.match(line, /cache:\s*\$\{\{.*needs\.target\.outputs\.pr.*\}\}/, 'cache must be expression-gated on needs.target.outputs.pr');
-  assert.ok(!/^\s+cache:\s+maven\s*$/m.test(docker.get('build') ?? ''), 'the cache value is not a plain literal');
+test('no job on the way to a signed or promoted image restores a Maven cache (saiku#2530, saiku#2806)', () => {
+  const onThePath = [
+    ['docker.yml', docker, ['build', 'push']],
+    ['release-prep.yml', jobsOf(load('release-prep.yml')), null],
+    ['nightly-compliance.yml', jobsOf(load('nightly-compliance.yml')), null],
+    ['quality-report.yml', jobsOf(load('quality-report.yml')), null],
+  ];
+  for (const [name, jobs, ids] of onThePath) {
+    assert.ok(jobs.size > 0, `${name} has jobs`);
+    for (const id of ids ?? jobs.keys()) {
+      assert.doesNotMatch(jobs.get(id), /^\s+cache:.*maven/m, `${name} job ${id} must not restore ~/.m2`);
+    }
+  }
+});
+
+test('ci.yml: only pull_request runs of the Maven jobs use the cache (saiku#2806)', () => {
+  const ci = jobsOf(load('ci.yml'));
+  for (const id of ['build', 'dist']) {
+    const line = ci.get(id).split('\n').find((l) => /^\s+cache:/.test(l));
+    assert.match(line, /cache:\s*\$\{\{\s*github\.event_name == 'pull_request' && 'maven' \|\| ''\s*\}\}/, id);
+  }
 });
 
 test('docker.yml: the push job saves no BuildKit gha cache on a PR dispatch and restores nothing at all (saiku#2530)', () => {

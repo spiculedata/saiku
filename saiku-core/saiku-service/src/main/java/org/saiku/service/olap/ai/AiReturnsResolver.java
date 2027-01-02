@@ -78,6 +78,59 @@ public final class AiReturnsResolver {
     }
 
     /**
+     * As {@link #resolve(String, AiSchema)}, but safe for a cube with PII columns, where Mondrian's own
+     * defaults and name lookup must not decide which columns come back.
+     *
+     * <p>Without {@code returns} the result names every level that is not PII, and the measure of the
+     * cell. A bracketed token must be the exact name of a column that is not PII, because Mondrian also
+     * accepts shorter names.
+     *
+     * @param cellMeasure unique name of the cell's stored measure, or null if it has none
+     */
+    public static String resolveForCell(String returns, AiSchema schema, String cellMeasure) {
+        if (schema == null || !schema.incomplete && !hasPii(schema)) return resolve(returns, schema);
+        Set<String> allowed = new LinkedHashSet<>();
+        for (AiSchema.Dimension dim : schema.dimensions.values()) {
+            for (AiSchema.Hierarchy hier : dim.hierarchies.values()) {
+                for (AiSchema.Level level : hier.levels.values()) {
+                    if (!level.pii && !"(All)".equalsIgnoreCase(level.name)) allowed.add(level.uniqueName);
+                }
+            }
+        }
+        if (returns == null || returns.trim().isEmpty()) {
+            for (AiSchema.Measure m : schema.measures.values()) {
+                if (!m.pii && m.uniqueName != null && m.uniqueName.equals(cellMeasure)) allowed.add(m.uniqueName);
+            }
+            if (allowed.isEmpty()) {
+                throw new AiPiiException("returns", "This cube has no column that can be returned.", List.of());
+            }
+            return String.join(",", allowed);
+        }
+        for (AiSchema.Measure m : schema.measures.values()) {
+            if (!m.pii) allowed.add(m.uniqueName);
+        }
+        String resolved = resolve(returns, schema);
+        for (String name : resolved.split(",")) {
+            if (allowed.stream().noneMatch(name.trim()::equalsIgnoreCase)) {
+                throw new AiValidationException(
+                        "returns",
+                        "Unknown returns column '" + name.trim() + "'. Use a bare measure/level caption or its full "
+                                + "name, like [Time].[Time].[Year].",
+                        nonPiiCandidates(schema));
+            }
+        }
+        return resolved;
+    }
+
+    private static boolean hasPii(AiSchema schema) {
+        return schema.measures.values().stream().anyMatch(m -> m.pii)
+                || schema.dimensions.values().stream()
+                        .flatMap(d -> d.hierarchies.values().stream())
+                        .flatMap(h -> h.levels.values().stream())
+                        .anyMatch(l -> l.pii);
+    }
+
+    /**
      * saiku#1848 PII gate for the already-qualified spelling. Matches {@code uniqueName} against
      * the schema's measures and levels and refuses if the match is PII-flagged.
      *

@@ -1,0 +1,27 @@
+{
+  "issue": 2796,
+  "title": "Bounds for outbound MCP servers and LLM providers",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "an enabled tool whose description or schema changes",
+      "then": "it is not offered to the model until an admin approves it again"
+    },
+    {
+      "id": "C2",
+      "given": "an MCP error that is longer than the cap",
+      "then": "it is cut and has no control characters, for the model, the log and the response"
+    },
+    {
+      "id": "C3",
+      "given": "a provider response that is too long or stops in the middle",
+      "then": "the ask ends with a degraded answer"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

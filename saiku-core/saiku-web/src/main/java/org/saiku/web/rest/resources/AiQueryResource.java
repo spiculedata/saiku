@@ -37,6 +37,7 @@ import org.saiku.service.olap.ai.AiCell;
 import org.saiku.service.olap.ai.AiCubeMetadataService;
 import org.saiku.service.olap.ai.AiCubeRef;
 import org.saiku.service.olap.ai.AiCubeSummary;
+import org.saiku.service.olap.ai.AiFilterSelection;
 import org.saiku.service.olap.ai.AiPiiException;
 import org.saiku.service.olap.ai.AiQueryMetadata;
 import org.saiku.service.olap.ai.AiQueryRequest;
@@ -49,6 +50,7 @@ import org.saiku.service.olap.ai.OlapAiCubeMetadataService;
 import org.saiku.service.olap.ai.ask.AiAskApi;
 import org.saiku.service.olap.ai.ask.AiAskService;
 import org.saiku.service.olap.ai.ask.DashboardSpec;
+import org.saiku.web.security.ratelimit.ClientIpResolver;
 import org.saiku.web.util.JdbcCleanup;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -369,7 +371,9 @@ public class AiQueryResource {
         java.util.List<String> roles = org.saiku.web.rest.util.SessionRoles.currentRoles();
         String raw;
         try {
-            raw = datasourceService.getFileData(path, username, roles);
+            raw = body.getCheckedContent() != null
+                    ? body.getCheckedContent()
+                    : datasourceService.getFileData(path, username, roles);
         } catch (RuntimeException e) {
             log.warn("saved-query load failed for {} (user={})", path, username, e);
             return badRequest("path", "Saved query not found or not readable: " + path, null);
@@ -1496,6 +1500,12 @@ public class AiQueryResource {
         // INSIGHT / VIEW_CHANGE surface their artefact and QUERY is actually executed — previously
         // this path echoed only {model, request} and silently dropped insight/view-change answers.
         chargeAsk(outcome);
+        if (!staysOnPinnedCube(body, outcome)) {
+            AiAskApi.AskResponse out = new AiAskApi.AskResponse();
+            out.setDegraded(true);
+            out.setReason("The answer is not available for this cube.");
+            return Response.ok(out).type(MediaType.APPLICATION_JSON).build();
+        }
         return buildAskSuccessResponse(outcome);
     }
 
@@ -1532,6 +1542,12 @@ public class AiQueryResource {
         }
 
         chargeAsk(outcome);
+        if (!staysOnPinnedCube(body, outcome)) {
+            AiAskApi.AskResponse out = new AiAskApi.AskResponse();
+            out.setDegraded(true);
+            out.setReason("The answer is not available for this cube.");
+            return Response.ok(out).type(MediaType.APPLICATION_JSON).build();
+        }
         return buildAskSuccessResponse(outcome);
     }
 
@@ -1714,6 +1730,13 @@ public class AiQueryResource {
     @Path("/ask/mcp/{pendingId}/approve")
     @Produces("text/event-stream")
     public Response approveMcpToolCall(@PathParam("pendingId") String pendingId) {
+        // saiku#2795: parked calls could be approved after the budget was spent. Nothing is consumed
+        // here, so a refused approval can be repeated.
+        aiPolicyGuard.assertCanSend(org.saiku.service.olap.ai.AiDataKind.AGGREGATED_RESULT_VALUES);
+        Response refused = startAsk();
+        if (refused != null) {
+            return refused;
+        }
         org.saiku.web.security.ratelimit.AiCostBudget.ChainSlot slot = aiCostBudget.tryAcquireChainSlot();
         if (slot == null) {
             return askLimitResponse(429, "Too many AI chains in progress on this instance. Please retry shortly.");
@@ -2832,18 +2855,17 @@ public class AiQueryResource {
         // Stage 2: rewrite the bare-caption returns clause to fully-qualified
         // MDX (saiku#782). A resolver AiValidationException short-circuits to
         // a 400; otherwise the resolved value is parked in resolvedReturns[0].
-        String[] resolvedReturns = {returns};
-        Response returnsError = rewriteDrillthroughReturns(name, returns, resolvedReturns);
-        if (returnsError != null) return returnsError;
-
-        // Stage 3: parse + validate the optional per-cell position (saiku#930)
-        // before touching the engine so a malformed value is a clean 400.
+        // The position comes first: it decides the measure that is returned by default. It is
+        // validated before touching the engine so a malformed value is a clean 400 (saiku#930).
         List<Integer>[] cellPositionHolder = parsePositionHolder();
         Response positionError = parseCellPosition(position, cellPositionHolder);
         if (positionError != null) return positionError;
         List<Integer> cellPosition = cellPositionHolder[0];
+        String[] resolvedReturns = {returns};
+        Response returnsError = rewriteDrillthroughReturns(name, cellPosition, returns, resolvedReturns);
+        if (returnsError != null) return returnsError;
 
-        // Stage 4: execute the drillthrough + serialise the response body,
+        // Stage 3: execute the drillthrough + serialise the response body,
         // translating the known failure modes to their typed envelopes.
         try {
             java.sql.ResultSet rs = cellPosition != null
@@ -2903,18 +2925,19 @@ public class AiQueryResource {
      * {@code returns} when no resolution applies). Returns a 400 Response when
      * the resolver raises {@link AiValidationException}; otherwise null.
      */
-    private Response rewriteDrillthroughReturns(String name, String returns, String[] out) {
-        if (returns == null || returns.trim().isEmpty() || cubeMetadataService == null) {
-            return null;
-        }
+    private Response rewriteDrillthroughReturns(String name, List<Integer> cellPosition, String returns, String[] out) {
+        org.saiku.service.util.QueryContext qc = thinQueryService.getContext(name);
+        // An unknown query has its own error later on.
+        if (qc == null) return null;
         try {
-            org.saiku.service.util.QueryContext qc = thinQueryService.getContext(name);
-            if (qc != null && qc.getOlapQuery() != null && qc.getOlapQuery().getCube() != null) {
+            if (qc.getOlapQuery() != null && qc.getOlapQuery().getCube() != null) {
                 org.saiku.olap.dto.SaikuCube cube = qc.getOlapQuery().getCube();
                 AiCubeRef ref =
                         new AiCubeRef(cube.getConnection(), cube.getCatalog(), cube.getSchema(), cube.getName());
                 AiSchema schema = cubeMetadataService.getSchema(ref);
-                out[0] = AiReturnsResolver.resolve(returns, schema);
+                if (schema == null) throw new IllegalStateException("no schema");
+                out[0] = AiReturnsResolver.resolveForCell(
+                        returns, schema, thinQueryService.drillthroughMeasure(name, cellPosition));
             }
         } catch (AiPiiException pe) {
             // saiku#902: distinguish PII refusal from a regular validation
@@ -2944,12 +2967,10 @@ public class AiQueryResource {
                     .entity(resp)
                     .type(MediaType.APPLICATION_JSON)
                     .build();
-        } catch (RuntimeException ignored) {
-            // Schema lookup failure shouldn't poison the drillthrough — fall
-            // through with the raw returns value and let Mondrian report
-            // whatever it reports. The 400-translation block in
-            // translateDrillthroughFailure handles the typical
-            // "in RETURN clause" message.
+        } catch (RuntimeException e) {
+            // Without the schema we cannot tell which columns are PII, so return no rows.
+            log.error("AI drillthrough: could not read the schema for {}", name, e);
+            return error("drillthrough failed");
         }
         return null;
     }
@@ -3139,60 +3160,19 @@ public class AiQueryResource {
         // copy here used the unowned get() and re-attached cross-user (IDOR,
         // saiku#1284; mirrors the JSON + columns endpoints' #1208/#1165-audit-3 fix).
         String name = resolveDrillthroughName(queryId);
-        // Resolve bare-caption returns to qualified MDX (saiku#782), mirroring
-        // the JSON endpoint so the two stay behaviourally consistent.
-        String resolvedReturns = returns;
-        if (returns != null && !returns.trim().isEmpty() && cubeMetadataService != null) {
-            try {
-                org.saiku.service.util.QueryContext qc = thinQueryService.getContext(name);
-                if (qc != null && qc.getOlapQuery() != null && qc.getOlapQuery().getCube() != null) {
-                    org.saiku.olap.dto.SaikuCube cube = qc.getOlapQuery().getCube();
-                    AiCubeRef ref =
-                            new AiCubeRef(cube.getConnection(), cube.getCatalog(), cube.getSchema(), cube.getName());
-                    AiSchema schema = cubeMetadataService.getSchema(ref);
-                    resolvedReturns = AiReturnsResolver.resolve(returns, schema);
-                }
-            } catch (AiValidationException ve) {
-                AiQueryResponse resp = new AiQueryResponse();
-                resp.setStatus(AiQueryResponse.Status.VALIDATION_ERROR);
-                resp.setError(ve.getMessage());
-                resp.setField(ve.getField());
-                if (ve.getAvailable() != null) resp.setAvailable(ve.getAvailable());
-                return Response.status(Response.Status.BAD_REQUEST)
-                        .entity(resp)
-                        .type(MediaType.APPLICATION_JSON)
-                        .build();
-            } catch (RuntimeException ignored) {
-                // Schema lookup failure shouldn't poison the export — fall
-                // through with the raw returns value (see JSON path).
-            }
-        }
-        // saiku#930: parse + validate position before touching the engine.
-        List<Integer> cellPosition = null;
-        if (position != null && !position.trim().isEmpty()) {
-            cellPosition = new ArrayList<>();
-            for (String p : position.split(":")) {
-                try {
-                    cellPosition.add(Integer.parseInt(p.trim()));
-                } catch (NumberFormatException nfe) {
-                    AiQueryResponse resp = new AiQueryResponse();
-                    resp.setStatus(AiQueryResponse.Status.VALIDATION_ERROR);
-                    resp.setError(
-                            "Malformed position '" + position
-                                    + "'. Expected \"col:row\" cell coordinates (column-axis index then row-axis index), e.g. \"2:1\".");
-                    resp.setField("position");
-                    return Response.status(Response.Status.BAD_REQUEST)
-                            .entity(resp)
-                            .type(MediaType.APPLICATION_JSON)
-                            .build();
-                }
-            }
-        }
+        // Same checks as the JSON endpoint: position (saiku#930), then returns (saiku#782).
+        List<Integer>[] cellPositionHolder = parsePositionHolder();
+        Response positionError = parseCellPosition(position, cellPositionHolder);
+        if (positionError != null) return positionError;
+        List<Integer> cellPosition = cellPositionHolder[0];
+        String[] resolvedReturns = {returns};
+        Response returnsError = rewriteDrillthroughReturns(name, cellPosition, returns, resolvedReturns);
+        if (returnsError != null) return returnsError;
         java.sql.ResultSet rs = null;
         try {
             rs = cellPosition != null
-                    ? thinQueryService.drillthrough(name, cellPosition, maxrows, resolvedReturns)
-                    : thinQueryService.drillthrough(name, maxrows, firstRowset, resolvedReturns);
+                    ? thinQueryService.drillthrough(name, cellPosition, maxrows, resolvedReturns[0])
+                    : thinQueryService.drillthrough(name, maxrows, firstRowset, resolvedReturns[0]);
             byte[] doc = thinQueryService.exportResultSetCsv(rs);
             String fileName = SaikuProperties.webExportCsvName + "-drillthrough.csv";
             return Response.ok(doc, "text/csv")
@@ -3267,7 +3247,12 @@ public class AiQueryResource {
         // drillthrough() so column discovery resolves on a different session.
         String name = resolveDrillthroughName(queryId);
         try {
-            List<Map<String, String>> cols = thinQueryService.drillthroughColumns(name);
+            String[] returns = {null};
+            Response returnsError = rewriteDrillthroughReturns(name, null, null, returns);
+            if (returnsError != null) return returnsError;
+            List<Map<String, String>> cols = returns[0] == null
+                    ? thinQueryService.drillthroughColumns(name)
+                    : thinQueryService.drillthroughColumns(name, returns[0]);
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("queryId", queryId);
             body.put("columns", cols);
@@ -3860,14 +3845,41 @@ public class AiQueryResource {
             return badRequest(invalid, "not a valid MDX name for this request", null);
         }
 
+        if (!askRateLimiter.tryAcquire(askRateKey())) {
+            AiQueryResponse limited = new AiQueryResponse();
+            limited.setStatus(AiQueryResponse.Status.VALIDATION_ERROR);
+            limited.setError("Too many requests. Please retry shortly.");
+            return Response.status(429)
+                    .entity(limited)
+                    .type(MediaType.APPLICATION_JSON)
+                    .build();
+        }
+        String payerLevel = str(body.get("payerLevel"));
+        String trendLevel = str(body.get("trendLevel"));
+        String measureName;
+        // The names come from the AI schema, so that the caller's role and the PII marks apply.
+        try {
+            AiSchema schema = cubeMetadataService.getSchema(new AiCubeRef(connection, null, null, cube));
+            measureName = whatIfMeasure(schema, measure);
+            level = whatIfLevel(schema, "level", level);
+            if (payerLevel != null) payerLevel = whatIfLevel(schema, "payerLevel", payerLevel);
+            if (trendLevel != null) trendLevel = whatIfLevel(schema, "trendLevel", trendLevel);
+            // Query the cube that was checked: its connection may be stored under another spelling.
+            if (schema.canonicalCube != null) connection = schema.canonicalCube.getConnectionName();
+            cube = schema.getCubeName();
+        } catch (AiValidationException e) {
+            return badRequest(e.getField(), e.getMessage(), e.getAvailable());
+        } catch (RuntimeException e) {
+            return whatIfError(e);
+        }
+
         // A workspace alias can resolve to the same native connection as another name.
         // Lock the resolved connection itself, so both spellings serialize scenario state.
         org.olap4j.OlapConnection con;
         try {
             con = olapDiscoverService.getNativeConnection(connection);
         } catch (RuntimeException e) {
-            log.warn("Scenario what-if connection lookup failed", e);
-            return error("what-if failed: " + e.getMessage());
+            return whatIfError(e);
         }
         synchronized (con) {
             org.olap4j.Scenario prior = null;
@@ -3877,7 +3889,7 @@ public class AiQueryResource {
                 con.setScenario(scenario);
                 // The query MUST be scoped to the scenario member in the WHERE clause, or it just
                 // reads actuals — the write-back lives on [Scenario].[<id>].
-                String mdx = "SELECT {[Measures].[" + measure + "]} ON COLUMNS, " + level
+                String mdx = "SELECT {" + measureName + "} ON COLUMNS, " + level
                         + ".Members ON ROWS FROM [" + cube + "] WHERE [Scenario].[Scenario].[" + scenario.getId()
                         + "]";
                 log.info("Scenario what-if MDX: {}", mdx);
@@ -3913,17 +3925,15 @@ public class AiQueryResource {
                     // cross-dimension aggregates, so we distribute the portfolio delta across payer /
                     // month in proportion to the changed member's mix — which is exactly where the
                     // re-allocated value lands.
-                    String payerLevel = str(body.get("payerLevel"));
-                    String trendLevel = str(body.get("trendLevel"));
                     String memberSlicer = "(" + member + ")";
                     java.util.LinkedHashMap<String, Double> payerAct =
-                            payerLevel == null ? null : queryLevelAgg(st, measure, payerLevel, cube, null);
+                            payerLevel == null ? null : queryLevelAgg(st, measureName, payerLevel, cube, null);
                     java.util.LinkedHashMap<String, Double> payerMix =
-                            payerLevel == null ? null : queryLevelAgg(st, measure, payerLevel, cube, memberSlicer);
+                            payerLevel == null ? null : queryLevelAgg(st, measureName, payerLevel, cube, memberSlicer);
                     java.util.LinkedHashMap<String, Double> trendAct =
-                            trendLevel == null ? null : queryLevelAgg(st, measure, trendLevel, cube, null);
+                            trendLevel == null ? null : queryLevelAgg(st, measureName, trendLevel, cube, null);
                     java.util.LinkedHashMap<String, Double> trendMix =
-                            trendLevel == null ? null : queryLevelAgg(st, measure, trendLevel, cube, memberSlicer);
+                            trendLevel == null ? null : queryLevelAgg(st, measureName, trendLevel, cube, memberSlicer);
 
                     // 2) write the new value into the scenario (engine re-allocates the delta)
                     actual.getCell(actual.getAxes().get(0).getPositions().get(0), rows.get(targetRow))
@@ -3942,6 +3952,7 @@ public class AiQueryResource {
                         whatifTotal += w;
                     }
                     double delta = whatifTotal - actualTotal;
+                    suppressSmallCounts(measure, out);
                     java.util.Map<String, Object> resp = new java.util.LinkedHashMap<>();
                     resp.put("measure", measure);
                     resp.put("policy", policy.name());
@@ -3949,16 +3960,20 @@ public class AiQueryResource {
                     resp.put("rows", out);
                     resp.put("actualTotal", actualTotal);
                     resp.put("whatifTotal", whatifTotal);
-                    if (payerAct != null) resp.put("payer", distributeDelta(payerAct, payerMix, delta));
-                    if (trendAct != null) resp.put("trend", distributeDelta(trendAct, trendMix, delta));
+                    if (payerAct != null) {
+                        List<Map<String, Object>> payer = distributeDelta(payerAct, payerMix, delta);
+                        suppressSmallCounts(measure, payer);
+                        resp.put("payer", payer);
+                    }
+                    if (trendAct != null) {
+                        List<Map<String, Object>> trend = distributeDelta(trendAct, trendMix, delta);
+                        suppressSmallCounts(measure, trend);
+                        resp.put("trend", trend);
+                    }
                     return Response.ok(resp).type(MediaType.APPLICATION_JSON).build();
                 }
             } catch (RuntimeException | java.sql.SQLException e) {
-                log.warn("Scenario what-if failed", e);
-                Throwable root = e;
-                while (root.getCause() != null && root.getCause() != root) root = root.getCause();
-                return error("what-if failed: " + e.getMessage() + " | root: "
-                        + root.getClass().getSimpleName() + ": " + root.getMessage());
+                return whatIfError(e);
             } finally {
                 try {
                     con.setScenario(prior);
@@ -3990,6 +4005,58 @@ public class AiQueryResource {
         return null;
     }
 
+    /** Logs the exception under a reference, which is all that the caller gets. */
+    private Response whatIfError(Exception e) {
+        String reference = java.util.UUID.randomUUID().toString().substring(0, 8);
+        log.warn("Scenario what-if failed (reference {})", reference, e);
+        return error("what-if failed (reference " + reference + ")");
+    }
+
+    /** The unique name of a level of the cube that is not PII. */
+    private static String whatIfLevel(AiSchema schema, String field, String uniqueName) {
+        List<String> available = new ArrayList<>();
+        for (AiSchema.Dimension dimension : schema.dimensions.values()) {
+            for (AiSchema.Hierarchy hierarchy : dimension.hierarchies.values()) {
+                for (AiSchema.Level l : hierarchy.levels.values()) {
+                    if (l.pii) continue;
+                    if (uniqueName.equalsIgnoreCase(l.uniqueName)) return l.uniqueName;
+                    available.add(l.uniqueName);
+                }
+            }
+        }
+        throw new AiValidationException(field, "unknown level, or one that holds personal data", available);
+    }
+
+    /** The unique name of a measure of the cube that is not PII. */
+    private static String whatIfMeasure(AiSchema schema, String name) {
+        List<String> available = new ArrayList<>();
+        for (AiSchema.Measure m : schema.measures.values()) {
+            if (m.pii) continue;
+            if (name.equalsIgnoreCase(m.name) || ("[Measures].[" + name + "]").equalsIgnoreCase(m.uniqueName)) {
+                return m.uniqueName;
+            }
+            available.add(m.name);
+        }
+        throw new AiValidationException("measure", "unknown measure, or one that holds personal data", available);
+    }
+
+    /**
+     * The k-anonymity rule of {@code /ai/query} for rows of plain numbers: if the measure is a count,
+     * a row with a small one gets no numbers.
+     */
+    private void suppressSmallCounts(String measure, List<Map<String, Object>> rows) {
+        if (!org.saiku.service.olap.ai.KAnonymityFilter.COUNT_MEASURE
+                .matcher(measure)
+                .find()) return;
+        for (Map<String, Object> row : rows) {
+            if (kAnonymityFilter.shouldSuppress((int) Math.ceil((double) row.get("actual")))) {
+                row.put("actual", null);
+                row.put("whatif", null);
+                row.put("suppressed", true);
+            }
+        }
+    }
+
     private static String str(Object o) {
         return o == null ? null : String.valueOf(o).isBlank() ? null : String.valueOf(o);
     }
@@ -4002,8 +4069,8 @@ public class AiQueryResource {
     private java.util.LinkedHashMap<String, Double> queryLevelAgg(
             org.olap4j.OlapStatement st, String measure, String levelUnique, String cube, String whereClause)
             throws java.sql.SQLException {
-        String mdx = "SELECT {[Measures].[" + measure + "]} ON COLUMNS, " + levelUnique + ".Members ON ROWS FROM ["
-                + cube + "]" + (whereClause == null ? "" : " WHERE " + whereClause);
+        String mdx = "SELECT {" + measure + "} ON COLUMNS, " + levelUnique + ".Members ON ROWS FROM [" + cube + "]"
+                + (whereClause == null ? "" : " WHERE " + whereClause);
         org.olap4j.CellSet cs = st.executeOlapQuery(mdx);
         java.util.List<org.olap4j.Position> rows = cs.getAxes().get(1).getPositions();
         org.olap4j.Position col0 = cs.getAxes().get(0).getPositions().get(0);
@@ -4150,6 +4217,11 @@ public class AiQueryResource {
         if (sizeViolation != null) {
             return askLimitResponse(sizeViolation.isPayloadTooLarge() ? 413 : 400, sizeViolation.getMessage());
         }
+        return startAsk();
+    }
+
+    /** The part of the preamble that also holds for a resumed chain: rate, daily budget, provider. */
+    private Response startAsk() {
         if (!askRateLimiter.tryAcquire(askRateKey())) {
             return askLimitResponse(
                     429,
@@ -4174,6 +4246,44 @@ public class AiQueryResource {
                     .build();
         }
         return null;
+    }
+
+    /**
+     * Keep the answer to a pinned ask on its cube. A query that the model wrote is set to that cube,
+     * as the dashboard builder does; an approved query on another cube is not run.
+     */
+    private static boolean staysOnPinnedCube(AiAskApi.AskRequest body, AiAskService.AskOutcome outcome) {
+        if (!body.isCubePinned()) {
+            return true;
+        }
+        AiCubeRef pinned = body.getCube();
+        if (outcome.kind() == AiAskService.AskOutcome.Kind.CERTIFIED) {
+            org.saiku.olap.dto.SaikuCube cube = outcome.certifiedQuery().query().getCube();
+            return cube != null
+                    && pinned.getConnectionName().equalsIgnoreCase(cube.getConnection())
+                    && pinned.getCatalog().equalsIgnoreCase(cube.getCatalog())
+                    && pinned.getSchema().equalsIgnoreCase(cube.getSchema())
+                    && pinned.getCubeName().equalsIgnoreCase(cube.getName());
+        }
+        if (outcome.request() != null) {
+            outcome.request().setCube(pinned);
+        }
+        return true;
+    }
+
+    /**
+     * True if {@code target} is on the hierarchy that {@code forced} restricts, whatever names or
+     * aliases the two use. Also true if the cube cannot be read, so that the caller stays careful.
+     */
+    public boolean isOnForcedHierarchy(AiCubeRef cube, AiFilterSelection target, AiFilterSelection forced) {
+        try {
+            return org.saiku.service.olap.ai.ThinQueryFilterMerge.dropClientFiltersCollidingWithForced(
+                            List.of(target), List.of(forced), cubeMetadataService.getSchema(cube))
+                    .isEmpty();
+        } catch (RuntimeException e) {
+            log.warn("could not compare a member list with the token's filters", e);
+            return true;
+        }
     }
 
     /**
@@ -4447,7 +4557,7 @@ public class AiQueryResource {
         if (req == null) {
             return "anon:unknown";
         }
-        String ip = req.getRemoteAddr();
+        String ip = ClientIpResolver.resolve(req);
         return "ip:" + (ip == null ? "unknown" : ip);
     }
 

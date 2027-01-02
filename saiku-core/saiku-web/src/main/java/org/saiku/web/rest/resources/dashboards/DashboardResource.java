@@ -143,6 +143,9 @@ public class DashboardResource {
         if (path == null || path.isBlank()) {
             return badRequest("path", "path required");
         }
+        if (path.indexOf('\\') >= 0) {
+            return badRequest("path", "path must not contain a backslash"); // saiku#2784
+        }
         if (rawBody == null || rawBody.isBlank()) {
             return badRequest("body", "dashboard body required");
         }

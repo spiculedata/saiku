@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import type { ECharts, EChartsOption } from 'echarts';
+	import { flowTooltip } from '$lib/flowTooltip';
 	import type { FlowData } from '../../routes/borderlines/+page.server';
 
 	interface Props {
@@ -9,7 +10,6 @@
 	let { data }: Props = $props();
 
 	const TEXT_COLOR = '#c8ccda';
-	const numberFormatter = new Intl.NumberFormat('en-GB');
 	// Left = owner countries (cyan), right = jurisdictions (amber). The trailing-space
 	// marker on jurisdiction node names (see loader) also lets us tint the two sides.
 	const OWNER_COLOR = '#57d6e6';
@@ -26,14 +26,7 @@
 			tooltip: {
 				trigger: 'item',
 				triggerOn: 'mousemove',
-				formatter: (p: unknown) => {
-					const param = p as { dataType?: string; data?: Record<string, unknown>; name?: string };
-					if (param.dataType === 'edge') {
-						const d = param.data as { source: string; target: string; value: number };
-						return `${d.source.trim()} → ${d.target.trim()}<br/><b>${numberFormatter.format(d.value)}</b> interests`;
-					}
-					return (param.name ?? '').trim();
-				}
+				formatter: flowTooltip
 			},
 			series: [
 				{

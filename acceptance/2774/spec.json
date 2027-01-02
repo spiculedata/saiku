@@ -1,0 +1,32 @@
+{
+  "issue": 2774,
+  "title": "What-if follows the same rules as an AI query",
+  "kind": "ui",
+  "criteria": [
+    {
+      "id": "C1",
+      "given": "a what-if request that names a PII level or measure",
+      "then": "the request is refused, and no member is in the answer"
+    },
+    {
+      "id": "C2",
+      "given": "a what-if request that fails",
+      "then": "the answer has a reference and no exception message"
+    },
+    {
+      "id": "C3",
+      "given": "more requests than the limit allows",
+      "then": "they are refused with 429"
+    },
+    {
+      "id": "C4",
+      "given": "a what-if request for an allowed level",
+      "then": "it still works"
+    }
+  ],
+  "command": [
+    "node",
+    "check.mjs"
+  ],
+  "timeoutSeconds": 60
+}

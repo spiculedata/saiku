@@ -114,7 +114,7 @@ public final class McpOutboundServerRegistry {
      * {@code server} itself must carry the PLAINTEXT credential (as returned by the admin API), not
      * an already-encrypted value.
      */
-    public void save(McpOutboundServer server) throws IOException {
+    public synchronized void save(McpOutboundServer server) throws IOException {
         Objects.requireNonNull(server, "server");
         if (!isValidId(server.id())) {
             throw new IllegalArgumentException("server id must match [a-z0-9-] (got: " + server.id() + ")");
@@ -128,8 +128,31 @@ public final class McpOutboundServerRegistry {
         forceRefresh();
     }
 
+    /**
+     * Keep {@code hashes} as the approved texts of those tools of {@code seen} that have none yet.
+     * Does nothing if an admin has changed or deleted the server in the meantime.
+     */
+    synchronized void approveFirstSeen(McpOutboundServer seen, Map<String, String> hashes) throws IOException {
+        McpOutboundServer now = get(seen.id()).orElse(null);
+        if (now == null || !now.url().equals(seen.url())) {
+            return;
+        }
+        Map<String, String> approved = new HashMap<>(hashes);
+        approved.putAll(now.approvedTools());
+        save(new McpOutboundServer(
+                now.id(),
+                now.name(),
+                now.url(),
+                now.authHeaderName(),
+                now.authHeaderValue(),
+                now.enabledTools(),
+                now.preTrusted(),
+                approved,
+                now.sourcePath()));
+    }
+
     /** Delete {@code {root}/{id}.json} and rescan. Returns true if a file was removed. */
-    public boolean delete(String id) throws IOException {
+    public synchronized boolean delete(String id) throws IOException {
         if (!isValidId(id)) {
             return false;
         }
@@ -157,6 +180,8 @@ public final class McpOutboundServerRegistry {
         ArrayNode enabled = node.putArray("enabledTools");
         server.enabledTools().forEach(enabled::add);
         node.put("preTrusted", server.preTrusted());
+        ObjectNode approved = node.putObject("approvedTools");
+        server.approvedTools().forEach(approved::put);
         return node;
     }
 

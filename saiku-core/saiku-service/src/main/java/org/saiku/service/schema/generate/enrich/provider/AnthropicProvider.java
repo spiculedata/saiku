@@ -155,9 +155,17 @@ public final class AnthropicProvider implements LlmProvider {
                     .header("content-type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(requestBody))
                     .build();
-            HttpResponse<String> response = http.send(httpRequest, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<String> response = http.send(
+                    httpRequest,
+                    org.saiku.service.util.LimitedBody.string(
+                            org.saiku.service.util.LimitedBody.LLM_MAX_BYTES, config.requestTimeout()));
             if (response.statusCode() / 100 != 2) {
-                return degraded("HTTP " + response.statusCode() + ": " + truncate(response.body(), 200));
+                org.slf4j.LoggerFactory.getLogger(AnthropicProvider.class)
+                        .warn(
+                                "AI provider answered HTTP {}: {}",
+                                response.statusCode(),
+                                truncate(response.body(), 500));
+                return degraded("HTTP " + response.statusCode() + " from the AI provider; see the server log");
             }
             return parseToolResponse(response.body());
         } catch (IOException | InterruptedException e) {

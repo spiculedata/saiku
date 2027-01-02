@@ -638,6 +638,14 @@ public class RepositoryDatasourceManagerTest {
     }
 
     @Test
+    public void testRoleVisibility_one2oneOnAnOssieModelHidesIt() {
+        // No Mondrian roles to map to: the connection denies every non-admin, so the list does too.
+        SaikuDatasource olap = datasourceWithSecurity("one2one", null);
+        SaikuDatasource ossie = new SaikuDatasource(olap.getName(), SaikuDatasource.Type.OSSIE, olap.getProperties());
+        assertFalse(RepositoryDatasourceManager.isVisibleTo(new String[] {"ROLE_USER"}, ossie));
+    }
+
+    @Test
     public void testRoleVisibility_one2oneStaysVisibleUntilTheSchemaCanDecide() {
         // one2one resolution needs the schema's role list, which only the connection path has —
         // the connection-time check still denies. Enumeration must not hide these either.

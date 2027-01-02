@@ -108,4 +108,14 @@ public class EvalResultStoreTest {
         assertEquals(1, store.recentRuns("alpha", 10).size());
         assertEquals(0, store.recentRuns("gamma", 10).size());
     }
+
+    /** saiku#2802: AUTO_SERVER opens a port, and the database has no password. */
+    @org.junit.Test
+    public void theFileIsNotSharedOverTheNetwork() throws Exception {
+        java.nio.file.Path home = java.nio.file.Files.createTempDirectory("saiku-eval");
+        EvalResultStore store = EvalResultStore.forSaikuHome(home.toString());
+        java.lang.reflect.Field url = EvalResultStore.class.getDeclaredField("jdbcUrl");
+        url.setAccessible(true);
+        org.junit.Assert.assertFalse(url.get(store).toString().contains("AUTO_SERVER"));
+    }
 }

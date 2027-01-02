@@ -14,9 +14,9 @@ const read = (path) => {
 };
 
 const claims = [
-  ['C1', 'saiku-core/saiku-service/src/main/java/org/saiku/service/comments/CommentService.java', 'synchronized (locks.forKey(dashboardPath))'],
+  ['C1', 'saiku-core/saiku-service/src/main/java/org/saiku/service/comments/CommentService.java', 'synchronized (locks.forKey(RepositoryPaths.normalize(dashboardPath)))'],
   ['C1', 'saiku-core/saiku-service/src/test/java/org/saiku/service/comments/CommentServiceTest.java', 'void comments_added_and_deleted_at_once_are_all_kept('],
-  ['C2', 'saiku-core/saiku-service/src/main/java/org/saiku/service/history/DashboardHistoryService.java', 'synchronized (locks.forKey(dashboardPath))'],
+  ['C2', 'saiku-core/saiku-service/src/main/java/org/saiku/service/history/DashboardHistoryService.java', 'synchronized (locks.forKey(RepositoryPaths.normalize(dashboardPath)))'],
   ['C2', 'saiku-core/saiku-service/src/test/java/org/saiku/service/history/DashboardHistoryServiceTest.java', 'void versions_archived_at_once_are_all_kept('],
 ];
 

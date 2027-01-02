@@ -47,10 +47,11 @@ public final class EvalResultStore {
         init();
     }
 
-    /** Convenience factory — the launcher's {@code saiku-home/data/eval-results} H2 file. */
+    /** Convenience factory — the launcher's {@code saiku-home/data/eval-results} H2 file. Without
+     *  {@code AUTO_SERVER}, which opens a port for a database without a password (saiku#2802). */
     public static EvalResultStore forSaikuHome(String saikuHome) {
         String home = saikuHome == null || saikuHome.isBlank() ? "./saiku-home" : saikuHome;
-        return new EvalResultStore("jdbc:h2:file:" + home + "/data/eval-results;AUTO_SERVER=TRUE");
+        return new EvalResultStore("jdbc:h2:file:" + home + "/data/eval-results");
     }
 
     private Connection connect() throws SQLException {

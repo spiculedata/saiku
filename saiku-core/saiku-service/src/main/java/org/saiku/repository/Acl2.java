@@ -23,7 +23,9 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import org.apache.commons.lang3.StringUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -533,6 +535,28 @@ class Acl2 {
         }
     }
 
+    /**
+     * Entries are keyed by absolute path. After the data directory has moved no key matches, and a
+     * PRIVATE file falls back to the ACL of its folder (saiku#2786). The entry of {@code /homes} tells
+     * where the repository used to be: bring every key under the present root.
+     */
+    static void rekeyMovedRepository(@NotNull File root) {
+        File homes = new File(root, "homes");
+        String newRoot = canonicalKey(root);
+        Set<String> oldRoots = new TreeSet<>();
+        for (String key : new Acl2(homes).acl.keySet()) {
+            boolean isHomes = key.endsWith("/homes") || key.endsWith("\\homes");
+            String oldRoot = isHomes ? key.substring(0, key.length() - "/homes".length()) : "";
+            if (!oldRoot.isEmpty() && !oldRoot.equals(newRoot)) {
+                oldRoots.add(oldRoot);
+            }
+        }
+        for (String oldRoot : oldRoots) {
+            LOG.warn("The data directory has moved: updating the keys of its ACL entries");
+            rekeyAclPaths(root, oldRoot, newRoot);
+        }
+    }
+
     /** Rewrite {@code oldPrefix}-rooted keys to {@code newPrefix} in a single {@code acl.json}. */
     private static void rekeyOneAclFile(File aclFile, String oldPrefix, String newPrefix) {
         if (!aclFile.exists()) {
@@ -547,9 +571,15 @@ class Acl2 {
             }
             Map<String, AclEntry> rekeyed = new TreeMap<>();
             boolean changed = false;
+            String folder = canonicalKey(aclFile.getParentFile());
             for (Map.Entry<String, AclEntry> e : data.entrySet()) {
                 String k = e.getKey();
                 String nk = k;
+                if (k.equals(folder) || folder.equals(new File(k).getParent())) {
+                    // Already names this folder or a file in it, also when oldPrefix is a parent of newPrefix.
+                    rekeyed.put(k, e.getValue());
+                    continue;
+                }
                 if (k.equals(oldPrefix)) {
                     nk = newPrefix;
                     changed = true;
@@ -557,7 +587,9 @@ class Acl2 {
                     nk = newPrefix + k.substring(oldPrefix.length());
                     changed = true;
                 }
-                rekeyed.put(nk, e.getValue());
+                if (nk.equals(k) || !data.containsKey(nk)) { // an entry with the present key is newer
+                    rekeyed.put(nk, e.getValue());
+                }
             }
             if (changed) {
                 AtomicFiles.write(aclFile.toPath(), mapper.writeValueAsString(rekeyed));

@@ -82,8 +82,9 @@ public class UserService implements IUserManager, Serializable {
     }
 
     public boolean deleteUser(SaikuUser u) {
+        // The home first: if it cannot be archived, the account stays and the admin sees the error.
+        archiveHome(u.getUsername());
         uDAO.deleteUser(u);
-        iDatasourceManager.deleteFolder("homes/home:" + u.getUsername());
         return true;
     }
 
@@ -227,9 +228,16 @@ public class UserService implements IUserManager, Serializable {
     public void removeUser(String username) {
         SaikuUser u = getUser(Integer.parseInt(username));
 
+        archiveHome(u.getUsername());
         uDAO.deleteUser(username);
+    }
 
-        iDatasourceManager.deleteFolder("homes/" + u.getUsername());
+    private void archiveHome(String username) {
+        if (datasourceService != null) {
+            datasourceService.archiveHome(username);
+        } else {
+            iDatasourceManager.archiveHome(username);
+        }
     }
 
     /**

@@ -82,7 +82,9 @@ if (!/anthropic/i.test(cubeDesigner) || !cubeDesigner.includes('provider')) {
 
 // C7 — the outbound client reads responses under a byte cap.
 const client = src('saiku-core/saiku-service/src/main/java/org/saiku/service/mcp/outbound/McpOutboundClient.java');
-if (!client.includes('MAX_RESPONSE_BYTES') || !client.includes('readNBytes')) {
+// The capped read is shared by all outbound calls since saiku#2796.
+const limitedBody = src('saiku-core/saiku-service/src/main/java/org/saiku/service/util/LimitedBody.java');
+if (!/http\.send\([^;]*LimitedBody\.string\(MAX_RESPONSE_BYTES/.test(client) || !/cancel\(\)/.test(limitedBody)) {
   fail('C7: McpOutboundClient does not bound the response body read');
 }
 

@@ -310,8 +310,7 @@ public class ExportDeliveryJobHandlerTest {
         SavedQueryCsvArtifactProducer producer =
                 new SavedQueryCsvArtifactProducer(ds, () -> new StubThinQueryService(cellSet));
 
-        ExportArtifact artifact = producer.produce(
-                ExportSourceSpec.fromPayload(Map.of("type", "SAVED_QUERY_CSV", "savedQuery", "/sales/Q1 Revenue.sai")));
+        ExportArtifact artifact = producer.produce(pinned("{\"name\":\"q1\"}", "/sales/Q1 Revenue.sai"));
 
         assertEquals("Q1-Revenue.csv", artifact.filename());
         assertEquals("text/csv", artifact.contentType());
@@ -327,8 +326,7 @@ public class ExportDeliveryJobHandlerTest {
         cellSet.setCellSetBody(new AbstractBaseCell[][] {{cell("Berlin")}});
         SavedQueryCsvArtifactProducer producer = new SavedQueryCsvArtifactProducer(
                 new FakeDatasourceService("{}"), () -> new StubThinQueryService(cellSet));
-        ExportArtifact artifact = producer.produce(ExportSourceSpec.fromPayload(
-                Map.of("type", "SAVED_QUERY_CSV", "savedQuery", "/sales/q1.sai", "fileName", "weekly.csv")));
+        ExportArtifact artifact = producer.produce(pinned("{}", "/sales/q1.sai", "fileName", "weekly.csv"));
         assertEquals("weekly.csv", artifact.filename());
     }
 
@@ -351,7 +349,7 @@ public class ExportDeliveryJobHandlerTest {
                 new FakeDatasourceService("{ not json at all, and it contains CONFIDENTIAL-DATA"),
                 () -> new StubThinQueryService(new CellDataSet(1, 1)));
         try {
-            producer.produce(ExportSourceSpec.fromPayload(Map.of("type", "SAVED_QUERY_CSV", "savedQuery", "/x.sai")));
+            producer.produce(pinned("{ not json at all, and it contains CONFIDENTIAL-DATA", "/x.sai"));
             fail("expected an ExportDeliveryException");
         } catch (ExportDeliveryException e) {
             assertFalse(
@@ -418,5 +416,44 @@ public class ExportDeliveryJobHandlerTest {
         public CellDataSet execute(ThinQuery tq, String formatter) {
             return cellSet;
         }
+    }
+
+    private static ExportSourceSpec pinned(String content, String path, String... more) {
+        Map<String, Object> source = new HashMap<>(Map.of("type", "SAVED_QUERY_CSV", "savedQuery", path));
+        for (int i = 0; i < more.length; i += 2) {
+            source.put(more[i], more[i + 1]);
+        }
+        return ExportSourceSpec.fromPayload(
+                ExportSourcePin.pin(Map.of("source", source), p -> content).get("source"));
+    }
+
+    /** saiku#2793: the job has its owner's rights, so it runs only what an administrator has seen. */
+    @Test
+    public void aQueryThatWasChangedAfterSchedulingDoesNotRun() {
+        SavedQueryCsvArtifactProducer producer =
+                new SavedQueryCsvArtifactProducer(new FakeDatasourceService("{\"name\":\"other\"}"), () -> {
+                    throw new AssertionError("the query was executed");
+                });
+        for (ExportSourceSpec spec : new ExportSourceSpec[] {
+            pinned("{}", "/sales/q1.sai"),
+            ExportSourceSpec.fromPayload(Map.of("type", "SAVED_QUERY_CSV", "savedQuery", "/sales/q1.sai"))
+        }) {
+            ExportDeliveryException refused = assertThrows(ExportDeliveryException.class, () -> producer.produce(spec));
+            assertTrue(refused.getMessage(), refused.getMessage().contains("enable the job again"));
+        }
+    }
+
+    @Test
+    public void pinningNeedsAReadableQueryAndKeepsTheRestOfThePayload() {
+        Map<String, Object> pinned = ExportSourcePin.pin(payload("GOOGLE_DRIVE"), p -> "{}");
+        assertEquals("GOOGLE_DRIVE", pinned.get("destination"));
+        assertThrows(IllegalArgumentException.class, () -> ExportSourcePin.pin(payload("X"), p -> null));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> ExportSourcePin.pin(payload("X"), p -> {
+                    throw new IllegalStateException("no access");
+                }));
+        assertThrows(IllegalArgumentException.class, () -> ExportSourcePin.pin(Map.of(), p -> "{}"));
+        assertThrows(IllegalArgumentException.class, () -> ExportSourcePin.pin(null, p -> "{}"));
     }
 }

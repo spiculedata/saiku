@@ -347,4 +347,37 @@ public class OssieAsyncQueryServiceTest {
             return null;
         }
     }
+
+    /** saiku#2795 */
+    @Test
+    public void oneUserCannotFillTheStore() throws Exception {
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        OssieAsyncQueryService service = new OssieAsyncQueryService(new OssieQueryService() {
+            @Override
+            public CellDataSet execute(ThinQuery tq) {
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return null;
+            }
+        });
+        try {
+            OssieAsyncQueryService.Handle first = service.submit(newQuery(), "alice");
+            assertTrue("a full UUID", first.getId().length() > 36);
+            for (int i = 1; i < 20; i++) {
+                service.submit(newQuery(), "alice");
+            }
+            org.junit.Assert.assertThrows(RuntimeException.class, () -> service.submit(newQuery(), "alice"));
+            assertNotNull("others are not affected", service.submit(newQuery(), "bob"));
+
+            assertTrue(service.cancel(first.getId(), "alice", false));
+            assertNotNull("a finished one makes room", service.submit(newQuery(), "alice"));
+            assertNull(service.getOwned(first.getId(), "alice", false));
+        } finally {
+            release.countDown();
+            service.shutdown();
+        }
+    }
 }
