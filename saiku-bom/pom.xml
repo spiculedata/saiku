@@ -61,7 +61,7 @@
         <!-- graphql-java-extended-scalars supplies the JSON, DateTime, Object
              scalars we need to type Ossie filter payloads + typed cell values.
              Version tracks the graphql-java major line. -->
-        <graphqlJavaExtendedScalars.version>24.0</graphqlJavaExtendedScalars.version>
+        <graphqlJavaExtendedScalars.version>24.1</graphqlJavaExtendedScalars.version>
         <!-- OWASP Java HTML Sanitizer: allowlist-sanitizes client-supplied
              summaryHtml before it's assembled into the outbound email body
              (EmailMessageAssembler). 20260101.1 is the latest published
